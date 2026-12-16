@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { soundEngine } from './audio/soundEngine'
 import { AISettingsModal } from './components/AISettingsModal'
 import { AudienceModal } from './components/AudienceModal'
 import { CodexModal } from './components/CodexModal'
@@ -6,18 +8,39 @@ import { EmperorWindow } from './components/EmperorWindow'
 import { EndingScroll } from './components/EndingScroll'
 import { MemorialDesk } from './components/MemorialDesk'
 import { MilitaryWindow } from './components/MilitaryWindow'
+import { OnboardingTour } from './components/OnboardingTour'
 import { ChronicleModal, QuarterModal } from './components/QuarterModal'
 import { ReformsWindow } from './components/ReformsWindow'
+import { SaveManagerModal } from './components/SaveManagerModal'
 import { StrategyMapCanvas } from './components/StrategyMapCanvas'
 import { SystemDock } from './components/SystemDock'
 import { TitleScreen } from './components/TitleScreen'
 import { TopBar } from './components/TopBar'
 import { useGameStore } from './store/gameStore'
+import { useWindowStore } from './store/windowStore'
 
 export function App() {
   const screen = useGameStore((s) => s.screen)
+  const season = useGameStore((s) => s.game.season)
+  const climateSeverity = useGameStore((s) => s.game.climateSeverity)
+  const hasEnding = useGameStore((s) => Boolean(s.game.ending))
   const toasts = useGameStore((s) => s.toasts)
   const dismissToast = useGameStore((s) => s.dismissToast)
+
+  // Clamp floating HUD windows cleanly whenever the browser viewport resizes
+  useEffect(() => {
+    const onResize = () => {
+      useWindowStore.getState().clampAllToViewport()
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // Sync subtle Little Ice Age ambient wind soundscape with current season & severity
+  useEffect(() => {
+    const severity = season === 'winter' ? Math.max(3, climateSeverity) : climateSeverity
+    soundEngine.syncAmbient(screen === 'playing' && !hasEnding, severity)
+  }, [screen, season, climateSeverity, hasEnding])
 
   return (
     <>
@@ -48,9 +71,11 @@ export function App() {
           <QuarterModal />
           <ChronicleModal />
           <EndingScroll />
+          <OnboardingTour />
         </div>
       )}
 
+      <SaveManagerModal />
       <AISettingsModal />
       <CodexModal />
 

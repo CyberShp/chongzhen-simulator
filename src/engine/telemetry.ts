@@ -1,0 +1,470 @@
+import {
+  computeCorruptionRate,
+  computeExecutionEfficiency,
+  getActiveRivalConflicts,
+} from './actions'
+import { clamp, turnToDate } from './dateUtils'
+import { getActiveReformQuarterlyCost } from './reforms'
+import { calculateActionPoints, estimateQuarterlyFinance } from './turnResolver'
+import type { ArmyId, GameState, OfficeId, RegionId } from './types'
+import {
+  computeGrainCanalHealth,
+  computeRegionGarrisonPower,
+  REBEL_NODE_LABELS,
+} from './warfare'
+
+export interface BreakdownLine {
+  label: string
+  value: string
+  tone: 'positive' | 'negative' | 'neutral'
+}
+
+export interface TelemetryBreakdown {
+  title: string
+  headline: string
+  lines: BreakdownLine[]
+  tip: string
+}
+
+function fmtSigned(val: number, suffix = ''): string {
+  const rounded = Math.round(val)
+  if (rounded > 0) return `+${rounded}${suffix}`
+  return `${rounded}${suffix}`
+}
+
+function fmtSignedPct(ratio: number): string {
+  const pct = Math.round(ratio * 1000) / 10
+  if (pct > 0) return `+${pct.toFixed(1)}%`
+  return `${pct.toFixed(1)}%`
+}
+
+/**
+ * Exact Paradox-style quarterly fiscal breakdown matching turnResolver.estimateQuarterlyFinance().
+ */
+export function buildFinanceBreakdown(state: GameState): TelemetryBreakdown {
+  const { season } = turnToDate(state.turn)
+  const fin = estimateQuarterlyFinance(state)
+  const corruption = computeCorruptionRate(state)
+  const efficiency = computeExecutionEfficiency(state)
+
+  const seasonLabel =
+    season === 'autumn'
+      ? '秋赋正季 ×100%'
+      : season === 'spring'
+        ? '春季小征 ×34%'
+        : season === 'summer'
+          ? '夏季小征 ×25%'
+          : '冬季小征 ×22%'
+  const seasonTaxMult =
+    season === 'autumn' ? 1.0 : season === 'spring' ? 0.34 : season === 'summer' ? 0.25 : 0.22
+
+  const canalHealth = state.grainCanalHealth ?? 70
+  const canalMult =
+    canalHealth < 25 ? 0.62 : canalHealth < 45 ? 0.78 : canalHealth < 60 ? 0.92 : 1.0
+
+  let rawTax = 0
+  for (const rId of Object.keys(state.regions) as RegionId[]) {
+    const r = state.regions[rId]
+    const controlFactor = r.control / 100
+    const disasterFactor = Math.max(0.2, 1 - r.disaster / 135)
+    const regionCanalFactor =
+      rId === 'jiangnan' || rId === 'nanjing' || rId === 'central' ? canalMult : 1.0
+    rawTax += r.taxBase * seasonTaxMult * controlFactor * disasterFactor * regionCanalFactor
+  }
+
+  const sanxiangYield =
+    state.fiscal.sanxiangLevel *
+    22 *
+    (state.regions.jiangnan.control / 100) *
+    (season === 'autumn' ? 1.2 : 0.85) *
+    (canalHealth < 45 ? 0.85 : 1.0)
+  const maritimeYield = state.fiscal.maritimeTradeOpen
+    ? 18 * (state.regions.jiangnan.control / 100)
+    : 0
+  const commercialYield = state.fiscal.commercialTaxActive
+    ? 22 * (state.regions.jiangnan.control / 100)
+    : 0
+
+  const revId = state.offices.revenue
+  const revMinister = revId ? state.ministers[revId] : undefined
+  const revAbility = revMinister ? revMinister.ability : 50
+  const adminFactor = (0.82 + (revAbility / 100) * 0.36) * clamp(0.76 + efficiency * 0.26, 0.84, 1.05)
+
+  let armyExpense = 0
+  for (const aId of Object.keys(state.armies) as ArmyId[]) {
+    armyExpense += state.armies[aId].quarterlyCost
+  }
+  const winterExtra = season === 'winter' ? 18 : 0
+  const westernCost = state.fiscal.westernFirearmsActive ? 10 : 0
+  const activeReformCost = state.reforms ? getActiveReformQuarterlyCost(state) : 0
+  const clanStipendSaving = state.fiscal.clanStipendCutActive ? 12 : 0
+
+  const lines: BreakdownLine[] = [
+    {
+      label: `九州田赋（${seasonLabel}）`,
+      value: `+${Math.round(rawTax)} 万`,
+      tone: 'positive',
+    },
+  ]
+
+  if (sanxiangYield > 0) {
+    lines.push({
+      label: `三饷加派（第 ${state.fiscal.sanxiangLevel} 重）`,
+      value: `+${Math.round(sanxiangYield)} 万`,
+      tone: 'neutral',
+    })
+  }
+  if (maritimeYield > 0) {
+    lines.push({
+      label: '东南市舶关税',
+      value: `+${Math.round(maritimeYield)} 万`,
+      tone: 'positive',
+    })
+  }
+  if (commercialYield > 0) {
+    lines.push({
+      label: '江南商税岁入',
+      value: `+${Math.round(commercialYield)} 万`,
+      tone: 'positive',
+    })
+  }
+
+  lines.push({
+    label: `户部徴收系数（${revMinister ? revMinister.name : '缺'}·能${revAbility} / 政令${Math.round(efficiency * 100)}%）`,
+    value: `×${adminFactor.toFixed(2)}`,
+    tone: adminFactor >= 1 ? 'positive' : 'negative',
+  })
+
+  lines.push({
+    label: `官场贪腐漏银（${Math.round(corruption * 100)}%）`,
+    value: `-${fin.leak} 万`,
+    tone: corruption >= 0.3 ? 'negative' : 'neutral',
+  })
+
+  if (state.fiscal.paperMoneyInflation > 0) {
+    lines.push({
+      label: `宝钞通胀折损（通胀 ${state.fiscal.paperMoneyInflation}%）`,
+      value: `-${(state.fiscal.paperMoneyInflation * 0.3).toFixed(1)}%`,
+      tone: 'negative',
+    })
+  }
+
+  lines.push({
+    label: `四军季饷 + 朝廷常费（22 万）`,
+    value: `-${armyExpense + 22} 万`,
+    tone: 'negative',
+  })
+
+  if (winterExtra > 0) {
+    lines.push({ label: '冬季军士棉衣炭火补贴', value: `-${winterExtra} 万`, tone: 'negative' })
+  }
+  if (westernCost > 0) {
+    lines.push({ label: '西洋火器局常设经费', value: `-${westernCost} 万`, tone: 'neutral' })
+  }
+  if (activeReformCost > 0) {
+    lines.push({ label: '推行中变法季度经费', value: `-${activeReformCost} 万`, tone: 'neutral' })
+  }
+  if (clanStipendSaving > 0) {
+    lines.push({ label: '裁减宗室禄米节流', value: `+${clanStipendSaving} 万`, tone: 'positive' })
+  }
+
+  return {
+    title: '太仓四柱 · 本季财政拆解',
+    headline: `实入 +${fin.income} 万 / 支出 -${fin.expense} 万（净 ${fmtSigned(fin.net, ' 万')}）`,
+    lines,
+    tip:
+      fin.net < 0
+        ? '本季入不敷出，太仓见底将触发诸军欠饷暴涨；可发内帑救急或推进商税/开海/裁宗禄变法。'
+        : '本季收支有余，结余超 20 万两时结算将自动偿还各军 1 个月欠饷。',
+  }
+}
+
+/**
+ * Exact corruption leakage breakdown matching actions.computeCorruptionRate().
+ */
+export function buildCorruptionBreakdown(state: GameState): TelemetryBreakdown {
+  const rate = computeCorruptionRate(state)
+  const activeOfficeIds = Object.keys(state.offices) as OfficeId[]
+  let totalIntegrity = 0
+  let count = 0
+  for (const officeId of activeOfficeIds) {
+    const mid = state.offices[officeId]
+    if (mid && state.ministers[mid]) {
+      totalIntegrity += state.ministers[mid].integrity
+      count++
+    }
+  }
+  const avgIntegrity = count > 0 ? totalIntegrity / count : 45
+  const integrityOffset = -avgIntegrity * 0.0038
+  const eunuchFactor = (state.factions.eunuch.influence - 40) * 0.0015
+  const ironDeterrence = state.emperor.prestige >= 68 && state.chillingEffect >= 50
+  const chillFactor = ironDeterrence ? -0.05 : state.chillingEffect * 0.0011
+
+  return {
+    title: '官场贪腐漏银率拆解',
+    headline: `当前漏银 ${Math.round(rate * 100)}%（范围 6%–52%）`,
+    lines: [
+      { label: '晚明官场基准损耗', value: '42.0%', tone: 'neutral' },
+      {
+        label: `六部在任大臣平均廉洁（${Math.round(avgIntegrity)}）`,
+        value: fmtSignedPct(integrityOffset),
+        tone: avgIntegrity >= 60 ? 'positive' : 'negative',
+      },
+      {
+        label: `厂卫阉党势力（${state.factions.eunuch.influence}）`,
+        value: fmtSignedPct(eunuchFactor),
+        tone: eunuchFactor <= 0 ? 'positive' : 'negative',
+      },
+      ironDeterrence
+        ? {
+            label: '铁腕震慑生效（威望≥68 且 寒心≥50）',
+            value: '-5.0%',
+            tone: 'positive',
+          }
+        : {
+            label: `朝野寒心摆烂（${state.chillingEffect}）`,
+            value: fmtSignedPct(chillFactor),
+            tone: chillFactor > 0.04 ? 'negative' : 'neutral',
+          },
+    ],
+    tip: '起用毕自严、孙传庭、徐光启、王承恩等高廉洁重臣，或剪除贪腐阉党，可直接压低每季漏银。',
+  }
+}
+
+/**
+ * Exact decree execution efficiency breakdown matching actions.computeExecutionEfficiency().
+ */
+export function buildEfficiencyBreakdown(state: GameState): TelemetryBreakdown {
+  const eff = computeExecutionEfficiency(state)
+  const gsId = state.offices.grand_secretary
+  const gs = gsId ? state.ministers[gsId] : undefined
+  const satisfactions = Object.values(state.factions).map((f) => ({
+    name: f.shortName,
+    val: f.satisfaction,
+  }))
+  const lowestFaction = satisfactions.reduce(
+    (min, cur) => (cur.val < min.val ? cur : min),
+    satisfactions[0] ?? { name: '朝堂', val: 50 },
+  )
+  const rivalPairs = getActiveRivalConflicts(state)
+
+  const lines: BreakdownLine[] = [{ label: '朝堂政令基准通达率', value: '91.0%', tone: 'neutral' }]
+
+  if (!gs || gs.status !== 'active') {
+    lines.push({ label: '内阁首辅悬缺无人统摄', value: '-12.0%', tone: 'negative' })
+  } else {
+    const gsMod = (gs.loyalty - 60) * 0.0018 + (gs.ability - 60) * 0.0018
+    lines.push({
+      label: `首辅 ${gs.name}（能${gs.ability}/忠${gs.loyalty}）`,
+      value: fmtSignedPct(gsMod),
+      tone: gsMod >= 0 ? 'positive' : 'negative',
+    })
+  }
+
+  if (lowestFaction.val < 40) {
+    lines.push({
+      label: `${lowestFaction.name}不满掣肘（满意 ${lowestFaction.val}）`,
+      value: fmtSignedPct(-(40 - lowestFaction.val) * 0.0048),
+      tone: 'negative',
+    })
+  } else if (lowestFaction.val >= 62) {
+    lines.push({ label: '四派满意度均 ≥ 62（政通人和）', value: '+4.0%', tone: 'positive' })
+  } else {
+    lines.push({
+      label: `最低派系满意：${lowestFaction.name}（${lowestFaction.val}）`,
+      value: '0.0%',
+      tone: 'neutral',
+    })
+  }
+
+  if (state.chillingEffect > 35) {
+    const mult = state.emperor.prestige >= 70 ? 0.0024 : 0.0032
+    lines.push({
+      label: `朝野寒心消极怠工（${state.chillingEffect}）`,
+      value: fmtSignedPct(-(state.chillingEffect - 35) * mult),
+      tone: 'negative',
+    })
+  } else if (state.chillingEffect <= 20) {
+    lines.push({ label: '百官安心任事（寒心 ≤ 20）', value: '+4.0%', tone: 'positive' })
+  }
+
+  if (rivalPairs.length > 0) {
+    const pen = -Math.min(0.24, rivalPairs.length * 0.06)
+    const pairText = rivalPairs
+      .slice(0, 2)
+      .map((p) => `${p.a.name}⚔${p.b.name}`)
+      .join('、')
+    lines.push({
+      label: `同朝政敌内耗（${pairText}）`,
+      value: fmtSignedPct(pen),
+      tone: 'negative',
+    })
+  }
+
+  return {
+    title: '政令通达率拆解',
+    headline: `当前 ${Math.round(eff * 100)}%（低于 72% 将触发阳奉阴违折损）`,
+    lines,
+    tip:
+      eff < 0.72
+        ? '当前已跌破 72% 警戒线！催饷、赈灾与变法成效均会被地方官暗中打折，请速调开同朝政敌或安抚不满派系。'
+        : '通达率健康，圣旨下达地方与变法推进均可全额或超额见效。',
+  }
+}
+
+/**
+ * Exact Grand Canal health breakdown matching warfare.computeGrainCanalHealth().
+ */
+export function buildCanalBreakdown(state: GameState): TelemetryBreakdown {
+  const cur = state.grainCanalHealth ?? 70
+  const target = computeGrainCanalHealth(state)
+  const { jiangnan, nanjing, central, jingji } = state.regions
+
+  const controlBase = Math.round(
+    jiangnan.control * 0.42 +
+      nanjing.control * 0.28 +
+      central.control * 0.22 +
+      jingji.control * 0.08,
+  )
+  const disasterDrag = Math.round(
+    central.disaster * 0.14 + jiangnan.disaster * 0.12 + nanjing.disaster * 0.08,
+  )
+  const rebelCorridorDrag = Math.round(Math.max(0, (central.rebelPresence - 30) * 0.18))
+  const fallenHenan = state.rebelCampaign?.nodesFallen.includes('henan') ? 5 : 0
+  const maritimeRelief = state.fiscal.maritimeTradeOpen ? 7 : 0
+
+  const lines: BreakdownLine[] = [
+    {
+      label: `沿线掌控加权（江南${jiangnan.control}/南京${nanjing.control}/中原${central.control}）`,
+      value: `+${controlBase}`,
+      tone: 'positive',
+    },
+    { label: '中原与江南灾荒淤塞拖累', value: `-${disasterDrag}`, tone: disasterDrag >= 12 ? 'negative' : 'neutral' },
+  ]
+
+  if (rebelCorridorDrag > 0) {
+    lines.push({ label: '中原流寇劫掠漕道', value: `-${rebelCorridorDrag}`, tone: 'negative' })
+  }
+  if (fallenHenan > 0) {
+    lines.push({ label: '河南失守截断运河北段', value: `-${fallenHenan}`, tone: 'negative' })
+  }
+  if (maritimeRelief > 0) {
+    lines.push({ label: '东南海运海贸分流补给', value: `+${maritimeRelief}`, tone: 'positive' })
+  }
+
+  return {
+    title: '大运河漕运命脉拆解',
+    headline: `当前 ${cur}/100（结构稳态趋向 ${target}）`,
+    lines,
+    tip:
+      cur < 25
+        ? '【危急】漕运 < 25：秋赋折损 38%，京畿大饥，京营与关宁军进入「断粮」暴跌状态！请速疏浚或救中原。'
+        : cur < 45
+          ? '【告急】漕运 < 45：秋赋折损 22%，京畿灾情加剧且北方诸军补给「吃紧」。'
+          : '漕运畅通（≥45）。维持江南/南京掌控、开通海贸或适时疏浚可保北疆粮道无虞。',
+  }
+}
+
+/**
+ * Dual-front military & rebel route breakdown matching warfare.resolveWarfareAndLogistics().
+ */
+export function buildWarfareBreakdown(state: GameState): TelemetryBreakdown {
+  const { season } = turnToDate(state.turn)
+  const liaodongPower = computeRegionGarrisonPower(state, 'liaodong')
+  const centralPower = computeRegionGarrisonPower(state, 'central')
+  const jingjiPower = computeRegionGarrisonPower(state, 'jingji')
+
+  const liaodongCmd = state.offices.liaodong_commander
+    ? state.ministers[state.offices.liaodong_commander]
+    : undefined
+  const rebelCmd = state.offices.rebel_commander
+    ? state.ministers[state.offices.rebel_commander]
+    : undefined
+
+  const nodeLabel = state.rebelCampaign
+    ? `${REBEL_NODE_LABELS[state.rebelCampaign.currentNode]} (${state.rebelCampaign.nodeProgress}%)`
+    : '陕北'
+
+  const lines: BreakdownLine[] = [
+    {
+      label: `辽东实驻战力（督师：${liaodongCmd ? `${liaodongCmd.name}·能${liaodongCmd.ability}` : '悬缺'}）`,
+      value: `${liaodongPower} 点`,
+      tone: liaodongPower >= 52 ? 'positive' : 'negative',
+    },
+    {
+      label: `中原实驻战力（督师：${rebelCmd ? `${rebelCmd.name}·能${rebelCmd.ability}` : '悬缺'}）`,
+      value: `${centralPower} 点`,
+      tone: centralPower >= 38 ? 'positive' : 'negative',
+    },
+    {
+      label: '京畿卫戍实驻战力',
+      value: `${jingjiPower} 点`,
+      tone: jingjiPower >= 35 ? 'neutral' : 'negative',
+    },
+    {
+      label: `辽东压力修正（${season === 'autumn' ? '秋高马肥+5' : '常态+2'} / 西学防+${(state.westernTech * 0.035).toFixed(1)}）`,
+      value: state.secretPeaceActive ? '秘和减压 -4' : '无议和',
+      tone: state.secretPeaceActive ? 'positive' : 'neutral',
+    },
+    {
+      label: `中原流寇主锋与推力（三饷+${(state.fiscal.sanxiangLevel * 2.2).toFixed(1)} / 灾荒转换）`,
+      value: nodeLabel,
+      tone: state.rebelStrength >= 60 ? 'negative' : 'neutral',
+    },
+  ]
+
+  return {
+    title: '双线战局与驻防实力拆解',
+    headline: `后金压力 ${state.qingPressure} / 流寇声势 ${state.rebelStrength}`,
+    lines,
+    tip: '跨区调兵在途期间（1 季）原战区防力清零；若辽东实驻战力 < 20 建奴将暴走，中原 < 18 流寇将狂飙。',
+  }
+}
+
+/**
+ * Emperor psyche, AP threshold, and health drain breakdown matching turnResolver.ts & MemorialDesk.tsx.
+ */
+export function buildEmperorBreakdown(state: GameState): TelemetryBreakdown {
+  const { diligence, suspicion, stubbornness, prestige, health } = state.emperor
+  const expectedAp = calculateActionPoints(diligence, health)
+
+  const lines: BreakdownLine[] = [
+    {
+      label: `勤政 ${diligence} → 政令行动点`,
+      value: `${expectedAp} 点/季`,
+      tone: expectedAp >= 3 ? 'positive' : 'negative',
+    },
+    {
+      label: `龙体健康 ${health}/100`,
+      value:
+        diligence >= 82
+          ? '过劳 -4/季'
+          : diligence <= 50
+            ? '休养 +2/季'
+            : '平稳',
+      tone: health <= 35 || diligence >= 82 ? 'negative' : 'positive',
+    },
+    {
+      label: `猜忌 ${suspicion}（≥62 现杀招 / ≥75 锁宽宥）`,
+      value: suspicion >= 75 ? '已锁定宽容' : suspicion >= 62 ? '警戒' : '清明',
+      tone: suspicion >= 62 ? 'negative' : 'positive',
+    },
+    {
+      label: `刚愎 ${stubbornness}（越高百官奏折越掺水）`,
+      value: stubbornness >= 60 ? '报喜不报忧' : '尚纳谏言',
+      tone: stubbornness >= 60 ? 'negative' : 'neutral',
+    },
+    {
+      label: `天子威望 ${prestige} / 朝野寒心 ${state.chillingEffect}`,
+      value: state.chillingEffect >= 65 ? '臣忠每季-3' : '可控',
+      tone: state.chillingEffect >= 65 ? 'negative' : 'neutral',
+    },
+  ]
+
+  return {
+    title: '圣躬心境与政令点公式',
+    headline: `每季 ${expectedAp} 政令点 · 龙体 ${health} · 威望 ${prestige}`,
+    lines,
+    tip: '勤政 ≥ 82 可得 4 政令点但每季损耗 4 点龙体；龙体 ≤ 30 行动点减 1，归零则焦劳崩逝。',
+  }
+}

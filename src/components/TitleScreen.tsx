@@ -1,4 +1,4 @@
-import { BookMarked, BookOpen, Cpu, Play, RotateCcw, Scroll } from 'lucide-react'
+import { Archive, BookMarked, BookOpen, Cpu, Play, RotateCcw, Scroll, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { ACHIEVEMENTS_CATALOG, ENDINGS_CATALOG } from '../data/codexCatalog'
@@ -19,6 +19,7 @@ const MANDATE_SHORT_HINTS: Record<ImperialMandateId, { gain: string; cost: strin
 export function TitleScreen() {
   const [difficulty, setDifficulty] = useState<Difficulty>('standard')
   const [mandate, setMandate] = useState<ImperialMandateId>('canonical_crisis')
+  const [ironman, setIronman] = useState(false)
 
   const hasSavedGame = useGameStore((s) => s.hasSavedGame)
   const aiConfig = useGameStore((s) => s.aiConfig)
@@ -26,6 +27,7 @@ export function TitleScreen() {
   const continueSavedGame = useGameStore((s) => s.continueSavedGame)
   const setShowAISettings = useGameStore((s) => s.setShowAISettings)
   const setShowCodex = useGameStore((s) => s.setShowCodex)
+  const setShowSaveManager = useGameStore((s) => s.setShowSaveManager)
   const codex = useCodexStore((s) => s.codex)
 
   const aiReady = isAIConfigured(aiConfig)
@@ -90,6 +92,20 @@ export function TitleScreen() {
             <span>太仓骤减、灾荒与建奴压迫加剧，还原明末极窒息难度，一步踏错即上煤山。</span>
           </button>
         </div>
+
+        {/* Ironman Mode Toggle Strip */}
+        <label className={`ironman-toggle-strip ${ironman ? 'active' : ''}`} htmlFor="chk-ironman-mode">
+          <input
+            id="chk-ironman-mode"
+            type="checkbox"
+            checked={ironman}
+            onChange={(e) => setIronman(e.target.checked)}
+          />
+          <ShieldAlert size={15} color={ironman ? '#f0c25b' : '#b8a58c'} />
+          <span>
+            <strong>铁人鉴证模式</strong>：锁定上季回档与中途多槽读档（落子无悔，终局本纪加盖「铁人鉴证」朱印）
+          </span>
+        </label>
 
         {/* Starting Mandate Selector: 先帝遗诏 · 潜邸密志 */}
         <div className="mandate-selector-block">
@@ -158,7 +174,7 @@ export function TitleScreen() {
             className="btn btn-vermilion"
             onClick={() => {
               useWindowStore.getState().resetLayout()
-              startNewGame(difficulty, mandate)
+              startNewGame(difficulty, mandate, ironman)
             }}
           >
             <Play size={16} />
@@ -179,6 +195,16 @@ export function TitleScreen() {
               续批旧档
             </button>
           )}
+
+          <button
+            id="btn-title-save-manager"
+            type="button"
+            className="btn"
+            onClick={() => setShowSaveManager(true)}
+          >
+            <Archive size={16} color="#e5bc69" />
+            御档库 / 多槽读档
+          </button>
 
           <button
             id="btn-title-codex"

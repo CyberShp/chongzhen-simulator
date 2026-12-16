@@ -423,6 +423,7 @@ export interface GameState {
   version: number
   difficulty: Difficulty
   mandate: ImperialMandateId
+  ironman?: boolean
   turn: number
   maxTurns: number
   year: number

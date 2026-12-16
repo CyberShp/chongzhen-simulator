@@ -1,5 +1,6 @@
-import { Download, Loader2, RefreshCw, RotateCcw } from 'lucide-react'
+import { Download, Loader2, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react'
 import { useGameStore } from '../store/gameStore'
+import { useWindowStore } from '../store/windowStore'
 
 export function EndingScroll() {
   const game = useGameStore((s) => s.game)
@@ -12,7 +13,7 @@ export function EndingScroll() {
   const ending = game.ending
 
   const handleDownloadBiography = () => {
-    const md = `# 《明史 · 毅宗本纪》—— ${ending.title}\n\n> 庙号谥号：${ending.templeName} | 止步：${ending.dateLabel}（在位 ${ending.triggeredTurn} 季）\n\n${game.aiBiography ?? ending.summary}\n`
+    const md = `# 《明史 · 毅宗本纪》—— ${ending.title}\n\n> 庙号谥号：${ending.templeName} | 止步：${ending.dateLabel}（在位 ${ending.triggeredTurn} 季）${game.ironman ? ' | 铁人模式' : ''}\n\n${game.aiBiography ?? ending.summary}\n`
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -27,7 +28,15 @@ export function EndingScroll() {
       <div className="modal-window modal-window-wide">
         <div className="modal-header">
           <div>
-            <h2 className="modal-title">大明终局 · {ending.title}</h2>
+            <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              大明终局 · {ending.title}
+              {game.ironman && (
+                <span className="seal-stamp seal-stamp-gold" style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
+                  <ShieldAlert size={11} style={{ marginRight: 3 }} />
+                  铁人鉴证
+                </span>
+              )}
+            </h2>
             <div style={{ fontSize: '0.78rem', color: 'var(--gold-bright)', marginTop: '3px' }}>
               庙号谥号：{ending.templeName} · 迄于 {ending.dateLabel}（凡 {ending.triggeredTurn} 季）
             </div>
@@ -119,7 +128,10 @@ export function EndingScroll() {
               id="btn-restart-reign"
               type="button"
               className="btn btn-vermilion"
-              onClick={() => startNewGame(game.difficulty)}
+              onClick={() => {
+                useWindowStore.getState().resetLayout()
+                startNewGame(game.difficulty, game.mandate, Boolean(game.ironman))
+              }}
             >
               <RotateCcw size={15} />
               重开崇祯十七年

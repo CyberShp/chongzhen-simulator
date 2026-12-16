@@ -4,6 +4,8 @@ import { concludeAudienceByDecree, runAudienceRound } from '../ai/courtOrchestra
 import { generateAIGazette, streamMingBiography } from '../ai/historian'
 import { generateAIDynamicMemorial } from '../ai/memorialGenerator'
 import { judgeCustomRescript } from '../ai/rescriptJudge'
+import { soundEngine } from '../audio/soundEngine'
+import { isOnboardingDismissed } from '../components/OnboardingTour'
 import { assembleTurnMemorials } from '../data/fallbackMemorials'
 import { cloneGameState, executeActions } from '../engine/actions'
 import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
@@ -11,11 +13,13 @@ import { evaluateEndings } from '../engine/endings'
 import { createInitialGameState } from '../engine/initialState'
 import { getImperialMandate } from '../engine/mandates'
 import { migrateGameState } from '../engine/migrate'
+import { countEnactedReforms } from '../engine/reforms'
 import { resolveQuarter } from '../engine/turnResolver'
 import type {
   ActiveAudience,
   AIConfig,
   Difficulty,
+  EndingResult,
   GameState,
   ImperialMandateId,
   Memorial,
@@ -24,9 +28,32 @@ import type {
   WhitelistedAction,
 } from '../engine/types'
 import { useCodexStore } from './codexStore'
+import {
+  clearPreviousQuarterSnapshot,
+  deleteManualSlot,
+  getPreviousQuarterMeta,
+  listManualSlotMetas,
+  listMilestoneMetas,
+  loadFromManualSlot,
+  loadMilestoneSnapshot,
+  loadPreviousQuarterSnapshot,
+  recordMilestoneSnapshotIfEligible,
+  savePreviousQuarterSnapshot,
+  saveToManualSlot,
+  type ManualSlotId,
+  type SaveSlotMeta,
+} from './saveSlots'
 
 const SAVE_STORAGE_KEY = 'chongzhen_sim_save_v1'
 const AI_CONFIG_STORAGE_KEY = 'chongzhen_sim_ai_config_v1'
+
+function playEndingSound(ending: EndingResult): void {
+  if (ending.tier === 'triumph' || ending.tier === 'secret') {
+    soundEngine.play('triumph')
+  } else {
+    soundEngine.play('bell')
+  }
+}
 
 function loadSavedAIConfig(): AIConfig {
   if (typeof window === 'undefined') return DEFAULT_AI_CONFIG
@@ -118,14 +145,25 @@ interface GameStore {
   showChronicle: boolean
   showQuarterModal: boolean
   showCodex: boolean
+  showSaveManager: boolean
+  showOnboarding: boolean
+  manualSlots: Record<ManualSlotId, SaveSlotMeta | null>
+  previousQuarterMeta: SaveSlotMeta | null
+  milestoneMetas: SaveSlotMeta[]
   toasts: ToastNotice[]
 
   // Navigation & Save lifecycle
-  startNewGame: (difficulty: Difficulty, mandate?: ImperialMandateId) => void
+  startNewGame: (difficulty: Difficulty, mandate?: ImperialMandateId, ironman?: boolean) => void
   continueSavedGame: () => void
   returnToTitle: () => void
   exportSaveJson: () => string
   importSaveJson: (jsonText: string) => boolean
+  saveGameToSlot: (slotId: ManualSlotId, customLabel?: string) => boolean
+  loadGameFromSlot: (slotId: ManualSlotId) => boolean
+  removeManualSlot: (slotId: ManualSlotId) => void
+  rollbackPreviousQuarter: () => boolean
+  loadMilestoneSave: (id: string) => boolean
+  refreshSaveMetas: () => void
 
   // UI controls
   selectMemorial: (id: string) => void
@@ -134,6 +172,8 @@ interface GameStore {
   setShowChronicle: (v: boolean) => void
   setShowQuarterModal: (v: boolean) => void
   setShowCodex: (v: boolean) => void
+  setShowSaveManager: (v: boolean) => void
+  setShowOnboarding: (v: boolean) => void
   updateAIConfig: (patch: Partial<AIConfig>) => void
   pushToast: (tone: ToastNotice['tone'], text: string) => void
   dismissToast: (id: string) => void
@@ -182,6 +222,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   showChronicle: false,
   showQuarterModal: false,
   showCodex: false,
+  showSaveManager: false,
+  showOnboarding: false,
+  manualSlots: listManualSlotMetas(),
+  previousQuarterMeta: getPreviousQuarterMeta(),
+  milestoneMetas: listMilestoneMetas(),
   toasts: [],
 
   pushToast: (tone, text) => {
@@ -197,10 +242,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-  startNewGame: (difficulty, mandate = 'canonical_crisis') => {
-    const fresh = createInitialGameState(difficulty, mandate)
+  refreshSaveMetas: () =>
+    set({
+      manualSlots: listManualSlotMetas(),
+      previousQuarterMeta: getPreviousQuarterMeta(),
+      milestoneMetas: listMilestoneMetas(),
+    }),
+
+  startNewGame: (difficulty, mandate = 'canonical_crisis', ironman = false) => {
+    const fresh = createInitialGameState(difficulty, mandate, ironman)
     persistGame(fresh)
+    clearPreviousQuarterSnapshot()
     useCodexStore.getState().recordRunStarted(fresh)
+    soundEngine.play('decree')
     set({
       screen: 'playing',
       hasSavedGame: true,
@@ -211,14 +265,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
       showQuarterModal: false,
       showChronicle: false,
       showCodex: false,
+      showSaveManager: false,
+      showOnboarding: !isOnboardingDismissed(),
+      previousQuarterMeta: null,
     })
     const mandateDef = getImperialMandate(mandate)
     const mandateHint = mandate === 'canonical_crisis' ? '' : `【${mandateDef.title}】`
+    const ironmanHint = ironman ? '【铁人鉴证】' : ''
     get().pushToast(
       'info',
       difficulty === 'hell'
-        ? `已开启「历史炼狱」${mandateHint}：天启七年秋，大明危在旦夕。`
-        : `${mandateHint}天启七年秋，信王入继大统，乾清宫灯火通明。`,
+        ? `已开启「历史炼狱」${ironmanHint}${mandateHint}：天启七年秋，大明危在旦夕。`
+        : `${ironmanHint}${mandateHint}天启七年秋，信王入继大统，乾清宫灯火通明。`,
     )
     // Silently pre-generate an AI dynamic memorial for Turn 2 if AI Layer 3 is active
     const { aiConfig } = get()
@@ -248,16 +306,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
       get().startNewGame('standard')
       return
     }
+    soundEngine.play('paper')
     set({
       screen: 'playing',
       game: saved,
       selectedMemorialId:
         saved.memorials.find((m) => !m.resolved)?.id ?? saved.memorials[0]?.id ?? null,
       activeAudience: null,
+      showSaveManager: false,
+      showOnboarding: false,
     })
   },
 
-  returnToTitle: () => set({ screen: 'title', activeAudience: null, showQuarterModal: false }),
+  returnToTitle: () =>
+    set({
+      screen: 'title',
+      activeAudience: null,
+      showQuarterModal: false,
+      showOnboarding: false,
+    }),
 
   exportSaveJson: () => JSON.stringify(get().game, null, 2),
 
@@ -275,6 +342,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         game: migrated,
         selectedMemorialId:
           migrated.memorials.find((m) => !m.resolved)?.id ?? migrated.memorials[0]?.id ?? null,
+        activeAudience: null,
+        showQuarterModal: false,
       })
       get().pushToast('success', `已导入存档：${formatImperialDate(migrated.turn)}`)
       return true
@@ -283,12 +352,120 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  saveGameToSlot: (slotId, customLabel) => {
+    const { game } = get()
+    if (game.ironman) {
+      get().pushToast('warn', '铁人鉴证模式无需手动多槽存档，进度已自动封存。')
+      return false
+    }
+    const meta = saveToManualSlot(slotId, game, customLabel)
+    if (!meta) {
+      get().pushToast('warn', '浏览器存储空间不足，存档失败！')
+      return false
+    }
+    set({ manualSlots: listManualSlotMetas() })
+    get().pushToast('success', `已封存入御档库：${meta.label}`)
+    return true
+  },
+
+  loadGameFromSlot: (slotId) => {
+    const { screen, game } = get()
+    if (screen === 'playing' && game.ironman) {
+      get().pushToast('warn', '铁人鉴证模式运行中禁止中途读档！')
+      return false
+    }
+    const loaded = loadFromManualSlot(slotId)
+    if (!loaded) {
+      get().pushToast('warn', '该槽位为空或数据已损坏')
+      return false
+    }
+    persistGame(loaded)
+    set({
+      screen: 'playing',
+      hasSavedGame: true,
+      game: loaded,
+      selectedMemorialId:
+        loaded.memorials.find((m) => !m.resolved)?.id ?? loaded.memorials[0]?.id ?? null,
+      activeAudience: null,
+      showQuarterModal: false,
+      showOnboarding: false,
+    })
+    get().pushToast('success', `已展阅御档：${formatImperialDate(loaded.turn)}（第 ${loaded.turn} 季）`)
+    return true
+  },
+
+  removeManualSlot: (slotId) => {
+    deleteManualSlot(slotId)
+    set({ manualSlots: listManualSlotMetas() })
+    get().pushToast('info', '已清空该档位记录')
+  },
+
+  rollbackPreviousQuarter: () => {
+    const { game } = get()
+    if (game.ironman) {
+      get().pushToast('warn', '铁人鉴证模式已锁定上季回档！')
+      return false
+    }
+    const prev = loadPreviousQuarterSnapshot()
+    if (!prev) {
+      get().pushToast('warn', '尚无可供回退的上季快照')
+      return false
+    }
+    persistGame(prev)
+    clearPreviousQuarterSnapshot()
+    set({
+      screen: 'playing',
+      hasSavedGame: true,
+      game: prev,
+      selectedMemorialId:
+        prev.memorials.find((m) => !m.resolved)?.id ?? prev.memorials[0]?.id ?? null,
+      activeAudience: null,
+      showQuarterModal: false,
+      previousQuarterMeta: null,
+    })
+    get().pushToast('gold', `时光倒流：已退回至 ${formatImperialDate(prev.turn)}（第 ${prev.turn} 季）`)
+    return true
+  },
+
+  loadMilestoneSave: (id) => {
+    const { screen, game } = get()
+    if (screen === 'playing' && game.ironman) {
+      get().pushToast('warn', '铁人鉴证模式禁止中途读档重演历史节点！')
+      return false
+    }
+    const loaded = loadMilestoneSnapshot(id)
+    if (!loaded) {
+      get().pushToast('warn', '未找到该历史节点快照')
+      return false
+    }
+    persistGame(loaded)
+    set({
+      screen: 'playing',
+      hasSavedGame: true,
+      game: loaded,
+      selectedMemorialId:
+        loaded.memorials.find((m) => !m.resolved)?.id ?? loaded.memorials[0]?.id ?? null,
+      activeAudience: null,
+      showQuarterModal: false,
+      showOnboarding: false,
+    })
+    get().pushToast('gold', `已载入史实节点：${formatImperialDate(loaded.turn)}`)
+    return true
+  },
+
   selectMemorial: (id) => set({ selectedMemorialId: id }),
   selectRegion: (id) => set({ selectedRegionId: id }),
   setShowAISettings: (v) => set({ showAISettings: v }),
   setShowChronicle: (v) => set({ showChronicle: v }),
   setShowQuarterModal: (v) => set({ showQuarterModal: v }),
   setShowCodex: (v) => set({ showCodex: v }),
+  setShowSaveManager: (v) => {
+    if (v) {
+      get().refreshSaveMetas()
+    }
+    set({ showSaveManager: v })
+  },
+  setShowOnboarding: (v) => set({ showOnboarding: v }),
 
   updateAIConfig: (patch) => {
     const next: AIConfig = {
@@ -312,6 +489,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return
     }
 
+    soundEngine.play('audit')
     const report = executeActions(game, [
       { type: 'LAUNCH_SECRET_AUDIT', targetDesc: target.title.slice(0, 14), costNeitang: true },
     ])
@@ -330,6 +508,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const target = game.memorials.find((m) => m.id === memorialId)
     if (!target || target.resolved) return
 
+    const prevEnacted = countEnactedReforms(game)
     const report = executeActions(game, choice.actions)
     const nextState = report.state
     nextState.memorials = nextState.memorials.map((m) =>
@@ -357,6 +536,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const ending = evaluateEndings(nextState)
     if (ending) nextState.ending = ending
+
+    if (nextState.ending) {
+      playEndingSound(nextState.ending)
+    } else if (countEnactedReforms(nextState) > prevEnacted) {
+      soundEngine.play('triumph')
+    } else {
+      soundEngine.play('stamp')
+    }
 
     persistGame(nextState)
     set({ game: nextState })
@@ -390,6 +577,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         clean,
       )
       const currentGame = get().game
+      const prevEnacted = countEnactedReforms(currentGame)
       const report = executeActions(currentGame, judgment.actions)
       const nextState = report.state
 
@@ -436,6 +624,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       const ending = evaluateEndings(nextState)
       if (ending) nextState.ending = ending
 
+      if (nextState.ending) {
+        playEndingSound(nextState.ending)
+      } else if (countEnactedReforms(nextState) > prevEnacted) {
+        soundEngine.play('triumph')
+      } else if (judgment.validity === 'absurd_magic') {
+        soundEngine.play('bell')
+      } else {
+        soundEngine.play('stamp')
+      }
+
       persistGame(nextState)
       set({ game: nextState, isRescriptPending: false })
 
@@ -467,6 +665,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       get().pushToast('warn', `本季勤政行动点不足（需 ${apCost} 点，余 ${game.actionPoints} 点）`)
       return
     }
+    const prevEnacted = countEnactedReforms(game)
     const report = executeActions(game, actions)
     const nextState = report.state
     nextState.actionPoints = Math.max(0, nextState.actionPoints - apCost)
@@ -484,6 +683,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const ending = evaluateEndings(nextState)
     if (ending) nextState.ending = ending
 
+    if (nextState.ending) {
+      playEndingSound(nextState.ending)
+    } else if (countEnactedReforms(nextState) > prevEnacted) {
+      soundEngine.play('triumph')
+    } else if (category === 'military') {
+      soundEngine.play('drum')
+    } else if (category === 'fiscal') {
+      soundEngine.play('coin')
+    } else {
+      soundEngine.play('decree')
+    }
+
     persistGame(nextState)
     set({ game: nextState })
     get().pushToast(
@@ -498,6 +709,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   openMemorialAudience: (memorial) => {
     const { game } = get()
+    soundEngine.play('decree')
     const seed = memorial.audienceSeed
     const participantIds = seed
       ? seed.participantIds.filter((id) => Boolean(game.ministers[id]))
@@ -551,6 +763,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       get().pushToast('warn', '本季行动点已耗尽，无法再行平台召对！')
       return
     }
+    soundEngine.play('decree')
     const nextState = cloneGameState(game)
     nextState.actionPoints -= 1
     persistGame(nextState)
@@ -611,6 +824,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({ activeAudience: updatedAudience })
 
     const result = await runAudienceRound(aiConfig, game, updatedAudience, clean)
+    soundEngine.play('paper')
     set((s) => {
       if (!s.activeAudience) return {}
       return {
@@ -661,6 +875,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const ending = evaluateEndings(nextState)
     if (ending) nextState.ending = ending
+
+    if (nextState.ending) {
+      playEndingSound(nextState.ending)
+    } else {
+      soundEngine.play('stamp')
+    }
 
     persistGame(nextState)
     set({
@@ -732,6 +952,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const ending = evaluateEndings(nextState)
     if (ending) nextState.ending = ending
 
+    if (nextState.ending) {
+      playEndingSound(nextState.ending)
+    } else {
+      soundEngine.play('stamp')
+    }
+
     persistGame(nextState)
     set({
       game: nextState,
@@ -754,6 +980,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const { game, aiConfig } = get()
     if (game.ending) return
 
+    // Preserve previous-quarter rollback snapshot before settling (unless Ironman mode is active)
+    let nextRollbackMeta = get().previousQuarterMeta
+    if (!game.ironman) {
+      nextRollbackMeta = savePreviousQuarterSnapshot(game)
+    }
+
     // Check if any unresolved crisis memorial exists -> still allow advancing with mild penalty, or warn
     const unresolvedCount = game.memorials.filter((m) => !m.resolved).length
     let workingState = game
@@ -767,6 +999,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     const resolvedState = resolveQuarter(workingState)
+
+    // Auto-record historical milestone snapshots right before major crises
+    const newMilestone = recordMilestoneSnapshotIfEligible(game, resolvedState)
 
     // Assemble memorials for the new turn (unless ending triggered)
     if (!resolvedState.ending) {
@@ -785,12 +1020,34 @@ export const useGameStore = create<GameStore>((set, get) => ({
       )
     }
 
+    // Play contextual settlement audio feedback
+    const quarterEvents = resolvedState.lastQuarterSummary?.events ?? []
+    if (resolvedState.ending) {
+      playEndingSound(resolvedState.ending)
+    } else if (
+      quarterEvents.some((e) =>
+        /(陷落|沦陷|破长城|断绝|哗变|逼京)/.test(e),
+      )
+    ) {
+      soundEngine.play('drum')
+    } else if (quarterEvents.some((e) => e.includes('变法告成'))) {
+      soundEngine.play('triumph')
+    } else {
+      soundEngine.play('coin')
+    }
+
     persistGame(resolvedState)
     set({
       game: resolvedState,
       selectedMemorialId: resolvedState.memorials[0]?.id ?? null,
       showQuarterModal: !resolvedState.ending,
+      previousQuarterMeta: nextRollbackMeta,
+      milestoneMetas: newMilestone ? listMilestoneMetas() : get().milestoneMetas,
     })
+
+    if (newMilestone) {
+      get().pushToast('gold', `📜 皇史宬已自动留存快照：${newMilestone.label}`)
+    }
 
     syncCodexAndNotify(Boolean(game.ending), resolvedState, get().pushToast)
 

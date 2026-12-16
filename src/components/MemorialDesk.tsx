@@ -8,9 +8,10 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
-import type { FactionId } from '../engine/types'
+import { soundEngine } from '../audio/soundEngine'
+import type { FactionId, MemorialChoice } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
 
@@ -39,6 +40,19 @@ export function MemorialDesk() {
   const isPregeneratingMemorial = useGameStore((s) => s.isPregeneratingMemorial)
 
   const [rescriptInput, setRescriptInput] = useState('')
+  const [freshStampedId, setFreshStampedId] = useState<string | null>(null)
+  const autoAdvanceTimerRef = useRef<number | null>(null)
+
+  const clearAutoAdvance = () => {
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current)
+      autoAdvanceTimerRef.current = null
+    }
+  }
+
+  useEffect(() => {
+    return () => clearAutoAdvance()
+  }, [])
 
   const activeMemorial =
     game.memorials.find((m) => m.id === selectedMemorialId) ?? game.memorials[0] ?? null
@@ -49,11 +63,46 @@ export function MemorialDesk() {
   const allResolved = totalCount > 0 && resolvedCount === totalCount
   const aiRescriptOn = isAIConfigured(aiConfig) && aiConfig.layers.rescript
 
+  const scheduleNextUnresolved = (resolvedId: string) => {
+    clearAutoAdvance()
+    setFreshStampedId(resolvedId)
+    autoAdvanceTimerRef.current = window.setTimeout(() => {
+      const latestMemorials = useGameStore.getState().game.memorials
+      const curSelected = useGameStore.getState().selectedMemorialId
+      if (curSelected !== resolvedId) return
+      const nextUnresolved = latestMemorials.find((m) => !m.resolved && m.id !== resolvedId)
+      if (nextUnresolved) {
+        soundEngine.play('paper')
+        selectMemorial(nextUnresolved.id)
+      }
+    }, 950)
+  }
+
+  const handleSelectTab = (id: string) => {
+    clearAutoAdvance()
+    if (id !== activeMemorial?.id) {
+      soundEngine.play('paper')
+    }
+    selectMemorial(id)
+  }
+
+  const handleResolveChoice = (memorialId: string, choice: MemorialChoice) => {
+    resolveMemorialChoice(memorialId, choice)
+    scheduleNextUnresolved(memorialId)
+  }
+
   const handleCustomSubmit = async () => {
     if (!activeMemorial || !rescriptInput.trim() || isRescriptPending) return
     const text = rescriptInput.trim()
+    const targetId = activeMemorial.id
     setRescriptInput('')
-    await submitCustomRescript(activeMemorial.id, text)
+    await submitCustomRescript(targetId, text)
+    const nowResolved = useGameStore
+      .getState()
+      .game.memorials.find((m) => m.id === targetId)?.resolved
+    if (nowResolved) {
+      scheduleNextUnresolved(targetId)
+    }
   }
 
   return (
@@ -89,7 +138,7 @@ export function MemorialDesk() {
                 role="tab"
                 aria-selected={isActive}
                 className={`memorial-tab ${isActive ? 'active' : ''} ${m.resolved ? 'resolved' : ''}`}
-                onClick={() => selectMemorial(m.id)}
+                onClick={() => handleSelectTab(m.id)}
               >
                 <div className="memorial-tab-top">
                   <span>
@@ -188,8 +237,12 @@ export function MemorialDesk() {
 
               {/* Resolved Stamp OR Cabinet Draft Slips + Custom Vermilion Rescript */}
               {activeMemorial.resolved ? (
-                <div className="resolved-banner">
-                  <div className="resolved-stamp-mark">御批已行</div>
+                <div className={`resolved-banner ${freshStampedId === activeMemorial.id ? 'just-stamped' : ''}`}>
+                  <div
+                    className={`resolved-stamp-mark ${freshStampedId === activeMemorial.id ? 'stamp-slam' : ''}`}
+                  >
+                    御批已行
+                  </div>
                   <p className="resolved-rescript-quote">
                     朱批：「{activeMemorial.customRescript ?? activeMemorial.chosenLabel}」
                   </p>
@@ -224,7 +277,7 @@ export function MemorialDesk() {
                             type="button"
                             disabled={lockedBySuspicion || isRescriptPending}
                             className={`choice-btn tone-${choice.tone}`}
-                            onClick={() => resolveMemorialChoice(activeMemorial.id, choice)}
+                            onClick={() => handleResolveChoice(activeMemorial.id, choice)}
                           >
                             <div className="choice-top-row">
                               <span className="choice-label">

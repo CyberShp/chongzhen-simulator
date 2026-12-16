@@ -6,6 +6,7 @@ import { IMPERIAL_MANDATES } from '../engine/mandates'
 import type { Difficulty, ImperialMandateId } from '../engine/types'
 import { useCodexStore } from '../store/codexStore'
 import { useGameStore } from '../store/gameStore'
+import { useWindowStore } from '../store/windowStore'
 
 const MANDATE_SHORT_HINTS: Record<ImperialMandateId, { gain: string; cost: string }> = {
   canonical_crisis: { gain: '标准均衡·全线自由', cost: '无先发银粮扶持' },
@@ -94,7 +95,7 @@ export function TitleScreen() {
         <div className="mandate-selector-block">
           <div className="mandate-section-head">
             <span className="mandate-section-title">
-              <Scroll size={13} color="#9d2820" />
+              <Scroll size={13} color="#e5bc69" />
               先帝遗诏 · 潜邸密志
             </span>
             <span className="mandate-section-rec">适于：{activeMandate.recommendedFor}</span>
@@ -155,7 +156,10 @@ export function TitleScreen() {
             id="btn-start-new-game"
             type="button"
             className="btn btn-vermilion"
-            onClick={() => startNewGame(difficulty, mandate)}
+            onClick={() => {
+              useWindowStore.getState().resetLayout()
+              startNewGame(difficulty, mandate)
+            }}
           >
             <Play size={16} />
             登基执政（新开一局）
@@ -165,8 +169,11 @@ export function TitleScreen() {
             <button
               id="btn-continue-game"
               type="button"
-              className="btn btn-ebony"
-              onClick={continueSavedGame}
+              className="btn btn-gold"
+              onClick={() => {
+                useWindowStore.getState().resetLayout()
+                continueSavedGame()
+              }}
             >
               <RotateCcw size={16} />
               续批旧档
@@ -179,7 +186,7 @@ export function TitleScreen() {
             className="btn"
             onClick={() => setShowCodex(true)}
           >
-            <BookMarked size={16} color="#9d2820" />
+            <BookMarked size={16} color="#e5bc69" />
             大明图鉴（{unlockedEndingsCount}/{ENDINGS_CATALOG.length} 终局 ·{' '}
             {unlockedAchievementsCount}/{ACHIEVEMENTS_CATALOG.length} 勋章）
           </button>

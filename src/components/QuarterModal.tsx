@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { formatImperialDate, getClimateForTurn } from '../engine/dateUtils'
 import type { FactionId, MemoryRecord } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
+import { useWindowStore } from '../store/windowStore'
 
 const MEMORY_KIND_META: Record<
   MemoryRecord['kind'],
@@ -109,7 +110,10 @@ export function QuarterModal() {
             id="btn-confirm-quarter-modal"
             type="button"
             className="btn btn-vermilion"
-            onClick={() => setShowQuarterModal(false)}
+            onClick={() => {
+              setShowQuarterModal(false)
+              useWindowStore.getState().openWindow('memorial')
+            }}
           >
             展阅新季奏折
           </button>

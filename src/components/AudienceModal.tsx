@@ -106,7 +106,7 @@ export function AudienceModal() {
                 {activeAudience.messages.map((msg) => (
                   <div key={msg.id} className={`aud-msg ${msg.role}`}>
                     <div className="aud-msg-head">
-                      <strong style={{ color: msg.role === 'emperor' ? 'var(--vermilion)' : 'var(--bg-ebony)' }}>
+                      <strong style={{ color: msg.role === 'emperor' ? 'var(--vermilion)' : 'var(--gold-pale)' }}>
                         {msg.speakerName}
                       </strong>
                       {msg.speakerTitle && (

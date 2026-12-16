@@ -16,6 +16,7 @@ import {
 import { isAIConfigured } from '../ai/client'
 import { formatImperialDate, getClimateForTurn } from '../engine/dateUtils'
 import { useGameStore } from '../store/gameStore'
+import { useWindowStore } from '../store/windowStore'
 
 export function TopBar() {
   const game = useGameStore((s) => s.game)
@@ -24,6 +25,7 @@ export function TopBar() {
   const setShowChronicle = useGameStore((s) => s.setShowChronicle)
   const setShowCodex = useGameStore((s) => s.setShowCodex)
   const returnToTitle = useGameStore((s) => s.returnToTitle)
+  const openWindow = useWindowStore((s) => s.openWindow)
 
   const dateLabel = formatImperialDate(game.turn)
   const climate = getClimateForTurn(game.turn)
@@ -43,110 +45,126 @@ export function TopBar() {
             <span className="top-era-turn">第 {game.turn} / 67 季</span>
           </div>
           <div className="top-era-meta">
-            <span>天象：{climate.label}</span>
+            <span>{climate.label}</span>
             <span>·</span>
             <span>三饷 {game.fiscal.sanxiangLevel} 级</span>
             <span>·</span>
-            <span>官吏漏银 {Math.round(game.fiscal.corruptionRate * 100)}%</span>
+            <span>漏银 {Math.round(game.fiscal.corruptionRate * 100)}%</span>
           </div>
         </div>
       </div>
 
-      <div className="top-metrics" aria-label="大明核心国势">
-        <div
+      <div className="top-metrics" aria-label="大明核心国势（点击快速开启对应系统窗口）">
+        <button
+          type="button"
           className={`metric-chip ${game.fiscal.taicang <= 25 ? 'danger' : ''}`}
-          title="太仓公库（万两）：承担军饷、官俸与赈灾"
+          title="太仓公库（万两）：点击打开【户部变法】窗口"
+          onClick={() => openWindow('reforms')}
         >
-          <Coins size={14} color="#d6ad5c" />
+          <Coins size={14} color="#e5bc69" />
           <div>
             <div className="metric-chip-label">太仓银</div>
             <div className="metric-chip-value">{Math.round(game.fiscal.taicang)} 万</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`metric-chip ${game.fiscal.neitang <= 20 ? 'danger' : ''}`}
-          title="皇帝私库内帑（万两）：可用于贴补太仓、厂卫密查与救急"
+          title="皇帝私库内帑（万两）：点击打开【户部变法】窗口"
+          onClick={() => openWindow('reforms')}
         >
-          <Vault size={14} color="#c59765" />
+          <Vault size={14} color="#d4a06a" />
           <div>
             <div className="metric-chip-label">内帑</div>
             <div className="metric-chip-value">{Math.round(game.fiscal.neitang)} 万</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`metric-chip ${game.peopleMorale <= 30 ? 'danger' : ''}`}
-          title="天下民心"
+          title="天下民心：点击查看【圣躬御览】与京报舆情"
+          onClick={() => openWindow('emperor')}
         >
-          <Heart size={14} color="#de7a70" />
+          <Heart size={14} color="#ea7d73" />
           <div>
             <div className="metric-chip-label">民心</div>
             <div className="metric-chip-value">{game.peopleMorale}</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`metric-chip ${game.emperor.prestige <= 28 ? 'danger' : ''}`}
-          title="皇帝威望：影响诏令执行、募捐、议和与南迁承受力"
+          title="皇帝威望：点击查看【圣躬御览】"
+          onClick={() => openWindow('emperor')}
         >
-          <Crown size={14} color="#e5c171" />
+          <Crown size={14} color="#f0ca78" />
           <div>
             <div className="metric-chip-label">威望</div>
             <div className="metric-chip-value">{game.emperor.prestige}</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`metric-chip ${game.emperor.health <= 35 ? 'danger' : ''}`}
-          title="龙体健康：勤政过高持续焦劳将损耗龙体"
+          title="龙体健康：点击查看【圣躬御览】"
+          onClick={() => openWindow('emperor')}
         >
-          <Activity size={14} color="#76c59c" />
+          <Activity size={14} color="#6cd4a4" />
           <div>
             <div className="metric-chip-label">龙体</div>
             <div className="metric-chip-value">{game.emperor.health}</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`metric-chip ${game.qingPressure >= 75 || game.rebelStrength >= 75 ? 'danger' : ''}`}
-          title="辽东后金压力 / 中原流寇声势"
+          title="辽东后金压力 / 中原流寇声势：点击打开【兵部军机】"
+          onClick={() => openWindow('military')}
         >
-          <Flame size={14} color="#e46757" />
+          <Flame size={14} color="#ee6b5a" />
           <div>
             <div className="metric-chip-label">清 / 寇</div>
             <div className="metric-chip-value">
               {game.qingPressure} / {game.rebelStrength}
             </div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
           id="metric-grain-canal"
+          type="button"
           className={`metric-chip ${canalHealth < 45 ? 'danger' : ''}`}
-          title="江南大运河漕运命脉：< 45 将导致秋赋缩水与北方驻军吃紧，< 25 则断粮饥荒"
+          title="江南大运河漕运命脉：点击打开【兵部军机】查看与疏浚"
+          onClick={() => openWindow('military')}
         >
-          <Waves size={14} color={canalHealth < 45 ? '#f06e63' : '#74b8c4'} />
+          <Waves size={14} color={canalHealth < 45 ? '#f06e63' : '#66d1c6'} />
           <div>
-            <div className="metric-chip-label">漕运命脉</div>
+            <div className="metric-chip-label">漕运</div>
             <div className="metric-chip-value">{canalHealth}</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
           id="metric-execution-efficiency"
+          type="button"
           className={`metric-chip ${efficiencyPct < 72 ? 'danger' : ''}`}
-          title="朝堂政令通达率：受首辅能忠、派系不满、寒心与政敌内耗影响；< 72% 将触发阳奉阴违折损"
+          title="朝堂政令通达率：点击打开【六部朝堂】调和政敌与官署"
+          onClick={() => openWindow('court')}
         >
-          <Gauge size={14} color={efficiencyPct < 72 ? '#f06e63' : '#d6b46c'} />
+          <Gauge size={14} color={efficiencyPct < 72 ? '#f06e63' : '#e0bb6f'} />
           <div>
-            <div className="metric-chip-label">政令通达</div>
+            <div className="metric-chip-label">政令</div>
             <div className="metric-chip-value">{efficiencyPct}%</div>
           </div>
-        </div>
+        </button>
 
-        <div className="metric-chip" title="本季剩余勤政行动点（用于政令、人事、召对与调度）">
-          <Sparkles size={14} color="#f2d68d" />
+        <div className="metric-chip metric-chip-ap" title="本季剩余勤政行动点（用于政令、人事、召对与调度）">
+          <Sparkles size={14} color="#f5dc93" />
           <div>
             <div className="metric-chip-label">政令点</div>
             <div className="metric-chip-value">

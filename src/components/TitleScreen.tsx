@@ -1,9 +1,10 @@
-import { Archive, BookMarked, BookOpen, Cpu, Play, RotateCcw, Scroll, ShieldAlert } from 'lucide-react'
+import { Archive, BookMarked, BookOpen, Compass, Cpu, Play, RotateCcw, Scroll, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { ACHIEVEMENTS_CATALOG, ENDINGS_CATALOG } from '../data/codexCatalog'
 import { IMPERIAL_MANDATES } from '../engine/mandates'
-import type { Difficulty, ImperialMandateId } from '../engine/types'
+import { HISTORICAL_SCENARIOS } from '../engine/scenarios'
+import type { Difficulty, ImperialMandateId, ScenarioId } from '../engine/types'
 import { useCodexStore } from '../store/codexStore'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
@@ -17,6 +18,7 @@ const MANDATE_SHORT_HINTS: Record<ImperialMandateId, { gain: string; cost: strin
 }
 
 export function TitleScreen() {
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('tianqi_accession')
   const [difficulty, setDifficulty] = useState<Difficulty>('standard')
   const [mandate, setMandate] = useState<ImperialMandateId>('canonical_crisis')
   const [ironman, setIronman] = useState(false)
@@ -32,6 +34,7 @@ export function TitleScreen() {
 
   const aiReady = isAIConfigured(aiConfig)
   const activeMandate = IMPERIAL_MANDATES.find((m) => m.id === mandate) ?? IMPERIAL_MANDATES[0]
+  const activeScenario = HISTORICAL_SCENARIOS.find((s) => s.id === scenarioId) ?? HISTORICAL_SCENARIOS[0]
   const unlockedEndingsCount = Object.keys(codex.unlockedEndings).length
   const unlockedAchievementsCount = codex.unlockedAchievements.length
 
@@ -45,7 +48,7 @@ export function TitleScreen() {
         <div className="title-era-line">
           <span>天启七年 · 丁卯仲秋</span>
           <span>·</span>
-          <span>大明十七年危局政略</span>
+          <span>大明十七年危局政略 · V3.0</span>
         </div>
 
         <div className="title-heading-row">
@@ -57,9 +60,49 @@ export function TitleScreen() {
 
         <p className="title-subtitle">
           天启七年八月，十七岁的信王朱由检步入乾清宫。殿外魏忠贤党羽环伺，关外八旗铁骑虎视，
-          西北赤地千里、太仓银库见底。你将亲手批阅每一份真假难辨的奏折，在东林清议、厂卫密查、
-          多阶段变法与双线烽火之间，寻找那条几乎不存在的破局生路。
+          西北赤地千里、太仓银库见底。你将亲手批阅每一份真假难辨的奏折，在东林清议、内阁票拟、
+          厂卫密查、多阶段变法与双线决战之间，寻找那条几乎不存在的破局生路。
         </p>
+
+        {/* V3.0 Three Historical Scenarios Selector */}
+        <div className="scenario-selector-block">
+          <div className="mandate-section-head">
+            <span className="mandate-section-title">
+              <Compass size={13} color="#e5bc69" />
+              选择历史剧本（全本 / 中局 / 极限速通）
+            </span>
+            <span className="mandate-section-rec">
+              {activeScenario.eraLabel} · {activeScenario.targetLengthLabel}
+            </span>
+          </div>
+          <div className="scenario-grid" role="radiogroup" aria-label="选择历史剧本">
+            {HISTORICAL_SCENARIOS.map((sc) => {
+              const isSelected = sc.id === scenarioId
+              return (
+                <button
+                  key={sc.id}
+                  id={`btn-scenario-${sc.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  className={`scenario-card ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setScenarioId(sc.id)}
+                >
+                  <div className="scenario-card-top">
+                    <strong>{sc.title}</strong>
+                    <span className={`seal-stamp ${isSelected ? 'seal-stamp-solid' : 'seal-stamp-muted'}`}>
+                      {sc.badge}
+                    </span>
+                  </div>
+                  <div className="scenario-card-era">
+                    {sc.eraLabel} · {sc.targetLengthLabel}
+                  </div>
+                  <p className="scenario-card-desc">{sc.summary}</p>
+                </button>
+              )
+            })}
+          </div>
+        </div>
 
         <div className="title-difficulty-row" role="radiogroup" aria-label="选择游戏难度">
           <button
@@ -174,7 +217,7 @@ export function TitleScreen() {
             className="btn btn-vermilion"
             onClick={() => {
               useWindowStore.getState().resetLayout()
-              startNewGame(difficulty, mandate, ironman)
+              startNewGame(difficulty, mandate, ironman, scenarioId)
             }}
           >
             <Play size={16} />

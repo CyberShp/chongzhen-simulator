@@ -13,6 +13,7 @@ import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
 import type { FactionId } from '../engine/types'
 import { useCodexStore } from '../store/codexStore'
 import { useGameStore } from '../store/gameStore'
+import { MinisterPortrait } from './MinisterPortrait'
 
 type CodexTab = 'endings' | 'ministers' | 'achievements'
 type FactionFilter = 'all' | FactionId
@@ -254,16 +255,19 @@ export function CodexModal() {
                       className={`codex-card ${isEncountered ? 'unlocked' : 'locked'}`}
                     >
                       <div className="codex-card-head">
-                        <div>
-                          <div className="codex-card-title">
-                            <span>{m.name}</span>
-                            {m.courtesyName && m.courtesyName !== '无字' && (
-                              <span className="codex-courtesy">字 {m.courtesyName}</span>
-                            )}
-                          </div>
-                          <div className="codex-card-sub">
-                            {FACTION_LABELS[m.faction]} · 适任：
-                            {m.preferredOffices.map((o) => OFFICE_LABELS[o]).join(' / ')}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <MinisterPortrait ministerId={m.id} name={m.name} size="md" />
+                          <div>
+                            <div className="codex-card-title">
+                              <span>{m.name}</span>
+                              {m.courtesyName && m.courtesyName !== '无字' && (
+                                <span className="codex-courtesy">字 {m.courtesyName}</span>
+                              )}
+                            </div>
+                            <div className="codex-card-sub">
+                              {FACTION_LABELS[m.faction]} · 适任：
+                              {m.preferredOffices.map((o) => OFFICE_LABELS[o]).join(' / ')}
+                            </div>
                           </div>
                         </div>
                         <span

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { soundEngine } from './audio/soundEngine'
 import { AISettingsModal } from './components/AISettingsModal'
 import { AudienceModal } from './components/AudienceModal'
+import { BattleModal } from './components/BattleModal'
 import { CodexModal } from './components/CodexModal'
 import { CourtWindow } from './components/CourtWindow'
 import { EmperorWindow } from './components/EmperorWindow'
@@ -68,6 +69,7 @@ export function App() {
 
           {/* Cinematic & Narrative Modals */}
           <AudienceModal />
+          <BattleModal />
           <QuarterModal />
           <ChronicleModal />
           <EndingScroll />

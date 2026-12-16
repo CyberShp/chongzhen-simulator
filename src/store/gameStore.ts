@@ -8,16 +8,21 @@ import { soundEngine } from '../audio/soundEngine'
 import { isOnboardingDismissed } from '../components/OnboardingTour'
 import { assembleTurnMemorials } from '../data/fallbackMemorials'
 import { cloneGameState, executeActions } from '../engine/actions'
+import { buildActiveBattle, resolveDecisiveBattle } from '../engine/battles'
+import { applyCabinetDraftReaction, evaluateCabinetDraft } from '../engine/cabinetDraft'
 import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
 import { evaluateEndings } from '../engine/endings'
 import { createInitialGameState } from '../engine/initialState'
 import { getImperialMandate } from '../engine/mandates'
 import { migrateGameState } from '../engine/migrate'
 import { countEnactedReforms } from '../engine/reforms'
+import { getScenarioDef } from '../engine/scenarios'
 import { resolveQuarter } from '../engine/turnResolver'
 import type {
   ActiveAudience,
   AIConfig,
+  BattleId,
+  BattleTactic,
   Difficulty,
   EndingResult,
   GameState,
@@ -25,6 +30,7 @@ import type {
   Memorial,
   MemorialChoice,
   RegionId,
+  ScenarioId,
   WhitelistedAction,
 } from '../engine/types'
 import { useCodexStore } from './codexStore'
@@ -153,7 +159,12 @@ interface GameStore {
   toasts: ToastNotice[]
 
   // Navigation & Save lifecycle
-  startNewGame: (difficulty: Difficulty, mandate?: ImperialMandateId, ironman?: boolean) => void
+  startNewGame: (
+    difficulty: Difficulty,
+    mandate?: ImperialMandateId,
+    ironman?: boolean,
+    scenarioId?: ScenarioId,
+  ) => void
   continueSavedGame: () => void
   returnToTitle: () => void
   exportSaveJson: () => string
@@ -189,6 +200,15 @@ interface GameStore {
     chronicleText: string,
     category?: GameState['chronicle'][number]['category'],
   ) => void
+
+  // V3.0 Decisive Battle Command
+  triggerDecisiveBattle: (battleId: BattleId) => void
+  commitActiveBattle: (options: {
+    commanderId: string | null
+    tactic: BattleTactic
+    eunuchSupervised: boolean
+  }) => void
+  dismissActiveBattle: () => void
 
   // Layer 2: Court Audience / 平台召对
   openMemorialAudience: (memorial: Memorial) => void
@@ -249,8 +269,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       milestoneMetas: listMilestoneMetas(),
     }),
 
-  startNewGame: (difficulty, mandate = 'canonical_crisis', ironman = false) => {
-    const fresh = createInitialGameState(difficulty, mandate, ironman)
+  startNewGame: (
+    difficulty,
+    mandate = 'canonical_crisis',
+    ironman = false,
+    scenarioId = 'tianqi_accession',
+  ) => {
+    const fresh = createInitialGameState(difficulty, mandate, ironman, scenarioId)
     persistGame(fresh)
     clearPreviousQuarterSnapshot()
     useCodexStore.getState().recordRunStarted(fresh)
@@ -260,7 +285,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hasSavedGame: true,
       game: fresh,
       selectedMemorialId: fresh.memorials[0]?.id ?? null,
-      selectedRegionId: 'liaodong',
+      selectedRegionId: scenarioId === 'jiashen_100_days' ? 'jingji' : 'liaodong',
       activeAudience: null,
       showQuarterModal: false,
       showChronicle: false,
@@ -270,19 +295,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
       previousQuarterMeta: null,
     })
     const mandateDef = getImperialMandate(mandate)
+    const scenDef = getScenarioDef(scenarioId)
     const mandateHint = mandate === 'canonical_crisis' ? '' : `【${mandateDef.title}】`
     const ironmanHint = ironman ? '【铁人鉴证】' : ''
+    const scenHint = scenarioId === 'tianqi_accession' ? '' : `【${scenDef.title}】`
     get().pushToast(
       'info',
       difficulty === 'hell'
-        ? `已开启「历史炼狱」${ironmanHint}${mandateHint}：天启七年秋，大明危在旦夕。`
-        : `${ironmanHint}${mandateHint}天启七年秋，信王入继大统，乾清宫灯火通明。`,
+        ? `已开启「历史炼狱」${scenHint}${ironmanHint}${mandateHint}：${formatImperialDate(fresh.turn)}，大明危在旦夕。`
+        : `${scenHint}${ironmanHint}${mandateHint}${formatImperialDate(fresh.turn)}，乾清宫灯火通明。`,
     )
-    // Silently pre-generate an AI dynamic memorial for Turn 2 if AI Layer 3 is active
+    // Silently pre-generate an AI dynamic memorial for next turn if AI Layer 3 is active
     const { aiConfig } = get()
     if (isAIConfigured(aiConfig) && aiConfig.layers.memorials) {
       set({ isPregeneratingMemorial: true })
-      void generateAIDynamicMemorial(aiConfig, fresh, 2)
+      void generateAIDynamicMemorial(aiConfig, fresh, fresh.turn + 1)
         .then((mem) => {
           if (mem) {
             set((s) => ({
@@ -298,6 +325,61 @@ export const useGameStore = create<GameStore>((set, get) => ({
         })
         .catch(() => set({ isPregeneratingMemorial: false }))
     }
+  },
+
+  triggerDecisiveBattle: (battleId) => {
+    const { game } = get()
+    if (game.ending || game.activeBattle) return
+    if (game.actionPoints < 1) {
+      get().pushToast('warn', '本季政令点不足（需 1 点发起御前点将决战）')
+      return
+    }
+    const battle = buildActiveBattle(game, battleId)
+    if (!battle) return
+    soundEngine.play('drum')
+    const nextState = cloneGameState(game)
+    nextState.actionPoints = Math.max(0, nextState.actionPoints - 1)
+    nextState.activeBattle = battle
+    persistGame(nextState)
+    set({ game: nextState })
+  },
+
+  commitActiveBattle: (options) => {
+    const { game } = get()
+    if (!game.activeBattle || game.activeBattle.resolved) return
+    const { state: resolved, outcome } = resolveDecisiveBattle(game, game.activeBattle, options)
+    const ending = evaluateEndings(resolved)
+    if (ending) resolved.ending = ending
+
+    if (resolved.ending) {
+      playEndingSound(resolved.ending)
+    } else if (outcome.victoryTier === 'decisive_victory') {
+      soundEngine.play('triumph')
+    } else if (outcome.victoryTier === 'defeat') {
+      soundEngine.play('bell')
+    } else {
+      soundEngine.play('drum')
+    }
+
+    persistGame(resolved)
+    set({ game: resolved })
+    get().pushToast(
+      outcome.victoryTier === 'defeat' ? 'crimson' : 'gold',
+      outcome.summary,
+    )
+    syncCodexAndNotify(Boolean(game.ending), resolved, get().pushToast)
+    if (resolved.ending) {
+      void get().regenerateBiography()
+    }
+  },
+
+  dismissActiveBattle: () => {
+    const { game } = get()
+    if (!game.activeBattle) return
+    soundEngine.play('paper')
+    const nextState = { ...game, activeBattle: null }
+    persistGame(nextState)
+    set({ game: nextState })
   },
 
   continueSavedGame: () => {
@@ -508,9 +590,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const target = game.memorials.find((m) => m.id === memorialId)
     if (!target || target.resolved) return
 
+    const draftAdvice = evaluateCabinetDraft(game, target)
     const prevEnacted = countEnactedReforms(game)
     const report = executeActions(game, choice.actions)
     const nextState = report.state
+    const draftReaction = applyCabinetDraftReaction(nextState, draftAdvice, choice)
+    const combinedEffects = [
+      ...report.effectSummaries,
+      ...(draftReaction ? [draftReaction] : []),
+      ...report.warnings,
+    ]
     nextState.memorials = nextState.memorials.map((m) =>
       m.id === memorialId
         ? {
@@ -518,7 +607,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
             resolved: true,
             chosenLabel: choice.stampText,
             resolutionResponse: choice.responseText,
-            resolutionEffects: [...report.effectSummaries, ...report.warnings],
+            resolutionEffects: combinedEffects,
           }
         : m,
     )

@@ -1,0 +1,454 @@
+import { appendCourtMemory, cloneGameState } from './actions'
+import { clamp, formatImperialDate } from './dateUtils'
+import type {
+  ActiveBattle,
+  BattleId,
+  BattleOutcome,
+  BattleTactic,
+  GameState,
+  Minister,
+  RegionId,
+} from './types'
+import { computeRegionGarrisonPower, pushBackRebelCampaign, REGION_LABELS } from './warfare'
+
+export interface BattleTemplate {
+  id: BattleId
+  title: string
+  subtitle: string
+  theater: RegionId
+  enemyType: 'qing' | 'rebels'
+  enemyName: string
+  baseEnemyStrength: number
+  briefing: string
+  stakes: string
+  preferredCommanders: string[]
+  triggerCondition: (state: GameState) => boolean
+}
+
+export const BATTLE_TEMPLATES: readonly BattleTemplate[] = [
+  {
+    id: 'ningjin_defense',
+    title: '宁锦防线大保卫战',
+    subtitle: '凭坚城用大炮 · 关宁铁骑迎击八旗铁骑',
+    theater: 'liaodong',
+    enemyType: 'qing',
+    enemyName: '后金八旗主力',
+    baseEnemyStrength: 68,
+    briefing:
+      '关外女真铁骑大举南下直扑宁远、锦州坚城！城头红夷大炮蓄势待发，然边饷吃紧，此战将决定山海关外十年安危。',
+    stakes: '胜则重挫后金锋芒（清压大降、辽东掌控回升）；败则关宁损兵折将、建奴叩关！',
+    preferredCommanders: ['yuan_chonghuan', 'sun_chengzong', 'zu_dashou', 'wu_sangui'],
+    triggerCondition: (s) => s.turn >= 5 && s.qingPressure >= 60,
+  },
+  {
+    id: 'songjin_clash',
+    title: '松锦关外大决战',
+    subtitle: '倾国精锐出关会战 · 决定大明与大清国运',
+    theater: 'liaodong',
+    enemyType: 'qing',
+    enemyName: '皇太极亲统大清八旗',
+    baseEnemyStrength: 86,
+    briefing:
+      '皇太极亲率满蒙汉八旗精锐合围锦州、松山！九边主力云集辽西走廊，粮道脆弱，此战堪称大明关外生死赌局。',
+    stakes: '大捷可一战扭转辽东僵局（清压暴跌 22）；大败则关宁主力元气大伤、北疆危如累卵！',
+    preferredCommanders: ['hong_chengchou', 'wu_sangui', 'lu_xiangsheng', 'sun_chengzong', 'zu_dashou'],
+    triggerCondition: (s) => s.turn >= 26 && s.qingPressure >= 68,
+  },
+  {
+    id: 'tongguan_ambush',
+    title: '潼关南原伏击会战',
+    subtitle: '秦军决胜关中门户 · 剿灭闯贼精锐',
+    theater: 'central',
+    enemyType: 'rebels',
+    enemyName: '李自成闯营精锐',
+    baseEnemyStrength: 66,
+    briefing:
+      '李自成、罗汝才合股流窜陕豫交界，秦军主力扼守潼关险隘！若能以逸待劳一战围歼，可将流寇打回陕北山沟。',
+    stakes: '胜则流寇元气大伤、防线后退；败则中原州县糜烂、贼锋直扑洛阳！',
+    preferredCommanders: ['sun_chuanting', 'lu_xiangsheng', 'hong_chengchou', 'yang_sichang'],
+    triggerCondition: (s) => s.turn >= 12 && s.rebelStrength >= 52,
+  },
+  {
+    id: 'luoyang_relief',
+    title: '洛阳福藩急援会战',
+    subtitle: '抢救洛阳百万积银 · 决战豫西中州',
+    theater: 'central',
+    enemyType: 'rebels',
+    enemyName: '闯王数十万饥民大军',
+    baseEnemyStrength: 78,
+    briefing:
+      '李自成携河南大旱饥民围困洛阳！福王朱常洵府中囤积百万银粮，一旦城破散饷，中原流寇将滚雪球般彻底失控！',
+    stakes: '胜则保住洛阳并收复防线、威望大振；败则福藩遭劫、流寇势头暴涨！',
+    preferredCommanders: ['sun_chuanting', 'lu_xiangsheng', 'yang_sichang', 'hong_chengchou'],
+    triggerCondition: (s) =>
+      s.rebelCampaign.currentNode === 'luoyang' || (s.turn >= 28 && s.rebelStrength >= 66),
+  },
+  {
+    id: 'beijing_siege',
+    title: '京师广宁门背城死战',
+    subtitle: '天子守国门 · 紫禁城下最后一战',
+    theater: 'jingji',
+    enemyType: 'rebels',
+    enemyName: '大顺百万攻城大军',
+    baseEnemyStrength: 90,
+    briefing:
+      '烽火已照亮广宁门与德胜门城楼！大顺军列阵京城之下，京营、勤王边军与城头红夷炮已无退路，唯有一战定乾坤！',
+    stakes: '胜则击退大顺合围、京师转危为安；败则城防崩裂、社稷危在旦夕！',
+    preferredCommanders: ['wu_sangui', 'sun_chuanting', 'li_guozhen', 'lu_xiangsheng', 'yuan_chonghuan'],
+    triggerCondition: (s) =>
+      s.rebelCampaign.currentNode === 'beijing_gate' || s.regions.jingji.control <= 42,
+  },
+] as const
+
+export const TACTIC_METADATA: Record<
+  BattleTactic,
+  { label: string; subtitle: string; bonusDesc: string; riskDesc: string }
+> = {
+  fortify: {
+    label: '坚壁清野 · 凭炮稳守',
+    subtitle: '依城郭红夷炮消耗敌锋，极少伤亡',
+    bonusDesc: '西学火器加成翻倍，己方军力损耗极低，绝不轻易崩盘',
+    riskDesc: '难以一举全歼敌军，多为稳胜或僵持',
+  },
+  encircle: {
+    label: '步步为营 · 合围断粮',
+    subtitle: '借大运河/外援后勤稳步绞杀',
+    bonusDesc: '主帅能力与补给充足时胜率最稳，兼顾收复失地',
+    riskDesc: '若漕运断绝或监军掣肘，推进速度受阻',
+  },
+  blitz: {
+    label: '孤注一掷 · 铁骑突击',
+    subtitle: '亲兵精锐直捣中军，成败在此一举',
+    bonusDesc: '高风险高回报：大捷可彻底重创敌军并暴涨天子威望',
+    riskDesc: '若我军欠饷士气低或遇监军掣肘，极易大败损兵',
+  },
+}
+
+function collectCandidateCommanders(state: GameState, tpl: BattleTemplate): string[] {
+  const candidates: string[] = []
+  const pushIfAlive = (id: string | null | undefined) => {
+    if (!id || candidates.includes(id)) return
+    const m = state.ministers[id]
+    if (
+      m &&
+      m.availableFromTurn <= state.turn &&
+      (m.status === 'active' || m.status === 'idle')
+    ) {
+      candidates.push(id)
+    }
+  }
+
+  // Sitting theater commander first
+  if (tpl.enemyType === 'qing') {
+    pushIfAlive(state.offices.liaodong_commander)
+  } else {
+    pushIfAlive(state.offices.rebel_commander)
+  }
+  pushIfAlive(state.offices.war)
+
+  for (const pid of tpl.preferredCommanders) {
+    pushIfAlive(pid)
+  }
+
+  // Fallback to any living pragmatist/noble with highest ability
+  if (candidates.length < 2) {
+    const others = Object.values(state.ministers)
+      .filter(
+        (m) =>
+          m.availableFromTurn <= state.turn &&
+          (m.status === 'active' || m.status === 'idle') &&
+          !candidates.includes(m.id),
+      )
+      .sort((a, b) => b.ability - a.ability)
+    for (const m of others.slice(0, 3)) {
+      candidates.push(m.id)
+    }
+  }
+
+  return candidates.slice(0, 4)
+}
+
+export function buildActiveBattle(state: GameState, battleId: BattleId): ActiveBattle | null {
+  const tpl = BATTLE_TEMPLATES.find((b) => b.id === battleId)
+  if (!tpl) return null
+
+  const candidates = collectCandidateCommanders(state, tpl)
+  const pressureScale =
+    tpl.enemyType === 'qing'
+      ? Math.round((state.qingPressure - 50) * 0.35)
+      : Math.round((state.rebelStrength - 50) * 0.35)
+  const diffScale = state.difficulty === 'hell' ? 8 : 0
+  const enemyStrength = clamp(tpl.baseEnemyStrength + pressureScale + diffScale, 45, 115)
+
+  return {
+    id: tpl.id,
+    title: tpl.title,
+    subtitle: tpl.subtitle,
+    theater: tpl.theater,
+    enemyType: tpl.enemyType,
+    enemyName: tpl.enemyName,
+    enemyStrength,
+    briefing: tpl.briefing,
+    stakes: tpl.stakes,
+    candidateCommanderIds: candidates,
+    defaultCommanderId: candidates[0] ?? null,
+    canAssignEunuchSupervisor: true,
+    resolved: false,
+  }
+}
+
+/**
+ * Checks whether an unresolved iconic decisive battle should trigger at quarter transition.
+ */
+export function checkEligibleDecisiveBattle(state: GameState): ActiveBattle | null {
+  if (state.ending || state.activeBattle) return null
+  const resolved = new Set(state.resolvedBattleIds ?? [])
+
+  for (const tpl of BATTLE_TEMPLATES) {
+    if (resolved.has(tpl.id)) continue
+    if (tpl.triggerCondition(state)) {
+      return buildActiveBattle(state, tpl.id)
+    }
+  }
+  return null
+}
+
+/**
+ * Resolves a 3-step decisive battle with transparent Ming military math:
+ * Theater garrison + Commander ability/loyalty + Western firearms + Canal/External support
+ * vs Enemy force + Tactic variance + Eunuch supervisor friction.
+ */
+export function resolveDecisiveBattle(
+  baseState: GameState,
+  battle: ActiveBattle,
+  options: {
+    commanderId: string | null
+    tactic: BattleTactic
+    eunuchSupervised: boolean
+  },
+): { state: GameState; outcome: BattleOutcome } {
+  const state = cloneGameState(baseState)
+  const commander: Minister | undefined = options.commanderId
+    ? state.ministers[options.commanderId]
+    : undefined
+  const commanderName = commander ? commander.name : '御前临时督阵诸将'
+
+  // 1. Compute Ming combat power in theater (plus adjacent reserve bonus if capital defense)
+  const directGarrison = computeRegionGarrisonPower(state, battle.theater)
+  const fallbackReserve =
+    battle.theater === 'jingji'
+      ? Math.round(computeRegionGarrisonPower(state, 'liaodong') * 0.22)
+      : Math.round(computeRegionGarrisonPower(state, 'jingji') * 0.18)
+  const baseForce = Math.max(24, directGarrison + fallbackReserve)
+
+  const cmdAbility = commander ? commander.ability : 55
+  const cmdLoyalty = commander ? commander.loyalty : 60
+  const cmdBonus = Math.round((cmdAbility - 50) * 0.45 + (cmdLoyalty - 50) * 0.15)
+
+  // Western firearms & Macau guns boost (doubled under fortify!)
+  const macauFactor = (state.externalPowers?.macauGuns ?? 20) * 0.12
+  const firearmsBase = state.westernTech * 0.22 + macauFactor
+  const firearmsBonus = Math.round(
+    options.tactic === 'fortify' ? firearmsBase * 1.65 : firearmsBase,
+  )
+
+  // External geopolitical support
+  const koreaBonus =
+    battle.enemyType === 'qing' ? Math.round((state.externalPowers?.koreaPidao ?? 30) * 0.12) : 0
+  const canalSupplyMod =
+    (state.grainCanalHealth ?? 70) < 35 ? -10 : (state.grainCanalHealth ?? 70) < 50 ? -4 : 4
+
+  // Eunuch supervisor trade-off: prevents betrayal & trims suspicion, but causes -12% command friction!
+  const eunuchFriction = options.eunuchSupervised ? -11 : 0
+
+  // Tactic deterministic modifier + slight campaign swing
+  const tacticMod =
+    options.tactic === 'fortify' ? 5 : options.tactic === 'encircle' ? 7 : 12
+  const blitzRisk =
+    options.tactic === 'blitz' && (options.eunuchSupervised || canalSupplyMod < 0) ? -14 : 0
+
+  const mingPower = clamp(
+    Math.round(
+      baseForce + cmdBonus + firearmsBonus + koreaBonus + canalSupplyMod + eunuchFriction + tacticMod + blitzRisk,
+    ),
+    18,
+    160,
+  )
+  const enemyPower = battle.enemyStrength
+  const margin = mingPower - enemyPower
+
+  let victoryTier: BattleOutcome['victoryTier']
+  if (margin >= 16) {
+    victoryTier = 'decisive_victory'
+  } else if (margin >= 2) {
+    victoryTier = 'marginal_victory'
+  } else if (margin >= -12) {
+    victoryTier = 'stalemate'
+  } else {
+    victoryTier = 'defeat'
+  }
+
+  // 2. Build vivid 3-phase battle report
+  const phases: string[] = [
+    `【前哨交锋】${commanderName}率部于${REGION_LABELS[battle.theater]}列阵迎战${battle.enemyName}（明军综合战力 ${mingPower} vs 敌军 ${enemyPower}）。${
+      firearmsBonus >= 12 ? `红夷巨炮轰鸣震野，先挫敌军锐气（火器加成 +${firearmsBonus}）。` : '双方短兵相接，箭矢如蝗。'
+    }`,
+    options.eunuchSupervised
+      ? `【中军掣肘】司礼监监军太监屡次越权催战、核扣赏银，${commanderName}行军布阵大受牵制（战力折损 -11）。`
+      : `【中军决断】陛下未派内臣掣肘，${commanderName}依「${TACTIC_METADATA[options.tactic].label}」全权指挥，三军将士死战用命！`,
+  ]
+
+  const effectSummaries: string[] = []
+
+  // Eunuch supervisor political side-effects
+  if (options.eunuchSupervised) {
+    state.emperor.suspicion = clamp(state.emperor.suspicion - 4, 0, 100)
+    state.factions.eunuch.influence = clamp(state.factions.eunuch.influence + 5, 0, 100)
+    state.factions.pragmatists.satisfaction = clamp(
+      state.factions.pragmatists.satisfaction - 7,
+      0,
+      100,
+    )
+    effectSummaries.push('太监监军：猜忌 -4，阉党势力 +5，实干边军满意 -7')
+  } else {
+    state.emperor.suspicion = clamp(state.emperor.suspicion + 3, 0, 100)
+    if (commander) {
+      commander.loyalty = clamp(commander.loyalty + 5, 0, 100)
+    }
+    effectSummaries.push(`专任主帅：${commanderName}忠诚 +5，猜忌 +3`)
+  }
+
+  // Apply theater consequences by outcome tier
+  const theaterArmies = Object.values(state.armies).filter((a) => a.region === battle.theater)
+  const lossScale = options.tactic === 'fortify' ? 0.6 : options.tactic === 'blitz' ? 1.35 : 1.0
+
+  if (victoryTier === 'decisive_victory') {
+    phases.push(
+      `【鸣金大捷】明军一举击溃${battle.enemyName}中军，斩获旗鼓无算，捷报八百里加急驰入乾清宫！`,
+    )
+    state.emperor.prestige = clamp(state.emperor.prestige + 10, 0, 100)
+    state.peopleMorale = clamp(state.peopleMorale + 8, 0, 100)
+    state.regions[battle.theater].control = clamp(state.regions[battle.theater].control + 10, 0, 100)
+    if (battle.enemyType === 'qing') {
+      state.qingPressure = clamp(state.qingPressure - 20, 0, 100)
+      effectSummaries.push('大捷！后金压力 -20、威望 +10、民心 +8')
+    } else {
+      state.rebelStrength = clamp(state.rebelStrength - 20, 0, 100)
+      const pushed = pushBackRebelCampaign(state, 48)
+      effectSummaries.push(pushed ?? '大捷！流寇声势 -20、贼锋大幅受挫、威望 +10')
+    }
+    for (const a of theaterArmies) {
+      a.morale = clamp(a.morale + 10, 0, 100)
+      a.strength = clamp(a.strength - Math.round(3 * lossScale), 10, 100)
+    }
+    appendCourtMemory(state, {
+      kind: 'heroic_save',
+      involvedIds: [commander?.id ?? 'pragmatists', 'pragmatists'],
+      summary: `${commanderName}于「${battle.title}」中力挽狂澜斩获大捷，朝野振奋、威震九边！`,
+      weight: 9,
+    })
+  } else if (victoryTier === 'marginal_victory') {
+    phases.push(`【苦战奏捷】将士血战终日，虽伤亡不轻，终将${battle.enemyName}击退数十里。`)
+    state.emperor.prestige = clamp(state.emperor.prestige + 5, 0, 100)
+    state.regions[battle.theater].control = clamp(state.regions[battle.theater].control + 5, 0, 100)
+    if (battle.enemyType === 'qing') {
+      state.qingPressure = clamp(state.qingPressure - 11, 0, 100)
+      effectSummaries.push('小胜！后金压力 -11、战区掌控 +5、威望 +5')
+    } else {
+      state.rebelStrength = clamp(state.rebelStrength - 12, 0, 100)
+      const pushed = pushBackRebelCampaign(state, 24)
+      effectSummaries.push(pushed ?? '小胜！流寇声势 -12、战区掌控 +5、威望 +5')
+    }
+    for (const a of theaterArmies) {
+      a.morale = clamp(a.morale + 4, 0, 100)
+      a.strength = clamp(a.strength - Math.round(6 * lossScale), 10, 100)
+    }
+  } else if (victoryTier === 'stalemate') {
+    phases.push(`【鏖战相持】两军互有攻守，明军守住要冲未失寸土，然军械粮草损耗甚巨。`)
+    state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - 10))
+    if (battle.enemyType === 'qing') {
+      state.qingPressure = clamp(state.qingPressure - 3, 0, 100)
+      effectSummaries.push('相持：暂缓敌锋（清压 -3），耗太仓军费 10 万两')
+    } else {
+      state.rebelStrength = clamp(state.rebelStrength - 4, 0, 100)
+      effectSummaries.push('相持：稳住阵脚（寇势 -4），耗太仓军费 10 万两')
+    }
+    for (const a of theaterArmies) {
+      a.strength = clamp(a.strength - Math.round(7 * lossScale), 10, 100)
+    }
+  } else {
+    phases.push(
+      `【战局失利】明军阵脚动摇、后援不继，遭${battle.enemyName}趁势反扑，防线告急！`,
+    )
+    state.emperor.prestige = clamp(state.emperor.prestige - 8, 0, 100)
+    state.peopleMorale = clamp(state.peopleMorale - 6, 0, 100)
+    state.regions[battle.theater].control = clamp(state.regions[battle.theater].control - 10, 0, 100)
+    if (battle.enemyType === 'qing') {
+      state.qingPressure = clamp(state.qingPressure + 10, 0, 100)
+      effectSummaries.push('败绩！后金压力 +10、战区掌控 -10、威望 -8')
+    } else {
+      state.rebelStrength = clamp(state.rebelStrength + 10, 0, 100)
+      effectSummaries.push('败绩！流寇声势 +10、战区掌控 -10、威望 -8')
+    }
+    for (const a of theaterArmies) {
+      a.morale = clamp(a.morale - 10, 0, 100)
+      a.strength = clamp(a.strength - Math.round(12 * lossScale), 8, 100)
+    }
+    appendCourtMemory(state, {
+      kind: 'broken_promise',
+      involvedIds: [commander?.id ?? 'pragmatists', 'donglin'],
+      summary: `「${battle.title}」折损精锐失利，朝中言官纷起弹劾主帅与兵部失策。`,
+      weight: 8,
+    })
+  }
+
+  const tierTitle =
+    victoryTier === 'decisive_victory'
+      ? '大明大捷'
+      : victoryTier === 'marginal_victory'
+        ? '苦战奏捷'
+        : victoryTier === 'stalemate'
+          ? '鏖战相持'
+          : '兵败告急'
+
+  const summary = `【${tierTitle}】${commanderName}奉旨行「${TACTIC_METADATA[options.tactic].label}」，${
+    victoryTier === 'decisive_victory'
+      ? '一举大破敌锋，九边振奋！'
+      : victoryTier === 'marginal_victory'
+        ? '浴血奋战击退来敌。'
+        : victoryTier === 'stalemate'
+          ? '勉力稳住防线。'
+          : '损兵折将退守孤城，朝野震动！'
+  }`
+
+  // Record battle as resolved in state
+  state.resolvedBattleIds = Array.from(new Set([...(state.resolvedBattleIds ?? []), battle.id]))
+  const outcome: BattleOutcome = {
+    victoryTier,
+    commanderName,
+    tactic: options.tactic,
+    eunuchSupervised: options.eunuchSupervised,
+    mingPower,
+    enemyPower,
+    phases,
+    summary,
+    effectSummaries,
+  }
+  state.activeBattle = {
+    ...battle,
+    resolved: true,
+    result: outcome,
+  }
+  state.chronicle = [
+    {
+      id: `bat_${battle.id}_${state.turn}`,
+      turn: state.turn,
+      dateLabel: formatImperialDate(state.turn),
+      category: 'military' as const,
+      text: `【${battle.title}】${summary}`,
+    },
+    ...state.chronicle,
+  ].slice(0, 160)
+
+  return { state, outcome }
+}

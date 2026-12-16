@@ -2,7 +2,10 @@ import { OFFICE_LABELS } from '../engine/dateUtils'
 import { buildGroundTruthSeed, type TruthGenerationSeed } from '../engine/truthFactory'
 import type { GameState, Memorial, MemorialChoice } from '../engine/types'
 import { HISTORICAL_EVENTS } from './historicalEvents'
+import { PALACE_MEMORIALS } from './palaceEvents'
 import { SIDE_MEMORIALS, type SideMemorialDef } from './sideMemorials'
+
+const ALL_SIDE_MEMORIALS: SideMemorialDef[] = [...SIDE_MEMORIALS, ...PALACE_MEMORIALS]
 
 /**
  * Builds a complete, richly authored fallback memorial from a deterministic TruthGenerationSeed.
@@ -406,8 +409,8 @@ function pickNextSideMemorial(
 
   let bestCandidate: { def: SideMemorialDef; built: Memorial; score: number } | null = null
 
-  for (let i = 0; i < SIDE_MEMORIALS.length; i++) {
-    const def = SIDE_MEMORIALS[i]
+  for (let i = 0; i < ALL_SIDE_MEMORIALS.length; i++) {
+    const def = ALL_SIDE_MEMORIALS[i]
     if (alreadyTriggered.has(def.id)) continue
     if (def.minTurn !== undefined && state.turn < def.minTurn) continue
     if (def.maxTurn !== undefined && state.turn > def.maxTurn) continue

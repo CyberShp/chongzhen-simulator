@@ -3921,6 +3921,536 @@ select {
 }
 
 /* =========================================================
+   V3.0: PORTRAITS, CABINET DRAFT, MAP LAYERS, BATTLES & SCENARIOS
+   ========================================================= */
+.minister-portrait {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1.5px solid rgba(216, 174, 96, 0.52);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+  background: #140f0c;
+}
+
+.minister-portrait.fallen {
+  filter: grayscale(0.75) contrast(0.95);
+  border-color: rgba(188, 62, 52, 0.65);
+}
+
+.portrait-status-tag {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(168, 36, 28, 0.9);
+  color: #ffe8e2;
+  font-family: var(--font-serif);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.memorial-head-with-portrait {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+/* Grand Secretary Cabinet Draft Ribbon inside Xuan-Paper Memorial */
+.cabinet-draft-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  margin-bottom: 11px;
+  border-radius: 4px;
+  background: rgba(145, 102, 38, 0.11);
+  border: 1px solid rgba(154, 108, 42, 0.34);
+  border-left: 3px solid #9e6b24;
+}
+
+.cabinet-draft-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.cabinet-draft-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #6b4314;
+}
+
+.cabinet-draft-tag.strong {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(157, 40, 32, 0.14);
+  border: 1px solid rgba(157, 40, 32, 0.36);
+  color: #9d2820;
+  font-size: 0.65rem;
+}
+
+.cabinet-draft-note {
+  font-size: 0.77rem;
+  line-height: 1.48;
+  color: #4a3521;
+  margin-top: 2px;
+}
+
+.choice-badges-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.cabinet-pick-pill {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(158, 107, 36, 0.16);
+  border: 1px solid rgba(158, 107, 36, 0.45);
+  color: #744812;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.remonstrance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(168, 38, 30, 0.14);
+  border: 1px solid rgba(168, 38, 30, 0.42);
+  color: #9b261e;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.choice-btn.cabinet-recommended {
+  border-color: rgba(158, 107, 36, 0.56);
+}
+
+/* TitleScreen 3-Scenario Selector */
+.scenario-selector-block {
+  margin-bottom: 14px;
+}
+
+.scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scenario-card {
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 5px;
+  background: rgba(20, 15, 12, 0.76);
+  border: 1px solid rgba(205, 166, 98, 0.25);
+  color: var(--ink-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 140ms ease;
+}
+
+.scenario-card:hover {
+  border-color: rgba(226, 180, 96, 0.62);
+  background: rgba(34, 24, 18, 0.88);
+}
+
+.scenario-card.selected {
+  border-color: #e5bc69;
+  background: linear-gradient(180deg, rgba(64, 34, 22, 0.88) 0%, rgba(28, 18, 14, 0.92) 100%);
+  box-shadow: 0 0 0 1px rgba(229, 188, 105, 0.35);
+}
+
+.scenario-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-serif);
+  font-size: 0.86rem;
+  color: #f6e7cc;
+}
+
+.scenario-card-top .seal-stamp {
+  font-size: 0.63rem;
+  padding: 0 5px;
+}
+
+.scenario-card-era {
+  font-size: 0.71rem;
+  color: #e0b868;
+}
+
+.scenario-card-desc {
+  margin: 0;
+  font-size: 0.73rem;
+  line-height: 1.48;
+  color: var(--ink-secondary);
+}
+
+/* Map Layer Filter & Zoom Bar */
+.strategy-map-canvas {
+  cursor: grab;
+}
+
+.strategy-map-canvas:active {
+  cursor: grabbing;
+}
+
+.map-toolbar-dock {
+  position: fixed;
+  left: 88px;
+  top: 68px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(18, 14, 11, 0.92);
+  border: 1px solid rgba(214, 168, 86, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+}
+
+.map-layer-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.map-layer-btn {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbbba2;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.map-layer-btn:hover {
+  color: #f5e6cc;
+  background: rgba(214, 168, 86, 0.14);
+}
+
+.map-layer-btn.active {
+  background: rgba(184, 52, 40, 0.34);
+  border-color: rgba(235, 134, 108, 0.65);
+  color: #ffe8d6;
+}
+
+.map-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(214, 168, 86, 0.25);
+}
+
+.map-zoom-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(214, 168, 86, 0.3);
+  background: rgba(34, 26, 20, 0.85);
+  color: #e6d1ae;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.map-zoom-btn:hover {
+  border-color: #e5bc69;
+  color: #fff3dc;
+}
+
+.map-zoom-readout {
+  font-size: 0.7rem;
+  color: #cbbba2;
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* MilitaryWindow V3.0 Battle Alert & External Powers */
+.battle-alert-card {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 5px;
+  background: rgba(176, 42, 34, 0.2);
+  border: 1px solid rgba(238, 106, 90, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.battle-alert-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.75rem;
+}
+
+.battle-alert-copy strong {
+  color: #ffd0c6;
+  font-size: 0.8rem;
+}
+
+.battle-alert-copy span {
+  color: #dcb8b0;
+}
+
+.ext-power-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.ext-power-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.ext-power-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  margin-bottom: 4px;
+  color: var(--ink-secondary);
+}
+
+/* BattleModal Decisive Campaign UI */
+.battle-briefing-box {
+  padding: 11px 13px;
+  border-radius: 5px;
+  background: rgba(176, 44, 34, 0.12);
+  border: 1px solid rgba(226, 114, 96, 0.4);
+  margin-bottom: 14px;
+}
+
+.battle-briefing-text {
+  margin: 0 0 6px 0;
+  font-size: 0.86rem;
+  line-height: 1.65;
+  color: #f0e3cf;
+}
+
+.battle-stakes-line {
+  font-size: 0.78rem;
+  color: #f0c878;
+}
+
+.battle-planning-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.battle-commander-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px;
+}
+
+.battle-commander-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(255, 245, 224, 0.04);
+  border: 1px solid rgba(214, 168, 86, 0.25);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.battle-commander-card:hover {
+  border-color: rgba(229, 188, 105, 0.6);
+}
+
+.battle-commander-card.selected {
+  border-color: #e5bc69;
+  background: rgba(214, 168, 86, 0.14);
+}
+
+.battle-cmd-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.battle-cmd-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.85rem;
+}
+
+.battle-cmd-stats {
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+  margin-top: 3px;
+}
+
+.battle-supervisor-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.battle-option-pill {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 5px;
+  background: rgba(255, 245, 224, 0.04);
+  border: 1px solid rgba(214, 168, 86, 0.26);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.battle-option-pill strong {
+  display: block;
+  font-size: 0.82rem;
+  margin-bottom: 2px;
+}
+
+.battle-option-pill span {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.battle-option-pill.selected {
+  border-color: #63d1a4;
+  background: rgba(54, 134, 102, 0.16);
+}
+
+.battle-option-pill.selected.danger {
+  border-color: #ef6c5d;
+  background: rgba(176, 44, 34, 0.2);
+}
+
+.battle-tactic-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.battle-tactic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 5px;
+  background: rgba(255, 245, 224, 0.04);
+  border: 1px solid rgba(214, 168, 86, 0.26);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.battle-tactic-card strong {
+  font-family: var(--font-serif);
+  font-size: 0.84rem;
+  color: #f3d285;
+}
+
+.battle-tactic-card.selected {
+  border-color: #e5bc69;
+  background: rgba(214, 168, 86, 0.16);
+}
+
+.battle-tactic-sub {
+  font-size: 0.72rem;
+  color: #d6c5ad;
+}
+
+.battle-tactic-gain {
+  font-size: 0.7rem;
+  color: #6fd8aa;
+  line-height: 1.4;
+}
+
+.battle-tactic-risk {
+  font-size: 0.7rem;
+  color: #f0887a;
+  line-height: 1.4;
+}
+
+.battle-outcome-box {
+  padding: 13px 15px;
+  border-radius: 6px;
+  background: rgba(28, 22, 18, 0.9);
+  border: 1.5px solid rgba(214, 168, 86, 0.55);
+}
+
+.battle-outcome-box.tier-decisive_victory {
+  border-color: #63d1a4;
+  background: rgba(26, 62, 48, 0.34);
+}
+
+.battle-outcome-box.tier-defeat {
+  border-color: #ef6c5d;
+  background: rgba(114, 26, 20, 0.34);
+}
+
+.battle-outcome-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+}
+
+.battle-phases-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.battle-phase-line {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.28);
+  border-left: 3px solid rgba(229, 188, 105, 0.65);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: #eee2ce;
+}
+
+/* =========================================================
    RESPONSIVE SAFETY (1280px LAPTOPS & SMALLER VIEWPORTS)
    ========================================================= */
 @media (max-width: 1440px) {
@@ -3982,6 +4512,16 @@ select {
 }
 
 @media (max-width: 960px) {
+  .scenario-grid,
+  .battle-supervisor-row,
+  .battle-tactic-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .map-toolbar-dock {
+    display: none;
+  }
+
   .mandate-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

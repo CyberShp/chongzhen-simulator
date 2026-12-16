@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   CheckCircle2,
   Feather,
   Loader2,
@@ -11,9 +12,11 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { soundEngine } from '../audio/soundEngine'
+import { evaluateCabinetDraft } from '../engine/cabinetDraft'
 import type { FactionId, MemorialChoice } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
+import { MinisterPortrait } from './MinisterPortrait'
 
 const FACTION_BADGE: Record<FactionId, string> = {
   donglin: '东林士林',
@@ -166,29 +169,40 @@ export function MemorialDesk() {
         </div>
 
         {/* Authentic Red-Ruled Ming Memorial Sheet (Warm Xuan-Paper inside Dark Lacquer Window) */}
-        {activeMemorial ? (
+        {activeMemorial ? (() => {
+          const draftAdvice = evaluateCabinetDraft(game, activeMemorial)
+          const senderMinister = game.ministers[activeMemorial.senderId]
+          return (
           <article key={activeMemorial.id} className="memorial-sheet paper-surface">
             <div className="memorial-sheet-inner">
               <div className="memorial-head">
-                <div>
-                  <div className="memorial-eyebrow">
-                    {activeMemorial.isHistorical
-                      ? '内阁封进 · 崇祯朝史实要案'
-                      : activeMemorial.isAiGenerated
-                        ? '通政司急递 · AI 春秋笔法动态折'
-                        : '通政司封进 · 地方章奏'}
-                  </div>
-                  <h1 className="memorial-title">{activeMemorial.title}</h1>
-                  <div className="memorial-sender">
-                    <span>
-                      具奏人：<strong>{activeMemorial.senderName}</strong>（{activeMemorial.senderTitle}）
-                    </span>
-                    <span className="seal-stamp seal-stamp-muted">
-                      {FACTION_BADGE[activeMemorial.senderFaction]}
-                    </span>
-                    {activeMemorial.isHistorical && (
-                      <span className="seal-stamp seal-stamp-gold">正史节点</span>
-                    )}
+                <div className="memorial-head-with-portrait">
+                  <MinisterPortrait
+                    ministerId={activeMemorial.senderId}
+                    name={activeMemorial.senderName}
+                    size="md"
+                    status={senderMinister?.status}
+                  />
+                  <div>
+                    <div className="memorial-eyebrow">
+                      {activeMemorial.isHistorical
+                        ? '内阁封进 · 崇祯朝史实要案'
+                        : activeMemorial.isAiGenerated
+                          ? '通政司急递 · AI 春秋笔法动态折'
+                          : '通政司封进 · 地方章奏'}
+                    </div>
+                    <h1 className="memorial-title">{activeMemorial.title}</h1>
+                    <div className="memorial-sender">
+                      <span>
+                        具奏人：<strong>{activeMemorial.senderName}</strong>（{activeMemorial.senderTitle}）
+                      </span>
+                      <span className="seal-stamp seal-stamp-muted">
+                        {FACTION_BADGE[activeMemorial.senderFaction]}
+                      </span>
+                      {activeMemorial.isHistorical && (
+                        <span className="seal-stamp seal-stamp-gold">正史节点</span>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -259,6 +273,26 @@ export function MemorialDesk() {
                 </div>
               ) : (
                 <>
+                  {/* V3.0 Grand Secretary Cabinet Draft Ribbon */}
+                  <div className="cabinet-draft-ribbon">
+                    {draftAdvice.secretaryId && (
+                      <MinisterPortrait
+                        ministerId={draftAdvice.secretaryId}
+                        name={draftAdvice.secretaryName}
+                        size="sm"
+                      />
+                    )}
+                    <div className="cabinet-draft-copy">
+                      <div className="cabinet-draft-label">
+                        内阁票拟 · {draftAdvice.secretaryName}
+                        {draftAdvice.isStrongSecretary && (
+                          <span className="cabinet-draft-tag strong">强势首辅</span>
+                        )}
+                      </div>
+                      <div className="cabinet-draft-note">{draftAdvice.draftNote}</div>
+                    </div>
+                  </div>
+
                   <div className="choices-section-label">内阁票拟签条 · 伏乞圣裁</div>
                   <div className="choices-list">
                     {activeMemorial.choices
@@ -270,13 +304,17 @@ export function MemorialDesk() {
                       .map((choice) => {
                         const lockedBySuspicion =
                           Boolean(choice.blockedByHighSuspicion) && game.emperor.suspicion >= 75
+                        const isSecretaryPick = draftAdvice.recommendedChoiceId === choice.id
+                        const risksRemonstrance =
+                          draftAdvice.remonstranceChoiceIds.includes(choice.id) &&
+                          !choice.requiresAudited
                         return (
                           <button
                             key={choice.id}
                             id={`choice-${choice.id}`}
                             type="button"
                             disabled={lockedBySuspicion || isRescriptPending}
-                            className={`choice-btn tone-${choice.tone}`}
+                            className={`choice-btn tone-${choice.tone} ${isSecretaryPick ? 'cabinet-recommended' : ''}`}
                             onClick={() => handleResolveChoice(activeMemorial.id, choice)}
                           >
                             <div className="choice-top-row">
@@ -284,7 +322,21 @@ export function MemorialDesk() {
                                 {lockedBySuspicion && <Lock size={13} style={{ marginRight: 5 }} />}
                                 {choice.label}
                               </span>
-                              <span className="choice-stamp">朱批「{choice.stampText}」</span>
+                              <div className="choice-badges-right">
+                                {isSecretaryPick && (
+                                  <span className="cabinet-pick-pill">首辅票拟</span>
+                                )}
+                                {risksRemonstrance && (
+                                  <span
+                                    className="remonstrance-pill"
+                                    title="东林清议势大，行此策恐遭六科言官封驳弹劾"
+                                  >
+                                    <AlertTriangle size={10} />
+                                    六科封驳
+                                  </span>
+                                )}
+                                <span className="choice-stamp">朱批「{choice.stampText}」</span>
+                              </div>
                             </div>
                             <span className="choice-desc">
                               {lockedBySuspicion
@@ -357,7 +409,8 @@ export function MemorialDesk() {
               )}
             </div>
           </article>
-        ) : null}
+          )
+        })() : null}
 
         {allResolved && (
           <div className="memorial-all-done-strip">

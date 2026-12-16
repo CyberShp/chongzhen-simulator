@@ -12,6 +12,7 @@ import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { FactionId, OfficeId } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
+import { MinisterPortrait } from './MinisterPortrait'
 
 export function CourtWindow() {
   const [expandedOffice, setExpandedOffice] = useState<OfficeId | null>('grand_secretary')
@@ -183,9 +184,18 @@ export function CourtWindow() {
                       }
                     }}
                   >
-                    <div className="office-monogram" aria-hidden="true">
-                      {minister ? minister.name.slice(0, 1) : '缺'}
-                    </div>
+                    {minister ? (
+                      <MinisterPortrait
+                        ministerId={minister.id}
+                        name={minister.name}
+                        size="md"
+                        status={minister.status}
+                      />
+                    ) : (
+                      <div className="office-monogram" aria-hidden="true">
+                        缺
+                      </div>
+                    )}
                     <div className="office-card-title-col">
                       <div className="office-card-top-line">
                         <span className="office-role-pill">{OFFICE_LABELS[officeId]}</span>

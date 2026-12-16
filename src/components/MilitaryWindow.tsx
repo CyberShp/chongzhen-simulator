@@ -1,5 +1,7 @@
 import {
+  Anchor,
   ArrowRight,
+  Compass,
   Flame,
   Navigation,
   Shield,
@@ -8,6 +10,7 @@ import {
   Wheat,
 } from 'lucide-react'
 import { useState } from 'react'
+import { BATTLE_TEMPLATES } from '../engine/battles'
 import type { ArmyId, ArmyState, RebelNodeId, RegionId } from '../engine/types'
 import {
   REBEL_NODE_DESCRIPTIONS,
@@ -50,6 +53,7 @@ export function MilitaryWindow() {
   const selectedRegionId = useGameStore((s) => s.selectedRegionId)
   const selectRegion = useGameStore((s) => s.selectRegion)
   const executeImperialDecree = useGameStore((s) => s.executeImperialDecree)
+  const triggerDecisiveBattle = useGameStore((s) => s.triggerDecisiveBattle)
 
   const [redeployTargets, setRedeployTargets] = useState<Partial<Record<ArmyId, RegionId>>>({})
 
@@ -58,6 +62,13 @@ export function MilitaryWindow() {
   const localArmies = allArmies.filter((a) => a.region === selectedRegionId)
   const inboundArmies = allArmies.filter((a) => a.inTransitTo === selectedRegionId)
   const canalHealth = game.grainCanalHealth ?? 70
+  const zhangThreat = game.zhangXianzhongThreat ?? 12
+  const extPowers = game.externalPowers ?? { koreaPidao: 42, zhengFleet: 26, macauGuns: 22 }
+  const resolvedBattles = new Set(game.resolvedBattleIds ?? [])
+  const availableBattle =
+    BATTLE_TEMPLATES.find(
+      (b) => !resolvedBattles.has(b.id) && b.theater === selectedRegionId && b.triggerCondition(game),
+    ) ?? BATTLE_TEMPLATES.find((b) => !resolvedBattles.has(b.id) && b.triggerCondition(game))
   const campaign = game.rebelCampaign ?? {
     currentNode: 'shaanbei' as RebelNodeId,
     nodeProgress: 15,
@@ -477,6 +488,180 @@ export function MilitaryWindow() {
                 style={{ width: `${canalHealth}%` }}
               />
             </div>
+          </div>
+
+          {/* V3.0 Eligible Decisive Battle Quick-Launch */}
+          {availableBattle && (
+            <div className="battle-alert-card">
+              <div className="battle-alert-copy">
+                <strong>
+                  ⚔ 可发起决战（{REGION_LABELS[availableBattle.theater]}）：{availableBattle.title}
+                </strong>
+                <span>{availableBattle.subtitle}</span>
+              </div>
+              <button
+                id="btn-launch-eligible-battle"
+                type="button"
+                className="btn btn-sm btn-vermilion"
+                disabled={game.actionPoints < 1}
+                onClick={() => triggerDecisiveBattle(availableBattle.id)}
+              >
+                <Swords size={12} />
+                点将决战 (1点)
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* V3.0 Secondary Rebel Front (Zhang Xianzhong) & External Geopolitics */}
+        <section className="hud-card">
+          <div className="section-subhead">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Compass size={13} color="#e5bc69" />
+              湖广双寇与三大外缘势力博弈
+            </span>
+            <span>余 {game.actionPoints} 政令点</span>
+          </div>
+
+          {/* Zhang Xianzhong Huguang/Sichuan Front */}
+          <div className="ext-power-row">
+            <div className="ext-power-info">
+              <div className="ext-power-title">
+                <span>张献忠 · 湖广四川游击势头</span>
+                <strong style={{ color: zhangThreat >= 60 ? 'var(--vermilion)' : 'var(--gold-bright)' }}>
+                  {zhangThreat}/100
+                </strong>
+              </div>
+              <div className="stat-bar-track">
+                <div
+                  className={`stat-bar-fill ${zhangThreat >= 60 ? 'fill-vermilion' : 'fill-ochre'}`}
+                  style={{ width: `${zhangThreat}%` }}
+                />
+              </div>
+            </div>
+            <button
+              id="btn-suppress-zhang"
+              type="button"
+              className="btn btn-sm"
+              disabled={game.actionPoints < 1 || zhangThreat <= 0}
+              title="耗 1 政令点督湖广江防围剿张献忠（势头 -16）"
+              onClick={() =>
+                executeImperialDecree(
+                  '江淮合剿张献忠',
+                  1,
+                  [{ type: 'ADJUST_ZHANG_THREAT', delta: -16 }],
+                  '帝敕湖广与留都兵马合剿张献忠部，江淮防线暂安。',
+                  'military',
+                )
+              }
+            >
+              围剿 (1点)
+            </button>
+          </div>
+
+          {/* Korea / Pidao Flank */}
+          <div className="ext-power-row">
+            <div className="ext-power-info">
+              <div className="ext-power-title">
+                <span>皮岛东江 · 朝鲜牵制力</span>
+                <strong style={{ color: 'var(--jade)' }}>{extPowers.koreaPidao}/100</strong>
+              </div>
+              <div className="stat-bar-track">
+                <div className="stat-bar-fill fill-jade" style={{ width: `${extPowers.koreaPidao}%` }} />
+              </div>
+            </div>
+            <button
+              id="btn-support-pidao"
+              type="button"
+              className="btn btn-sm"
+              disabled={game.actionPoints < 1 || game.fiscal.taicang < 12 || extPowers.koreaPidao >= 100}
+              title="耗 1 点与太仓 12 万两接济皮岛与朝鲜牵制后金后方（+16）"
+              onClick={() =>
+                executeImperialDecree(
+                  '海运接济皮岛朝鲜',
+                  1,
+                  [
+                    { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'tiny' },
+                    { type: 'ADJUST_EXTERNAL_POWER', target: 'koreaPidao', delta: 16 },
+                  ],
+                  '帝命登莱水师海运粮械接济皮岛与朝鲜，以牵制关外后金侧翼。',
+                  'military',
+                )
+              }
+            >
+              接济 (12万)
+            </button>
+          </div>
+
+          {/* Zheng Zhilong Maritime Fleet */}
+          <div className="ext-power-row">
+            <div className="ext-power-info">
+              <div className="ext-power-title">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Anchor size={11} color="#66d1c6" />
+                  东南郑芝龙海师羁縻
+                </span>
+                <strong style={{ color: '#66d1c6' }}>{extPowers.zhengFleet}/100</strong>
+              </div>
+              <div className="stat-bar-track">
+                <div className="stat-bar-fill fill-jade" style={{ width: `${extPowers.zhengFleet}%` }} />
+              </div>
+            </div>
+            <button
+              id="btn-engage-zheng"
+              type="button"
+              className="btn btn-sm"
+              disabled={game.actionPoints < 1 || extPowers.zhengFleet >= 100}
+              title="耗 1 政令点敕封抚赏郑氏船队（羁縻 +16，≥60 缓解漕运，≥65 解锁东宁水师伏笔）"
+              onClick={() =>
+                executeImperialDecree(
+                  '敕抚东南郑氏海师',
+                  1,
+                  [
+                    { type: 'ADJUST_EXTERNAL_POWER', target: 'zhengFleet', delta: 16 },
+                    { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: -1, tier: 'tiny' },
+                  ],
+                  '帝赐敕书抚赏郑芝龙海师，令其护航东南商道、拱卫海疆。',
+                  'decree',
+                )
+              }
+            >
+              招抚 (1点)
+            </button>
+          </div>
+
+          {/* Macau Portuguese Red-Barbarian Cannons */}
+          <div className="ext-power-row" style={{ marginBottom: 0 }}>
+            <div className="ext-power-info">
+              <div className="ext-power-title">
+                <span>澳门葡商 · 红夷炮合作</span>
+                <strong style={{ color: 'var(--gold-bright)' }}>{extPowers.macauGuns}/100</strong>
+              </div>
+              <div className="stat-bar-track">
+                <div className="stat-bar-fill fill-gold" style={{ width: `${extPowers.macauGuns}%` }} />
+              </div>
+            </div>
+            <button
+              id="btn-buy-macau-guns"
+              type="button"
+              className="btn btn-sm"
+              disabled={game.actionPoints < 1 || game.fiscal.taicang < 12 || extPowers.macauGuns >= 100}
+              title="耗 1 点与太仓 12 万两向澳门购红夷火炮与西学教官（合作 +16、同步推升西学科技）"
+              onClick={() =>
+                executeImperialDecree(
+                  '澳门采办红夷火炮',
+                  1,
+                  [
+                    { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'tiny' },
+                    { type: 'ADJUST_EXTERNAL_POWER', target: 'macauGuns', delta: 16 },
+                  ],
+                  '帝敕两广采办澳门红夷巨炮与火药秘方，装备关宁与京营炮队。',
+                  'military',
+                )
+              }
+            >
+              购炮 (12万)
+            </button>
           </div>
         </section>
       </div>

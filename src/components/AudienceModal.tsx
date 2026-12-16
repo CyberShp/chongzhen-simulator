@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import { useGameStore } from '../store/gameStore'
+import { MinisterPortrait } from './MinisterPortrait'
 
 const QUICK_MOVES = [
   '朕问尔等，此事究竟是谁误国？莫要互相推诿！',
@@ -83,16 +84,21 @@ export function AudienceModal() {
                 if (!m) return null
                 return (
                   <div key={id} className="roster-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: '0.88rem' }}>{m.name}</strong>
-                      <span className="seal-stamp seal-stamp-muted" style={{ fontSize: '0.68rem', padding: '1px 5px' }}>
-                        {m.office ? OFFICE_LABELS[m.office] : '入值重臣'}
-                      </span>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <MinisterPortrait ministerId={m.id} name={m.name} size="sm" status={m.status} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' }}>
+                          <strong style={{ fontSize: '0.88rem' }}>{m.name}</strong>
+                          <span className="seal-stamp seal-stamp-muted" style={{ fontSize: '0.68rem', padding: '1px 5px' }}>
+                            {m.office ? OFFICE_LABELS[m.office] : '入值重臣'}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)', marginTop: '3px' }}>
+                          能力 {m.ability} · 廉洁 {m.integrity} · 忠诚 {m.loyalty}
+                        </div>
+                      </div>
                     </div>
-                    <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)', marginTop: '4px' }}>
-                      能力 {m.ability} · 廉洁 {m.integrity} · 忠诚 {m.loyalty}
-                    </div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--ink-secondary)', marginTop: '4px', lineHeight: 1.45 }}>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--ink-secondary)', marginTop: '5px', lineHeight: 1.45 }}>
                       {m.personality}
                     </div>
                   </div>

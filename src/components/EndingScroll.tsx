@@ -130,7 +130,12 @@ export function EndingScroll() {
               className="btn btn-vermilion"
               onClick={() => {
                 useWindowStore.getState().resetLayout()
-                startNewGame(game.difficulty, game.mandate, Boolean(game.ironman))
+                startNewGame(
+                  game.difficulty,
+                  game.mandate,
+                  Boolean(game.ironman),
+                  game.scenarioId ?? 'tianqi_accession',
+                )
               }}
             >
               <RotateCcw size={15} />

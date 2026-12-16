@@ -5,8 +5,10 @@ import {
   computeExecutionEfficiency,
   getActiveRivalConflicts,
 } from './actions'
+import { checkEligibleDecisiveBattle } from './battles'
 import { clamp, formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { evaluateEndings } from './endings'
+import { tickMinisterLifecycle } from './ministerLifecycle'
 import {
   getActiveReformQuarterlyCost,
   REFORM_IDS,
@@ -408,6 +410,9 @@ export function resolveQuarter(baseState: GameState): GameState {
     }
   }
 
+  // 8b. V3.0 Living minister lifecycle (defections, resignations, saboteurs, elder statesmen)
+  tickMinisterLifecycle(state, events)
+
   // Recompute derived rates after settlement mutations
   state.fiscal.corruptionRate = computeCorruptionRate(state)
   state.executionEfficiency = computeExecutionEfficiency(state)
@@ -476,6 +481,12 @@ export function resolveQuarter(baseState: GameState): GameState {
   const ending = evaluateEndings(state)
   if (ending) {
     state.ending = ending
+  } else {
+    // 12. V3.0 Trigger eligible iconic decisive battle if frontier crisis hits threshold
+    const battle = checkEligibleDecisiveBattle(state)
+    if (battle) {
+      state.activeBattle = battle
+    }
   }
 
   return state

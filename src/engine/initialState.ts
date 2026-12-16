@@ -5,14 +5,16 @@ import { formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { applyMandateToState } from './mandates'
 import { CURRENT_SAVE_VERSION } from './migrate'
 import { createInitialReforms } from './reforms'
+import { applyScenarioPreset } from './scenarios'
 import { calculateActionPoints } from './turnResolver'
-import type { Difficulty, GameState, ImperialMandateId } from './types'
+import type { Difficulty, GameState, ImperialMandateId, ScenarioId } from './types'
 import { computeGrainCanalHealth, createInitialRebelCampaign } from './warfare'
 
 export function createInitialGameState(
   difficulty: Difficulty = 'standard',
   mandate: ImperialMandateId = 'canonical_crisis',
   ironman = false,
+  scenarioId: ScenarioId = 'tianqi_accession',
 ): GameState {
   const turn = 1
   const { year, season } = turnToDate(turn)
@@ -25,6 +27,7 @@ export function createInitialGameState(
     difficulty,
     mandate,
     ironman,
+    scenarioId,
     turn,
     maxTurns: 80, // Up to Chongzhen Year 20 (1647) if surviving past 1644
     year,
@@ -73,6 +76,16 @@ export function createInitialGameState(
     rebelCampaign: createInitialRebelCampaign(difficulty),
     courtMemories: [],
     triggeredSideMemorialIds: [],
+
+    // V3.0 Geopolitics, Dual-Rebel & Decisive Battles
+    zhangXianzhongThreat: isHell ? 18 : 12,
+    externalPowers: {
+      koreaPidao: 46,
+      zhengFleet: 26,
+      macauGuns: 22,
+    },
+    resolvedBattleIds: [],
+    activeBattle: null,
 
     factions: {
       donglin: {
@@ -270,11 +283,12 @@ export function createInitialGameState(
     aiBiography: null,
   }
 
-  // Compute baseline Grand Canal health before layering mandate modifiers
+  // Compute baseline Grand Canal health before layering mandate & scenario modifiers
   baseState.grainCanalHealth = computeGrainCanalHealth(baseState)
   applyMandateToState(baseState, mandate)
+  applyScenarioPreset(baseState, scenarioId)
 
-  // Compute derived rates and action points after mandate adjustments
+  // Compute derived rates and action points after mandate & scenario adjustments
   baseState.fiscal.corruptionRate = computeCorruptionRate(baseState)
   baseState.executionEfficiency = computeExecutionEfficiency(baseState)
   baseState.maxActionPoints = calculateActionPoints(baseState.emperor.diligence, baseState.emperor.health)
@@ -287,7 +301,9 @@ export function createInitialGameState(
     consumedPregeneratedCount: number
   }
   baseState.memorials = assembled.memorials
-  baseState.triggeredEventIds = assembled.newlyTriggeredEventIds
+  baseState.triggeredEventIds = Array.from(
+    new Set([...baseState.triggeredEventIds, ...assembled.newlyTriggeredEventIds]),
+  )
   baseState.triggeredSideMemorialIds = assembled.newlyTriggeredSideMemorialIds ?? []
 
   return baseState

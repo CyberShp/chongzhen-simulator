@@ -1,0 +1,251 @@
+import { formatImperialDate } from './dateUtils'
+import type { EndingResult, GameState } from './types'
+
+function makeEnding(
+  state: GameState,
+  data: Omit<EndingResult, 'triggeredTurn' | 'dateLabel'>,
+): EndingResult {
+  return {
+    ...data,
+    triggeredTurn: state.turn,
+    dateLabel: formatImperialDate(state.turn),
+  }
+}
+
+/**
+ * Evaluates all 10 endings in priority order.
+ * Returns null if the reign continues.
+ */
+export function evaluateEndings(state: GameState): EndingResult | null {
+  if (state.ending) return state.ending
+
+  // 1. Emperor's health hits 0 -> overworked to death
+  if (state.emperor.health <= 0) {
+    return makeEnding(state, {
+      id: 'die_for_country',
+      title: '焦劳崩逝·鞠躬尽瘁',
+      subtitle: '十七年未敢一日安枕，终以身殉',
+      templeName: '思宗 · 烈皇帝',
+      tier: 'tragic',
+      summary:
+        '你日夜披览章奏、宵衣旰食，竟在乾清宫御案前油尽灯枯。虽未能尽挽天倾，然临终犹握朱笔，史官叹其“非亡国之君，当亡国之运”。',
+      historicalEpitaph: '帝焦劳天下，终殁于案牍之间。朱批未干，社稷犹悬。',
+    })
+  }
+
+  // 2. Puppet Emperor: Eunuchs or military completely swallow authority
+  if (
+    state.factions.eunuch.influence >= 92 &&
+    state.emperor.prestige <= 18 &&
+    state.turn >= 12
+  ) {
+    return makeEnding(state, {
+      id: 'puppet_emperor',
+      title: '傀儡天子·政出厂卫',
+      subtitle: '你除掉了魏忠贤，却亲手养出了第二个魏忠贤',
+      templeName: '怀宗 · 愍皇帝',
+      tier: 'satire',
+      summary:
+        '因猜忌文官而一再放权厂卫与骄兵，紫禁城外政令皆由司礼监与边镇截留。你虽端坐龙椅，奏折所见尽是太平颂歌，实已沦为笼中天子。',
+      historicalEpitaph: '初诛逆珰，天下称快；晚复寄耳目于近习，威福下移，惜哉。',
+    })
+  }
+
+  // 3. Capital collapse condition (Jingji falls OR both fronts break simultaneously)
+  const capitalCollapsed =
+    state.regions.jingji.control <= 12 ||
+    (state.rebelStrength >= 94 && state.regions.central.control <= 18) ||
+    (state.qingPressure >= 95 && state.regions.liaodong.control <= 12)
+
+  if (capitalCollapsed) {
+    // 3a. Secret Maritime Escape: 东宁天子
+    if (
+      state.fiscal.maritimeTradeOpen &&
+      state.southernPrep >= 65 &&
+      state.westernTech >= 45 &&
+      state.flags.sea_escape_ready
+    ) {
+      return makeEnding(state, {
+        id: 'dongning_sea',
+        title: '漂洋过海·东宁天子',
+        subtitle: '陆上山河已碎，沧海尚留大明衣冠',
+        templeName: '海宗 · 靖海皇帝',
+        tier: 'secret',
+        summary:
+          '眼见中原与辽东回天乏术，你果断启用多年经营的东南海商水师，率百官宗室与工匠扬帆东渡东宁（台湾）及南洋。大明自陆权帝国意外转型为海上霸主，留下一段令后世瞠目的沧海传奇。',
+        historicalEpitaph: '中原既不可守，帝遂乘巨舶浮海而东，衣冠礼乐，播于沧溟。',
+      })
+    }
+
+    // 3b. Southern Ming relocation: 偏安江左·南明续命
+    if (state.southernPrep >= 70 && state.regions.nanjing.control >= 55 && state.regions.jiangnan.control >= 45) {
+      return makeEnding(state, {
+        id: 'southern_ming',
+        title: '偏安江左·南明续命',
+        subtitle: '扛住千古骂名，终保半壁江山',
+        templeName: '毅宗 · 康皇帝',
+        tier: 'bittersweet',
+        summary:
+          '你顶着满朝清议提前整备南京留都与漕运水师，在京师合围前夕毅然南迁金陵。虽痛失北疆与祖陵，却凭借长江天险与江南财赋稳住阵脚，大明正朔得以延绵百载。',
+        historicalEpitaph: '时议皆以南迁为讳，帝独忍辱决断，保江左半壁，犹胜于烬。',
+      })
+    }
+
+    // 3c. Hollow Court satire ending: 众正盈朝·诸臣误我
+    if (
+      state.factions.donglin.influence >= 75 &&
+      state.factions.donglin.satisfaction >= 68 &&
+      state.fiscal.taicang <= 15 &&
+      !state.fiscal.commercialTaxActive
+    ) {
+      return makeEnding(state, {
+        id: 'hollow_court',
+        title: '众正盈朝·诸臣误我',
+        subtitle: '太仓无一钱，朝堂尽君子',
+        templeName: '思宗 · 端皇帝',
+        tier: 'satire',
+        summary:
+          '你处处顺从清议、未敢触动士绅勋贵分毫利益。直至大顺军炮轰广宁门，阁臣仍在争论祭天仪轨与东林名节；开城之日，诸臣排队递交劝进表，独留你在空殿仰天长叹：“朕非亡国之君，诸臣皆亡国之臣！”',
+        historicalEpitaph: '满朝皆以正人君子自居，而国库如洗、边军呼庚癸。城破之日，降表盈门。',
+      })
+    }
+
+    // 3d. Heroic Last Stand: 君王死社稷
+    if (state.emperor.prestige >= 68 && state.peopleMorale >= 52) {
+      return makeEnding(state, {
+        id: 'die_for_country',
+        title: '君王死社稷·血战德胜门',
+        subtitle: '天子守国门，不降不走，以身殉国',
+        templeName: '烈宗 · 武毅皇帝',
+        tier: 'tragic',
+        summary:
+          '京师危在旦夕，你拒绝劝降、亦不忍独活，亲披御甲登城督战，与王承恩及残余忠勇之士力战德胜门至最后一刻。虽未能挽狂澜于既倒，然“天子守国门，君王死社稷”之气节震铄古今。',
+        historicalEpitaph: '京师既陷，帝亲擐甲胄死战城头，百世之下，犹凛凛有生气。',
+      })
+    }
+
+    // 3e. Canonical Historical Tragedy: 自挂东南枝
+    return makeEnding(state, {
+      id: 'jingshan_tree',
+      title: '自挂东南枝·煤山绝响',
+      subtitle: '鸣钟无人至，独留王承恩相伴景山',
+      templeName: '毅宗 · 烈皇帝',
+      tier: 'tragic',
+      summary:
+        '城破钟鸣，百官无一人赴朝。你与忠仆王承恩登上景山（煤山），于歪脖老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明二百七十六年国祚，至此黯然落幕。',
+      historicalEpitaph: '十七年焦劳，终登煤山。遗诏犹念百姓，读史者未尝不掩卷长叹。',
+    })
+  }
+
+  // 4. Mid-game / Late-game Special Triumph: 大明议和·澶渊重演 (peace with Qing + rebels crushed)
+  if (
+    state.peaceProgress >= 85 &&
+    state.rebelStrength <= 22 &&
+    state.turn >= 36 &&
+    state.regions.jingji.control >= 60
+  ) {
+    return makeEnding(state, {
+      id: 'chanyuan_peace',
+      title: '大明议和·澶渊重演',
+      subtitle: '背负骂名签下关外密约，换得中原肃清',
+      templeName: '毅宗 · 睿皇帝',
+      tier: 'bittersweet',
+      summary:
+        '你顶住千夫所指与东林清议的滔天骂名，果断与关外达成停战岁币密约，腾出全部精锐与军饷一举扫平中原流寇、休养生息。史书虽讥你“屈膝议和”，百姓却终得十年免于兵燹。',
+      historicalEpitaph: '忍辱以全社稷，效澶渊之旧盟。清议哗然，而黎庶始得安枕。',
+    })
+  }
+
+  // 5. Survival past 1644 (Turn 67+) or full 80 turns -> Evaluate Victory / Regime Branch!
+  const reached1644Milestone = state.turn >= 67
+  const reachedMaxTurn = state.turn >= state.maxTurns
+
+  if (reached1644Milestone) {
+    // 5a. Western Modernization: 西学东渐·火器维新
+    if (
+      state.westernTech >= 78 &&
+      state.fiscal.maritimeTradeOpen &&
+      state.qingPressure <= 45 &&
+      state.rebelStrength <= 35
+    ) {
+      return makeEnding(state, {
+        id: 'western_modernization',
+        title: '西学东渐·火器维新',
+        subtitle: '红夷巨炮护山河，大明提前推开近代化之门',
+        templeName: '文宗 · 宪皇帝',
+        tier: 'triumph',
+        summary:
+          '你力排众议重用徐光启、宋应星一脉，开海通商、广铸西洋火炮、推行番薯玉米新农政。小冰河寒冬渐退之际，装备新式火器与近代税制的大明帝国傲然屹立于东方，改写了整个东亚历史。',
+        historicalEpitaph: '采泰西之长技，开海贸以富国。历十七年危局而不坠，反启中兴新运。',
+      })
+    }
+
+    // 5b. Iron-fist Hongwu Reborn: 太祖附体·洪武再世
+    if (
+      state.emperor.suspicion >= 74 &&
+      state.emperor.prestige >= 70 &&
+      state.executedMinisterNames.length >= 4 &&
+      state.chillingEffect >= 65 &&
+      state.qingPressure <= 55 &&
+      state.rebelStrength <= 45
+    ) {
+      return makeEnding(state, {
+        id: 'hongwu_reborn',
+        title: '太祖附体·洪武再世',
+        subtitle: '“尔等莫不是忘了剥皮实草的祖制？”',
+        templeName: '烈宗 · 威武皇帝',
+        tier: 'secret',
+        summary:
+          '你彻底抛弃温和清议，以雷霆酷烈之手抄尽贪官勋贵、血洗党争温床，虽令百官每日上朝如赴刑场、人人自危，却硬生生把将倾的大明从鬼门关拽了回来。士林私下颤栗称你为“洪武再世”。',
+        historicalEpitaph: '严刑峻法，诛锄权贵如刈草芥。百官股栗而不敢欺，社稷竟赖以再安。',
+      })
+    }
+
+    // 5c. Grand Revival: 崇祯中兴·再造大明 (can trigger early at 67+ if both threats crushed & finances healthy, or at maxTurns)
+    if (
+      state.qingPressure <= 35 &&
+      state.rebelStrength <= 25 &&
+      state.peopleMorale >= 60 &&
+      state.fiscal.taicang >= 60
+    ) {
+      return makeEnding(state, {
+        id: 'chongzhen_revival',
+        title: '崇祯中兴·再造大明',
+        subtitle: '熬过小冰河严冬，重开大明盛世新章',
+        templeName: '兴宗 · 圣毅皇帝',
+        tier: 'triumph',
+        summary:
+          '面对百年未遇的天灾、党争与双线死局，你以惊人的战略定力开源节流、平抑党争、信赏必罚，终于熬过最凛冽的小冰河寒冬，平定流寇、稳固辽疆。崇祯十七年春，京师不再鸣亡国之钟，而闻中兴之鼓。',
+        historicalEpitaph: '当百六之危运，定倾扶危，整饬纪纲。大明中兴，实自毅宗始。',
+      })
+    }
+  }
+
+  // 6. Reached Turn 80 (崇祯二十年) -> Graceful resolution based on state
+  if (reachedMaxTurn) {
+    if (state.qingPressure <= 55 && state.rebelStrength <= 50 && state.peopleMorale >= 48) {
+      return makeEnding(state, {
+        id: 'chongzhen_revival',
+        title: '崇祯中兴·续命百年',
+        subtitle: '挺过甲申大劫，大明江山终得喘息',
+        templeName: '兴宗 · 毅皇帝',
+        tier: 'triumph',
+        summary:
+          '至崇祯二十年，小冰河严寒渐消，你虽历经无数惊涛骇浪与艰难取舍，终究守住了紫禁城与九州版图。大明积弊未尽除，但最黑暗的二十年已被你亲手熬过。',
+        historicalEpitaph: '历二十载险阻而不倾，虽未臻汉唐之盛，亦足以称守成中兴之主矣。',
+      })
+    }
+    return makeEnding(state, {
+      id: 'southern_ming',
+      title: '残山剩水·苦撑待变',
+      subtitle: '虽未亡于甲申，然天下疮痍难复',
+      templeName: '毅宗 · 思皇帝',
+      tier: 'bittersweet',
+      summary:
+        '你苦撑二十载终未重演煤山悲剧，然而连年征战与党争耗尽了帝国元气，北疆对峙、中原疲敝。后世史家感叹：你已拼尽一己之力，将大明多拖了半个世纪。',
+      historicalEpitaph: '二十年苦心焦思，仅保危局不坠，盖天命与人事交困若此。',
+    })
+  }
+
+  return null
+}

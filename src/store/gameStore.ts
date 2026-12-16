@@ -1,0 +1,818 @@
+import { create } from 'zustand'
+import { DEFAULT_AI_CONFIG, isAIConfigured } from '../ai/client'
+import { concludeAudienceByDecree, runAudienceRound } from '../ai/courtOrchestrator'
+import { generateAIGazette, streamMingBiography } from '../ai/historian'
+import { generateAIDynamicMemorial } from '../ai/memorialGenerator'
+import { judgeCustomRescript } from '../ai/rescriptJudge'
+import { assembleTurnMemorials } from '../data/fallbackMemorials'
+import { cloneGameState, executeActions } from '../engine/actions'
+import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
+import { evaluateEndings } from '../engine/endings'
+import { createInitialGameState } from '../engine/initialState'
+import { resolveQuarter } from '../engine/turnResolver'
+import type {
+  ActiveAudience,
+  AIConfig,
+  Difficulty,
+  GameState,
+  Memorial,
+  MemorialChoice,
+  RegionId,
+  WhitelistedAction,
+} from '../engine/types'
+
+const SAVE_STORAGE_KEY = 'chongzhen_sim_save_v1'
+const AI_CONFIG_STORAGE_KEY = 'chongzhen_sim_ai_config_v1'
+
+function loadSavedAIConfig(): AIConfig {
+  if (typeof window === 'undefined') return DEFAULT_AI_CONFIG
+  try {
+    const raw = window.localStorage.getItem(AI_CONFIG_STORAGE_KEY)
+    if (!raw) return DEFAULT_AI_CONFIG
+    const parsed = JSON.parse(raw) as Partial<AIConfig>
+    return {
+      ...DEFAULT_AI_CONFIG,
+      ...parsed,
+      layers: {
+        ...DEFAULT_AI_CONFIG.layers,
+        ...parsed.layers,
+      },
+    }
+  } catch {
+    return DEFAULT_AI_CONFIG
+  }
+}
+
+function persistAIConfig(config: AIConfig): void {
+  if (typeof window === 'undefined') return
+  try {
+    const toStore: AIConfig = config.sessionOnlyKey ? { ...config, apiKey: '' } : config
+    window.localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(toStore))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function loadSavedGame(): GameState | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as GameState
+    if (parsed && typeof parsed.turn === 'number' && parsed.fiscal && parsed.emperor) {
+      return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function persistGame(state: GameState): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export interface ToastNotice {
+  id: string
+  tone: 'info' | 'success' | 'warn' | 'crimson'
+  text: string
+}
+
+interface GameStore {
+  screen: 'title' | 'playing'
+  hasSavedGame: boolean
+  game: GameState
+  aiConfig: AIConfig
+
+  selectedMemorialId: string | null
+  selectedRegionId: RegionId
+  activeAudience: ActiveAudience | null
+  isRescriptPending: boolean
+  isPregeneratingMemorial: boolean
+  isStreamingBiography: boolean
+  showAISettings: boolean
+  showChronicle: boolean
+  showQuarterModal: boolean
+  toasts: ToastNotice[]
+
+  // Navigation & Save lifecycle
+  startNewGame: (difficulty: Difficulty) => void
+  continueSavedGame: () => void
+  returnToTitle: () => void
+  exportSaveJson: () => string
+  importSaveJson: (jsonText: string) => boolean
+
+  // UI controls
+  selectMemorial: (id: string) => void
+  selectRegion: (id: RegionId) => void
+  setShowAISettings: (v: boolean) => void
+  setShowChronicle: (v: boolean) => void
+  setShowQuarterModal: (v: boolean) => void
+  updateAIConfig: (patch: Partial<AIConfig>) => void
+  pushToast: (tone: ToastNotice['tone'], text: string) => void
+  dismissToast: (id: string) => void
+
+  // Core Gameplay Actions
+  auditMemorial: (memorialId: string) => void
+  resolveMemorialChoice: (memorialId: string, choice: MemorialChoice) => void
+  submitCustomRescript: (memorialId: string, text: string) => Promise<void>
+  executeImperialDecree: (
+    label: string,
+    apCost: number,
+    actions: WhitelistedAction[],
+    chronicleText: string,
+    category?: GameState['chronicle'][number]['category'],
+  ) => void
+
+  // Layer 2: Court Audience / 平台召对
+  openMemorialAudience: (memorial: Memorial) => void
+  summonCustomAudience: (topic: string, participantIds: string[]) => void
+  speakInAudience: (emperorLine: string) => Promise<void>
+  concludeAudiencePreset: (decreeIdx: number) => void
+  concludeAudienceFreeform: (finalDecreeText: string) => Promise<void>
+  closeAudience: () => void
+
+  // Turn Progression & Layer 3/4 Async Pipelines
+  advanceQuarter: () => void
+  regenerateBiography: () => Promise<void>
+}
+
+const initialSaved = loadSavedGame()
+const initialGame = initialSaved ?? createInitialGameState('standard')
+
+export const useGameStore = create<GameStore>((set, get) => ({
+  screen: 'title',
+  hasSavedGame: Boolean(initialSaved),
+  game: initialGame,
+  aiConfig: loadSavedAIConfig(),
+
+  selectedMemorialId: initialGame.memorials[0]?.id ?? null,
+  selectedRegionId: 'liaodong',
+  activeAudience: null,
+  isRescriptPending: false,
+  isPregeneratingMemorial: false,
+  isStreamingBiography: false,
+  showAISettings: false,
+  showChronicle: false,
+  showQuarterModal: false,
+  toasts: [],
+
+  pushToast: (tone, text) => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, tone, text }] }))
+    setTimeout(() => {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+    }, 4500)
+  },
+
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  startNewGame: (difficulty) => {
+    const fresh = createInitialGameState(difficulty)
+    persistGame(fresh)
+    set({
+      screen: 'playing',
+      hasSavedGame: true,
+      game: fresh,
+      selectedMemorialId: fresh.memorials[0]?.id ?? null,
+      selectedRegionId: 'liaodong',
+      activeAudience: null,
+      showQuarterModal: false,
+      showChronicle: false,
+    })
+    get().pushToast(
+      'info',
+      difficulty === 'hell'
+        ? '已开启「历史炼狱」档位：天启七年秋，大明危在旦夕。'
+        : '天启七年秋，信王入继大统，乾清宫灯火通明。',
+    )
+    // Silently pre-generate an AI dynamic memorial for Turn 2 if AI Layer 3 is active
+    const { aiConfig } = get()
+    if (isAIConfigured(aiConfig) && aiConfig.layers.memorials) {
+      set({ isPregeneratingMemorial: true })
+      void generateAIDynamicMemorial(aiConfig, fresh, 2)
+        .then((mem) => {
+          if (mem) {
+            set((s) => ({
+              isPregeneratingMemorial: false,
+              game: {
+                ...s.game,
+                pregeneratedMemorials: [...s.game.pregeneratedMemorials, mem].slice(0, 2),
+              },
+            }))
+          } else {
+            set({ isPregeneratingMemorial: false })
+          }
+        })
+        .catch(() => set({ isPregeneratingMemorial: false }))
+    }
+  },
+
+  continueSavedGame: () => {
+    const saved = loadSavedGame()
+    if (!saved) {
+      get().startNewGame('standard')
+      return
+    }
+    set({
+      screen: 'playing',
+      game: saved,
+      selectedMemorialId:
+        saved.memorials.find((m) => !m.resolved)?.id ?? saved.memorials[0]?.id ?? null,
+      activeAudience: null,
+    })
+  },
+
+  returnToTitle: () => set({ screen: 'title', activeAudience: null, showQuarterModal: false }),
+
+  exportSaveJson: () => JSON.stringify(get().game, null, 2),
+
+  importSaveJson: (jsonText) => {
+    try {
+      const parsed = JSON.parse(jsonText) as GameState
+      if (!parsed || typeof parsed.turn !== 'number' || !parsed.fiscal || !parsed.emperor) {
+        return false
+      }
+      persistGame(parsed)
+      set({
+        screen: 'playing',
+        hasSavedGame: true,
+        game: parsed,
+        selectedMemorialId: parsed.memorials[0]?.id ?? null,
+      })
+      get().pushToast('success', `已导入存档：${formatImperialDate(parsed.turn)}`)
+      return true
+    } catch {
+      return false
+    }
+  },
+
+  selectMemorial: (id) => set({ selectedMemorialId: id }),
+  selectRegion: (id) => set({ selectedRegionId: id }),
+  setShowAISettings: (v) => set({ showAISettings: v }),
+  setShowChronicle: (v) => set({ showChronicle: v }),
+  setShowQuarterModal: (v) => set({ showQuarterModal: v }),
+
+  updateAIConfig: (patch) => {
+    const next: AIConfig = {
+      ...get().aiConfig,
+      ...patch,
+      layers: {
+        ...get().aiConfig.layers,
+        ...patch.layers,
+      },
+    }
+    persistAIConfig(next)
+    set({ aiConfig: next })
+  },
+
+  auditMemorial: (memorialId) => {
+    const { game } = get()
+    const target = game.memorials.find((m) => m.id === memorialId)
+    if (!target || target.audited) return
+    if (game.fiscal.neitang < 6) {
+      get().pushToast('warn', '内帑不足 6 万两，东厂番子无银暗访！')
+      return
+    }
+
+    const report = executeActions(game, [
+      { type: 'LAUNCH_SECRET_AUDIT', targetDesc: target.title.slice(0, 14), costNeitang: true },
+    ])
+    const nextState = report.state
+    nextState.memorials = nextState.memorials.map((m) =>
+      m.id === memorialId ? { ...m, audited: true } : m,
+    )
+    persistGame(nextState)
+    set({ game: nextState })
+    get().pushToast('crimson', '东厂锦衣卫已呈上朱红密报，请速览实情！')
+  },
+
+  resolveMemorialChoice: (memorialId, choice) => {
+    const { game } = get()
+    const target = game.memorials.find((m) => m.id === memorialId)
+    if (!target || target.resolved) return
+
+    const report = executeActions(game, choice.actions)
+    const nextState = report.state
+    nextState.memorials = nextState.memorials.map((m) =>
+      m.id === memorialId
+        ? {
+            ...m,
+            resolved: true,
+            chosenLabel: choice.stampText,
+            resolutionResponse: choice.responseText,
+            resolutionEffects: [...report.effectSummaries, ...report.warnings],
+          }
+        : m,
+    )
+    const choiceCat: 'historical' | 'decree' = target.isHistorical ? 'historical' : 'decree'
+    nextState.chronicle = [
+      {
+        id: `dec_${nextState.turn}_${Date.now()}`,
+        turn: nextState.turn,
+        dateLabel: formatImperialDate(nextState.turn),
+        category: choiceCat,
+        text: choice.chronicleText,
+      },
+      ...nextState.chronicle,
+    ].slice(0, 160)
+
+    const ending = evaluateEndings(nextState)
+    if (ending) nextState.ending = ending
+
+    persistGame(nextState)
+    set({ game: nextState })
+
+    if (report.warnings.length > 0) {
+      get().pushToast('warn', report.warnings[0])
+    } else if (report.effectSummaries[0]) {
+      get().pushToast('info', report.effectSummaries[0])
+    }
+
+    if (nextState.ending) {
+      void get().regenerateBiography()
+    }
+  },
+
+  submitCustomRescript: async (memorialId, text) => {
+    const clean = text.trim()
+    if (!clean) return
+    const { game, aiConfig } = get()
+    const target = game.memorials.find((m) => m.id === memorialId)
+    if (!target || target.resolved) return
+
+    set({ isRescriptPending: true })
+    try {
+      const { judgment, usedAI, errorNote } = await judgeCustomRescript(
+        aiConfig,
+        game,
+        target,
+        clean,
+      )
+      const currentGame = get().game
+      const report = executeActions(currentGame, judgment.actions)
+      const nextState = report.state
+
+      nextState.memorials = nextState.memorials.map((m) =>
+        m.id === memorialId
+          ? {
+              ...m,
+              resolved: true,
+              chosenLabel: judgment.stampSummary,
+              customRescript: clean,
+              resolutionResponse: judgment.ministerResponse,
+              resolutionEffects: [
+                usedAI ? '【AI 司礼监亲译】' : '【本地司礼监规则解析】',
+                ...report.effectSummaries,
+                ...report.warnings,
+              ],
+            }
+          : m,
+      )
+
+      nextState.customRescriptHistory = [
+        {
+          turn: nextState.turn,
+          dateLabel: formatImperialDate(nextState.turn),
+          memorialTitle: target.title,
+          rescript: clean,
+          validity: judgment.validity,
+        },
+        ...nextState.customRescriptHistory,
+      ].slice(0, 40)
+
+      nextState.chronicle = [
+        {
+          id: `cres_${nextState.turn}_${Date.now()}`,
+          turn: nextState.turn,
+          dateLabel: formatImperialDate(nextState.turn),
+          category: 'decree' as const,
+          text: judgment.chronicleNote,
+          isCustomRescript: true,
+        },
+        ...nextState.chronicle,
+      ].slice(0, 160)
+
+      const ending = evaluateEndings(nextState)
+      if (ending) nextState.ending = ending
+
+      persistGame(nextState)
+      set({ game: nextState, isRescriptPending: false })
+
+      if (judgment.validity === 'absurd_magic') {
+        get().pushToast('crimson', '圣旨违背天道时局，遭户部与司礼监惊恐婉拒！')
+      } else if (errorNote) {
+        get().pushToast('warn', errorNote)
+      } else {
+        get().pushToast(
+          'success',
+          usedAI ? `AI 已转译朱批：「${judgment.stampSummary}」` : `御批已落盘：「${judgment.stampSummary}」`,
+        )
+      }
+
+      if (nextState.ending) {
+        void get().regenerateBiography()
+      }
+    } catch {
+      set({ isRescriptPending: false })
+      get().pushToast('warn', '朱批处理异常，请重试。')
+    }
+  },
+
+  executeImperialDecree: (label, apCost, actions, chronicleText, category = 'decree') => {
+    const { game } = get()
+    if (game.actionPoints < apCost) {
+      get().pushToast('warn', `本季勤政行动点不足（需 ${apCost} 点，余 ${game.actionPoints} 点）`)
+      return
+    }
+    const report = executeActions(game, actions)
+    const nextState = report.state
+    nextState.actionPoints = Math.max(0, nextState.actionPoints - apCost)
+    nextState.chronicle = [
+      {
+        id: `pol_${nextState.turn}_${Date.now()}`,
+        turn: nextState.turn,
+        dateLabel: formatImperialDate(nextState.turn),
+        category,
+        text: chronicleText,
+      },
+      ...nextState.chronicle,
+    ].slice(0, 160)
+
+    const ending = evaluateEndings(nextState)
+    if (ending) nextState.ending = ending
+
+    persistGame(nextState)
+    set({ game: nextState })
+    get().pushToast(
+      report.warnings.length > 0 ? 'warn' : 'info',
+      report.warnings[0] ?? `${label}：${report.effectSummaries.join('；') || '圣旨已行'}`,
+    )
+    if (nextState.ending) {
+      void get().regenerateBiography()
+    }
+  },
+
+  openMemorialAudience: (memorial) => {
+    const { game } = get()
+    const seed = memorial.audienceSeed
+    const participantIds = seed
+      ? seed.participantIds.filter((id) => Boolean(game.ministers[id]))
+      : [
+          memorial.senderId,
+          ...Object.values(game.offices).filter((id): id is string => Boolean(id && id !== memorial.senderId)),
+        ].slice(0, 3)
+
+    const openingMessages = seed
+      ? seed.fallbackExchanges.map((ex, idx) => {
+          const m = game.ministers[ex.speakerId]
+          return {
+            id: `open_${idx}`,
+            role: 'minister' as const,
+            speakerId: ex.speakerId,
+            speakerName: ex.speakerName,
+            speakerTitle: m?.office ? OFFICE_LABELS[m.office] : '殿前重臣',
+            faction: m?.faction,
+            mood: ex.mood,
+            content: ex.content,
+          }
+        })
+      : [
+          {
+            id: 'open_0',
+            role: 'narrator' as const,
+            speakerName: '司礼监宣召',
+            content: `众重臣奉召入乾清宫暖阁，就「${memorial.title}」一案跪候圣问。`,
+          },
+        ]
+
+    set({
+      activeAudience: {
+        topic: seed?.topic ?? `平台召对：${memorial.title}`,
+        context: seed?.context ?? memorial.content,
+        sourceMemorialId: memorial.id,
+        participantIds,
+        round: 1,
+        maxRounds: 5,
+        messages: openingMessages,
+        fallbackDecrees: seed?.fallbackDecrees ?? [],
+        isThinking: false,
+        concluded: false,
+      },
+    })
+  },
+
+  summonCustomAudience: (topic, participantIds) => {
+    const { game } = get()
+    if (game.actionPoints < 1) {
+      get().pushToast('warn', '本季行动点已耗尽，无法再行平台召对！')
+      return
+    }
+    const nextState = cloneGameState(game)
+    nextState.actionPoints -= 1
+    persistGame(nextState)
+
+    const validIds = participantIds.filter((id) => Boolean(nextState.ministers[id]))
+    const names = validIds.map((id) => nextState.ministers[id].name).join('、')
+    set({
+      game: nextState,
+      activeAudience: {
+        topic,
+        context: `陛下特召 ${names} 入乾清宫暖阁廷议「${topic}」，众臣各怀心思，静候天子发问。`,
+        participantIds: validIds,
+        round: 1,
+        maxRounds: 5,
+        messages: [
+          {
+            id: 'summon_0',
+            role: 'narrator',
+            speakerName: '乾清宫暖阁',
+            content: `${names} 奉急召趋步入殿，叩首山呼万岁，屏息静候陛下垂询「${topic}」。`,
+          },
+        ],
+        fallbackDecrees: [
+          {
+            label: '切责诸臣共克时艰、各自领命退班',
+            description: '微增威望并令朝堂暂归肃静',
+            actions: [
+              { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
+              { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 2 },
+            ],
+            outcomeText: '众臣齐呼谨遵圣谕，怀着各自算盘鱼贯退朝。',
+          },
+        ],
+        isThinking: false,
+        concluded: false,
+      },
+    })
+  },
+
+  speakInAudience: async (emperorLine) => {
+    const clean = emperorLine.trim()
+    const { activeAudience, aiConfig, game } = get()
+    if (!clean || !activeAudience || activeAudience.isThinking || activeAudience.concluded) return
+
+    const updatedAudience: ActiveAudience = {
+      ...activeAudience,
+      isThinking: true,
+      messages: [
+        ...activeAudience.messages,
+        {
+          id: `emp_${Date.now()}`,
+          role: 'emperor',
+          speakerName: '崇祯皇帝（朕）',
+          content: clean,
+        },
+      ],
+    }
+    set({ activeAudience: updatedAudience })
+
+    const result = await runAudienceRound(aiConfig, game, updatedAudience, clean)
+    set((s) => {
+      if (!s.activeAudience) return {}
+      return {
+        activeAudience: {
+          ...s.activeAudience,
+          round: s.activeAudience.round + 1,
+          isThinking: false,
+          messages: [...s.activeAudience.messages, ...result.newMessages],
+        },
+      }
+    })
+    if (result.errorNote) {
+      get().pushToast('warn', result.errorNote)
+    }
+  },
+
+  concludeAudiencePreset: (decreeIdx) => {
+    const { activeAudience, game } = get()
+    if (!activeAudience) return
+    const decree = activeAudience.fallbackDecrees[decreeIdx]
+    if (!decree) return
+
+    const report = executeActions(game, decree.actions)
+    const nextState = report.state
+    if (activeAudience.sourceMemorialId) {
+      nextState.memorials = nextState.memorials.map((m) =>
+        m.id === activeAudience.sourceMemorialId
+          ? {
+              ...m,
+              resolved: true,
+              chosenLabel: `廷议圣裁：${decree.label.slice(0, 14)}`,
+              resolutionResponse: decree.outcomeText,
+              resolutionEffects: [...report.effectSummaries, ...report.warnings],
+            }
+          : m,
+      )
+    }
+    nextState.chronicle = [
+      {
+        id: `aud_fin_${Date.now()}`,
+        turn: nextState.turn,
+        dateLabel: formatImperialDate(nextState.turn),
+        category: 'audience' as const,
+        text: `御前廷议「${activeAudience.topic.slice(0, 18)}」，帝决断：${decree.label}。`,
+      },
+      ...nextState.chronicle,
+    ].slice(0, 160)
+
+    const ending = evaluateEndings(nextState)
+    if (ending) nextState.ending = ending
+
+    persistGame(nextState)
+    set({
+      game: nextState,
+      activeAudience: {
+        ...activeAudience,
+        concluded: true,
+        finalSummary: `${decree.outcomeText}${report.effectSummaries.length ? `\n\n【朝局变动】${report.effectSummaries.join('；')}` : ''}`,
+      },
+    })
+    if (nextState.ending) {
+      void get().regenerateBiography()
+    }
+  },
+
+  concludeAudienceFreeform: async (finalDecreeText) => {
+    const clean = finalDecreeText.trim()
+    const { activeAudience, aiConfig, game } = get()
+    if (!clean || !activeAudience || activeAudience.isThinking) return
+
+    set({
+      activeAudience: { ...activeAudience, isThinking: true },
+    })
+
+    const res = await concludeAudienceByDecree(aiConfig, game, activeAudience, clean)
+    const currentGame = get().game
+    const report = executeActions(currentGame, res.actions)
+    const nextState = report.state
+
+    if (activeAudience.sourceMemorialId) {
+      nextState.memorials = nextState.memorials.map((m) =>
+        m.id === activeAudience.sourceMemorialId
+          ? {
+              ...m,
+              resolved: true,
+              chosenLabel: `廷议御裁`,
+              customRescript: clean,
+              resolutionResponse: res.outcomeSummary,
+              resolutionEffects: [...report.effectSummaries, ...report.warnings],
+            }
+          : m,
+      )
+    }
+
+    nextState.customRescriptHistory = [
+      {
+        turn: nextState.turn,
+        dateLabel: formatImperialDate(nextState.turn),
+        memorialTitle: activeAudience.topic,
+        rescript: clean,
+        validity: 'valid' as const,
+      },
+      ...nextState.customRescriptHistory,
+    ].slice(0, 40)
+
+    nextState.chronicle = [
+      {
+        id: `aud_ai_${Date.now()}`,
+        turn: nextState.turn,
+        dateLabel: formatImperialDate(nextState.turn),
+        category: 'audience' as const,
+        text: res.chronicleNote,
+        isCustomRescript: true,
+      },
+      ...nextState.chronicle,
+    ].slice(0, 160)
+
+    const ending = evaluateEndings(nextState)
+    if (ending) nextState.ending = ending
+
+    persistGame(nextState)
+    set({
+      game: nextState,
+      activeAudience: {
+        ...activeAudience,
+        isThinking: false,
+        concluded: true,
+        finalSummary: `${res.outcomeSummary}${report.effectSummaries.length ? `\n\n【朝局变动】${report.effectSummaries.join('；')}` : ''}`,
+      },
+    })
+    if (nextState.ending) {
+      void get().regenerateBiography()
+    }
+  },
+
+  closeAudience: () => set({ activeAudience: null }),
+
+  advanceQuarter: () => {
+    const { game, aiConfig } = get()
+    if (game.ending) return
+
+    // Check if any unresolved crisis memorial exists -> still allow advancing with mild penalty, or warn
+    const unresolvedCount = game.memorials.filter((m) => !m.resolved).length
+    let workingState = game
+    if (unresolvedCount > 0) {
+      const penaltyReport = executeActions(game, [
+        { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
+        { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -3 },
+      ])
+      workingState = penaltyReport.state
+      get().pushToast('warn', `尚有 ${unresolvedCount} 本奏折留中未批，勤政与威望微降。`)
+    }
+
+    const resolvedState = resolveQuarter(workingState)
+
+    // Assemble memorials for the new turn (unless ending triggered)
+    if (!resolvedState.ending) {
+      const assembled = assembleTurnMemorials(resolvedState)
+      resolvedState.memorials = assembled.memorials
+      resolvedState.triggeredEventIds = [
+        ...resolvedState.triggeredEventIds,
+        ...assembled.newlyTriggeredEventIds,
+      ]
+      resolvedState.pregeneratedMemorials = resolvedState.pregeneratedMemorials.slice(
+        assembled.consumedPregeneratedCount,
+      )
+    }
+
+    persistGame(resolvedState)
+    set({
+      game: resolvedState,
+      selectedMemorialId: resolvedState.memorials[0]?.id ?? null,
+      showQuarterModal: !resolvedState.ending,
+    })
+
+    if (resolvedState.ending) {
+      void get().regenerateBiography()
+      return
+    }
+
+    // Async Layer 4a: Generate fresh AI Jingbao / Dibao rumors without blocking!
+    if (isAIConfigured(aiConfig) && aiConfig.layers.historian) {
+      const summaryEvents = resolvedState.lastQuarterSummary?.events ?? []
+      void generateAIGazette(aiConfig, resolvedState, summaryEvents).then((aiItems) => {
+        if (!aiItems) return
+        set((s) => {
+          const updated = {
+            ...s.game,
+            gazette: aiItems,
+            lastQuarterSummary: s.game.lastQuarterSummary
+              ? { ...s.game.lastQuarterSummary, gazette: aiItems }
+              : null,
+          }
+          persistGame(updated)
+          return { game: updated }
+        })
+      })
+    }
+
+    // Async Layer 3: Silently pre-generate 1 dynamic memorial for NEXT quarter
+    if (
+      isAIConfigured(aiConfig) &&
+      aiConfig.layers.memorials &&
+      resolvedState.pregeneratedMemorials.length < 1
+    ) {
+      set({ isPregeneratingMemorial: true })
+      void generateAIDynamicMemorial(aiConfig, resolvedState, resolvedState.turn + 1)
+        .then((mem) => {
+          set((s) => {
+            if (!mem) return { isPregeneratingMemorial: false }
+            const updated = {
+              ...s.game,
+              pregeneratedMemorials: [...s.game.pregeneratedMemorials, mem].slice(0, 2),
+            }
+            persistGame(updated)
+            return { game: updated, isPregeneratingMemorial: false }
+          })
+        })
+        .catch(() => set({ isPregeneratingMemorial: false }))
+    }
+  },
+
+  regenerateBiography: async () => {
+    const { game, aiConfig } = get()
+    if (!game.ending) return
+    set({
+      isStreamingBiography: true,
+      game: { ...game, aiBiography: '' },
+    })
+
+    let acc = ''
+    await streamMingBiography(aiConfig, game, (chunk) => {
+      acc += chunk
+      set((s) => ({
+        game: { ...s.game, aiBiography: acc },
+      }))
+    })
+
+    const finalState = { ...get().game, aiBiography: acc }
+    persistGame(finalState)
+    set({ game: finalState, isStreamingBiography: false })
+  },
+}))

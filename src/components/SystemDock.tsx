@@ -3,6 +3,7 @@ import {
   Compass,
   Crown,
   Landmark,
+  LayoutGrid,
   Map,
   MessageSquareQuote,
   Scale,
@@ -10,8 +11,9 @@ import {
   Swords,
 } from 'lucide-react'
 import { useEffect } from 'react'
-import { countEnactedReforms } from '../engine/reforms'
+import { soundEngine } from '../audio/soundEngine'
 import { getActiveRivalConflicts } from '../engine/actions'
+import { countEnactedReforms } from '../engine/reforms'
 import type { OfficeId } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore, type WindowId } from '../store/windowStore'
@@ -22,11 +24,29 @@ export function SystemDock() {
   const summonCustomAudience = useGameStore((s) => s.summonCustomAudience)
   const isPregeneratingMemorial = useGameStore((s) => s.isPregeneratingMemorial)
   const setShowChronicle = useGameStore((s) => s.setShowChronicle)
+  const pushToast = useGameStore((s) => s.pushToast)
 
   const windows = useWindowStore((s) => s.windows)
   const toggleWindow = useWindowStore((s) => s.toggleWindow)
   const closeAllWindows = useWindowStore((s) => s.closeAllWindows)
   const closeTopWindow = useWindowStore((s) => s.closeTopWindow)
+  const resetLayout = useWindowStore((s) => s.resetLayout)
+
+  const handleToggleWindow = (id: WindowId) => {
+    soundEngine.play('paper')
+    toggleWindow(id)
+  }
+
+  const handleCloseAll = () => {
+    soundEngine.play('paper')
+    closeAllWindows()
+  }
+
+  const handleResetLayout = () => {
+    soundEngine.play('paper')
+    resetLayout()
+    pushToast('info', '已重置乾清宫多窗口排布')
+  }
 
   const unresolvedMemorials = game.memorials.filter((m) => !m.resolved).length
   const totalMemorials = game.memorials.length
@@ -62,9 +82,11 @@ export function SystemDock() {
       }
       if (mapKeys[e.key]) {
         e.preventDefault()
+        soundEngine.play('paper')
         toggleWindow(mapKeys[e.key])
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault()
+        soundEngine.play('paper')
         closeAllWindows()
       } else if (e.key === 'Escape') {
         closeTopWindow()
@@ -94,7 +116,7 @@ export function SystemDock() {
           id="dock-memorial"
           type="button"
           className={`dock-btn ${windows.memorial.open ? 'active' : ''}`}
-          onClick={() => toggleWindow('memorial')}
+          onClick={() => handleToggleWindow('memorial')}
           title="御案奏折（快捷键 1）"
         >
           <span className="dock-hotkey">1</span>
@@ -107,7 +129,7 @@ export function SystemDock() {
           id="dock-court"
           type="button"
           className={`dock-btn ${windows.court.open ? 'active' : ''}`}
-          onClick={() => toggleWindow('court')}
+          onClick={() => handleToggleWindow('court')}
           title="六部朝堂与人事派系（快捷键 2）"
         >
           <span className="dock-hotkey">2</span>
@@ -120,7 +142,7 @@ export function SystemDock() {
           id="dock-reforms"
           type="button"
           className={`dock-btn ${windows.reforms.open ? 'active' : ''}`}
-          onClick={() => toggleWindow('reforms')}
+          onClick={() => handleToggleWindow('reforms')}
           title="户部四柱与五项中兴变法（快捷键 3）"
         >
           <span className="dock-hotkey">3</span>
@@ -133,7 +155,7 @@ export function SystemDock() {
           id="dock-military"
           type="button"
           className={`dock-btn ${windows.military.open ? 'active' : ''}`}
-          onClick={() => toggleWindow('military')}
+          onClick={() => handleToggleWindow('military')}
           title="兵部军机、战区调兵与漕运（快捷键 4）"
         >
           <span className="dock-hotkey">4</span>
@@ -146,7 +168,7 @@ export function SystemDock() {
           id="dock-emperor"
           type="button"
           className={`dock-btn ${windows.emperor.open ? 'active' : ''}`}
-          onClick={() => toggleWindow('emperor')}
+          onClick={() => handleToggleWindow('emperor')}
           title="帝王心境、京报与长期记忆（快捷键 5）"
         >
           <span className="dock-hotkey">5</span>
@@ -173,11 +195,22 @@ export function SystemDock() {
           id="dock-map-view"
           type="button"
           className="dock-btn"
-          onClick={closeAllWindows}
+          onClick={handleCloseAll}
           title="收起全部窗口，俯瞰全屏大明战略舆图（快捷键 M）"
         >
           <Map size={19} />
           <span className="dock-label">全图</span>
+        </button>
+
+        <button
+          id="btn-reset-layout"
+          type="button"
+          className="dock-btn"
+          onClick={handleResetLayout}
+          title="重置全部浮窗位置与默认排布"
+        >
+          <LayoutGrid size={18} />
+          <span className="dock-label">归位</span>
         </button>
       </nav>
 

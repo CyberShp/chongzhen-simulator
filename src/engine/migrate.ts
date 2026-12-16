@@ -82,6 +82,7 @@ export function migrateGameState(raw: GameState): GameState {
   state.version = Math.max(CURRENT_SAVE_VERSION, typeof state.version === 'number' ? state.version : 1)
   state.difficulty = state.difficulty === 'hell' ? 'hell' : 'standard'
   state.mandate = VALID_MANDATES.has(state.mandate) ? state.mandate : 'canonical_crisis'
+  state.ironman = Boolean(state.ironman)
 
   // Ensure standard collection fields exist
   state.flags = state.flags && typeof state.flags === 'object' ? state.flags : {}

@@ -231,7 +231,7 @@ export function activateReformBenefits(state: GameState, reformId: ReformId): st
       if (firstTime) {
         state.emperor.prestige = clamp(state.emperor.prestige + 5, 0, 100)
         state.peopleMorale = clamp(state.peopleMorale + 5, 0, 100)
-        pushReformChronicle(state, '「裁减宗室禄米」定鼎成制，许宗室科举自食其力，每季省库银十六万两。')
+        pushReformChronicle(state, '「裁减宗室禄米」定鼎成制，许宗室科举自食其力，每季省库银十二万两。')
         pushReformMemory(
           state,
           ['nobles'],

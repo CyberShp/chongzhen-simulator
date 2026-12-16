@@ -18,9 +18,20 @@ interface WindowStore {
   toggleWindow: (id: WindowId) => void
   focusWindow: (id: WindowId) => void
   moveWindow: (id: WindowId, x: number, y: number) => void
+  clampAllToViewport: () => void
   closeAllWindows: () => void
   closeTopWindow: () => boolean
   resetLayout: () => void
+}
+
+function clampCoords(x: number, y: number, width: number): { x: number; y: number } {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900
+  const minX = vw <= 960 ? 8 : 76
+  const maxX = Math.max(minX, vw - Math.min(width, vw - 16) + Math.min(180, Math.round(width * 0.45)))
+  const clampedX = Math.max(minX, Math.min(vw - 180, Math.min(maxX, Math.round(x))))
+  const clampedY = Math.max(58, Math.min(Math.max(66, vh - 96), Math.round(y)))
+  return { x: clampedX, y: clampedY }
 }
 
 function getDefaultWindows(): Record<WindowId, WindowBoxState> {
@@ -28,35 +39,35 @@ function getDefaultWindows(): Record<WindowId, WindowBoxState> {
   return {
     memorial: {
       open: true,
-      x: Math.max(92, Math.min(vw - 680, Math.round(vw * 0.5 - 325))),
+      x: Math.max(vw <= 960 ? 10 : 92, Math.min(vw - 680, Math.round(vw * 0.5 - 325))),
       y: 70,
       width: 650,
       zIndex: 25,
     },
     military: {
       open: false,
-      x: 86,
+      x: vw <= 960 ? 10 : 86,
       y: 70,
       width: 430,
       zIndex: 21,
     },
     court: {
       open: false,
-      x: Math.max(92, Math.min(vw - 650, 120)),
+      x: Math.max(vw <= 960 ? 10 : 92, Math.min(vw - 650, 120)),
       y: 70,
       width: 620,
       zIndex: 22,
     },
     reforms: {
       open: false,
-      x: Math.max(92, Math.min(vw - 750, vw - 760)),
+      x: Math.max(vw <= 960 ? 10 : 92, Math.min(vw - 750, vw - 760)),
       y: 70,
       width: 720,
       zIndex: 23,
     },
     emperor: {
       open: false,
-      x: Math.max(92, Math.min(vw - 610, Math.round(vw * 0.5 - 295))),
+      x: Math.max(vw <= 960 ? 10 : 92, Math.min(vw - 610, Math.round(vw * 0.5 - 295))),
       y: 74,
       width: 590,
       zIndex: 24,
@@ -71,12 +82,15 @@ export const useWindowStore = create<WindowStore>((set, get) => ({
   openWindow: (id) =>
     set((s) => {
       const nextZ = s.topZ + 1
+      const cur = s.windows[id]
+      const clamped = clampCoords(cur.x, cur.y, cur.width)
       return {
         topZ: nextZ,
         windows: {
           ...s.windows,
           [id]: {
-            ...s.windows[id],
+            ...cur,
+            ...clamped,
             open: true,
             zIndex: nextZ,
           },
@@ -122,20 +136,32 @@ export const useWindowStore = create<WindowStore>((set, get) => ({
 
   moveWindow: (id, x, y) =>
     set((s) => {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1440
-      const vh = typeof window !== 'undefined' ? window.innerHeight : 900
-      const clampedX = Math.max(76, Math.min(vw - 180, Math.round(x)))
-      const clampedY = Math.max(58, Math.min(vh - 90, Math.round(y)))
+      const cur = s.windows[id]
+      const clamped = clampCoords(x, y, cur.width)
       return {
         windows: {
           ...s.windows,
           [id]: {
-            ...s.windows[id],
-            x: clampedX,
-            y: clampedY,
+            ...cur,
+            ...clamped,
           },
         },
       }
+    }),
+
+  clampAllToViewport: () =>
+    set((s) => {
+      const next = { ...s.windows }
+      let changed = false
+      for (const k of Object.keys(next) as WindowId[]) {
+        const cur = next[k]
+        const clamped = clampCoords(cur.x, cur.y, cur.width)
+        if (clamped.x !== cur.x || clamped.y !== cur.y) {
+          next[k] = { ...cur, ...clamped }
+          changed = true
+        }
+      }
+      return changed ? { windows: next } : s
     }),
 
   closeAllWindows: () =>

@@ -3442,8 +3442,545 @@ select {
 }
 
 /* =========================================================
-   RESPONSIVE SAFETY (SMALLER VIEWPORTS)
+   V2.7: TELEMETRY TOOLTIPS, ATMOSPHERE, STAMP SLAM, ONBOARDING & SAVE VAULT
    ========================================================= */
+.telemetry-tooltip-host {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.telemetry-tooltip-card {
+  position: fixed;
+  z-index: 140;
+  width: 310px;
+  max-width: calc(100vw - 20px);
+  padding: 11px 13px;
+  background: linear-gradient(180deg, rgba(24, 18, 15, 0.98) 0%, rgba(16, 12, 10, 0.98) 100%);
+  border: 1px solid rgba(214, 168, 86, 0.58);
+  border-radius: 6px;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 228, 175, 0.14);
+  color: #f0e4cf;
+  pointer-events: none;
+  animation: ttFadeIn 130ms ease-out;
+}
+
+@keyframes ttFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tt-header {
+  border-bottom: 1px solid rgba(214, 168, 86, 0.28);
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+}
+
+.tt-title {
+  font-family: var(--font-serif);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #f2ca78;
+  letter-spacing: 0.03em;
+}
+
+.tt-headline {
+  font-size: 0.74rem;
+  color: #d6c4aa;
+  margin-top: 2px;
+}
+
+.tt-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.tt-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.tt-line-label {
+  color: #cbbba3;
+}
+
+.tt-line-val {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tt-line-val.tone-positive {
+  color: #6cd8a8;
+}
+
+.tt-line-val.tone-negative {
+  color: #f07264;
+}
+
+.tt-line-val.tone-neutral {
+  color: #e6c990;
+}
+
+.tt-tip {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(214, 168, 86, 0.25);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: #b7a48a;
+}
+
+.top-ironman-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(188, 52, 40, 0.28);
+  border: 1px solid rgba(236, 114, 98, 0.6);
+  color: #ffc3ba;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.top-icon-btn {
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+
+/* Seasonal Map Weather & Frontier War Atmosphere Layers */
+.map-weather-snow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 12% 18%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(2px 2px at 34% 62%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(3px 3px at 58% 24%, rgba(230, 244, 255, 0.5), transparent),
+    radial-gradient(2px 2px at 78% 48%, rgba(255, 255, 255, 0.42), transparent),
+    radial-gradient(2.5px 2.5px at 88% 82%, rgba(235, 245, 255, 0.48), transparent),
+    radial-gradient(1.5px 1.5px at 22% 84%, rgba(255, 255, 255, 0.35), transparent);
+  background-size: 240px 240px;
+  opacity: 0.52;
+  animation: mapSnowFall 14s linear infinite;
+}
+
+.map-weather-snow.heavy {
+  opacity: 0.78;
+  animation-duration: 9s;
+}
+
+@keyframes mapSnowFall {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: -90px 240px;
+  }
+}
+
+.map-weather-drought {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 46% 42%, rgba(212, 134, 48, 0.18), transparent 56%);
+  mix-blend-mode: screen;
+}
+
+.map-weather-embers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 66% 22%, rgba(255, 136, 68, 0.65), transparent),
+    radial-gradient(2.5px 2.5px at 48% 42%, rgba(255, 96, 56, 0.6), transparent),
+    radial-gradient(2px 2px at 56% 30%, rgba(255, 184, 92, 0.55), transparent);
+  background-size: 280px 280px;
+  animation: mapEmberRise 8s linear infinite;
+  opacity: 0.68;
+}
+
+@keyframes mapEmberRise {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 45px -280px;
+  }
+}
+
+/* Vermilion Imperial Seal Stamp Slam Animation */
+.resolved-stamp-mark.stamp-slam {
+  animation: imperialStampSlam 340ms cubic-bezier(0.18, 0.89, 0.32, 1.28) both;
+}
+
+@keyframes imperialStampSlam {
+  0% {
+    opacity: 0;
+    transform: scale(2.15) rotate(-14deg);
+    box-shadow: 0 0 18px rgba(180, 42, 32, 0.7);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.92) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-5deg);
+    box-shadow: none;
+  }
+}
+
+.resolved-banner.just-stamped {
+  animation: paperGlowSettle 420ms ease-out;
+}
+
+@keyframes paperGlowSettle {
+  0% {
+    box-shadow: 0 0 0 2px rgba(176, 44, 34, 0.45);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+/* TitleScreen Ironman Toggle Strip */
+.ironman-toggle-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 14px auto;
+  padding: 8px 13px;
+  border-radius: 5px;
+  background: rgba(20, 15, 12, 0.72);
+  border: 1px solid rgba(205, 166, 98, 0.25);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ironman-toggle-strip:hover,
+.ironman-toggle-strip.active {
+  border-color: rgba(236, 174, 86, 0.68);
+  background: rgba(42, 22, 18, 0.85);
+}
+
+.ironman-toggle-strip input {
+  accent-color: #c83d30;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+/* 3-Step Interactive Onboarding Briefing Card */
+.onboarding-overlay {
+  position: fixed;
+  right: 22px;
+  bottom: 94px;
+  z-index: 95;
+  width: min(440px, calc(100vw - 24px));
+  pointer-events: auto;
+}
+
+.onboarding-card {
+  background: linear-gradient(180deg, rgba(28, 21, 17, 0.97) 0%, rgba(18, 13, 11, 0.98) 100%);
+  border: 1.5px solid rgba(224, 178, 96, 0.68);
+  border-radius: 8px;
+  padding: 15px 17px;
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 232, 178, 0.16);
+  color: #f3e8d5;
+  animation: ttFadeIn 180ms ease-out;
+}
+
+.onboarding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.onboarding-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #e5bc69;
+}
+
+.onboarding-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.onboarding-icon-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(180, 48, 38, 0.25);
+  border: 1px solid rgba(232, 128, 108, 0.5);
+  color: #f5ca7a;
+  flex-shrink: 0;
+}
+
+.onboarding-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.02rem;
+  color: #f7ecd9;
+}
+
+.onboarding-body {
+  margin: 0 0 10px 0;
+  font-size: 0.82rem;
+  line-height: 1.62;
+  color: #d6c6af;
+}
+
+.onboarding-bullets {
+  margin: 0 0 12px 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #e8dac4;
+}
+
+.onboarding-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 11px;
+  margin-bottom: 10px;
+  border-bottom: 1px dashed rgba(214, 168, 86, 0.26);
+}
+
+.onboarding-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.onboarding-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(214, 168, 86, 0.28);
+}
+
+.onboarding-dot.active {
+  width: 18px;
+  background: #e5bc69;
+}
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Save Vault / Multi-Slot Save Manager Modal */
+.ironman-lock-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  border-radius: 5px;
+  background: rgba(182, 46, 36, 0.18);
+  border: 1px solid rgba(232, 98, 84, 0.55);
+  color: #ffd0c9;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.save-section {
+  margin-bottom: 16px;
+}
+
+.save-slots-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.save-slot-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 5px;
+  background: rgba(255, 245, 224, 0.04);
+  border: 1px solid rgba(214, 168, 86, 0.24);
+}
+
+.save-slot-card.rollback-card {
+  background: rgba(214, 168, 86, 0.09);
+  border-color: rgba(214, 168, 86, 0.5);
+}
+
+.save-slot-card.empty {
+  border-style: dashed;
+  opacity: 0.88;
+}
+
+.save-slot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.save-slot-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: #f3e6cf;
+}
+
+.save-slot-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.save-meta-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.save-meta-badges .seal-stamp {
+  font-size: 0.66rem;
+  padding: 0 5px;
+}
+
+.save-slot-stats {
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+}
+
+.save-label-input {
+  margin-top: 2px;
+  padding: 4px 8px !important;
+  font-size: 0.75rem !important;
+  max-width: 300px;
+}
+
+.save-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.save-empty-note {
+  padding: 10px 12px;
+  border-radius: 5px;
+  border: 1px dashed rgba(214, 168, 86, 0.22);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.disabled-label {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* =========================================================
+   RESPONSIVE SAFETY (1280px LAPTOPS & SMALLER VIEWPORTS)
+   ========================================================= */
+@media (max-width: 1440px) {
+  .top-bar {
+    gap: 7px;
+    padding: 0 10px;
+  }
+
+  .top-brand {
+    gap: 7px;
+  }
+
+  .imperial-chop {
+    width: 30px;
+    height: 30px;
+    font-size: 0.94rem;
+  }
+
+  .top-era-title {
+    font-size: 0.8rem;
+  }
+
+  .top-era-meta {
+    font-size: 0.65rem;
+    gap: 4px;
+  }
+
+  .top-metrics {
+    gap: 4px;
+  }
+
+  .metric-chip {
+    gap: 4px;
+    padding: 3px 6px;
+  }
+
+  .metric-chip-label {
+    font-size: 0.6rem;
+  }
+
+  .metric-chip-value {
+    font-size: 0.74rem;
+  }
+
+  .top-controls {
+    gap: 4px;
+  }
+
+  .top-controls .btn {
+    padding: 5px 7px;
+    font-size: 0.74rem;
+    gap: 4px;
+  }
+
+  .top-icon-btn {
+    padding-left: 6px !important;
+    padding-right: 6px !important;
+  }
+}
+
 @media (max-width: 960px) {
   .mandate-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3467,5 +4004,17 @@ select {
 
   .bottom-ticker {
     display: none;
+  }
+
+  .save-slot-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .onboarding-overlay {
+    right: 12px;
+    left: 12px;
+    bottom: 84px;
+    width: auto;
   }
 }

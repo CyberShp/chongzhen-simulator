@@ -1,4 +1,5 @@
 import { Flame, Shield, Swords } from 'lucide-react'
+import { soundEngine } from '../audio/soundEngine'
 import type { ArmyId, RebelNodeId, RegionId } from '../engine/types'
 import { REBEL_NODE_LABELS, REBEL_ROUTE_ORDER } from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
@@ -44,7 +45,15 @@ export function StrategyMapCanvas() {
   const regionIds = Object.keys(REGION_POINTS) as RegionId[]
   const armyIds = Object.keys(game.armies) as ArmyId[]
 
+  const isWinterSnow = game.season === 'winter' || game.climateSeverity >= 4
+  const isSevereDrought = game.season === 'summer' && game.regions.central.disaster >= 55
+  const isWarBlaze =
+    game.qingPressure >= 72 ||
+    game.rebelStrength >= 72 ||
+    game.rebelCampaign.currentNode === 'beijing_gate'
+
   const handleSelectRegion = (regionId: RegionId) => {
+    soundEngine.play('paper')
     selectRegion(regionId)
     openWindow('military')
   }
@@ -54,6 +63,14 @@ export function StrategyMapCanvas() {
       <div className="map-stage">
         <div className="map-backdrop-img" aria-hidden="true" />
         <div className="map-atmosphere-vignette" aria-hidden="true" />
+        {isWinterSnow && (
+          <div
+            className={`map-weather-snow ${game.climateSeverity >= 4 ? 'heavy' : ''}`}
+            aria-hidden="true"
+          />
+        )}
+        {isSevereDrought && <div className="map-weather-drought" aria-hidden="true" />}
+        {isWarBlaze && <div className="map-weather-embers" aria-hidden="true" />}
 
         {/* Vector Tactical Overlays (Grand Canal, Rebel Ember Path, Qing Invasion, Army Transit Arcs) */}
         <svg

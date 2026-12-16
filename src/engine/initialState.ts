@@ -12,6 +12,7 @@ import { computeGrainCanalHealth, createInitialRebelCampaign } from './warfare'
 export function createInitialGameState(
   difficulty: Difficulty = 'standard',
   mandate: ImperialMandateId = 'canonical_crisis',
+  ironman = false,
 ): GameState {
   const turn = 1
   const { year, season } = turnToDate(turn)
@@ -23,6 +24,7 @@ export function createInitialGameState(
     version: CURRENT_SAVE_VERSION,
     difficulty,
     mandate,
+    ironman,
     turn,
     maxTurns: 80, // Up to Chongzhen Year 20 (1647) if surviving past 1644
     year,

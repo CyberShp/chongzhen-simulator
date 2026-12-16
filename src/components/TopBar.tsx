@@ -1,5 +1,6 @@
 import {
   Activity,
+  Archive,
   BookMarked,
   Coins,
   Cpu,
@@ -7,16 +8,31 @@ import {
   Flame,
   Gauge,
   Heart,
+  HelpCircle,
   Home,
   ScrollText,
+  ShieldAlert,
   Sparkles,
   Vault,
+  Volume2,
+  VolumeX,
   Waves,
+  Wind,
 } from 'lucide-react'
 import { isAIConfigured } from '../ai/client'
+import { useAudioStore } from '../audio/soundEngine'
 import { formatImperialDate, getClimateForTurn } from '../engine/dateUtils'
+import {
+  buildCanalBreakdown,
+  buildCorruptionBreakdown,
+  buildEfficiencyBreakdown,
+  buildEmperorBreakdown,
+  buildFinanceBreakdown,
+  buildWarfareBreakdown,
+} from '../engine/telemetry'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
+import { TelemetryTooltip } from './TelemetryTooltip'
 
 export function TopBar() {
   const game = useGameStore((s) => s.game)
@@ -24,8 +40,15 @@ export function TopBar() {
   const setShowAISettings = useGameStore((s) => s.setShowAISettings)
   const setShowChronicle = useGameStore((s) => s.setShowChronicle)
   const setShowCodex = useGameStore((s) => s.setShowCodex)
+  const setShowSaveManager = useGameStore((s) => s.setShowSaveManager)
+  const setShowOnboarding = useGameStore((s) => s.setShowOnboarding)
   const returnToTitle = useGameStore((s) => s.returnToTitle)
   const openWindow = useWindowStore((s) => s.openWindow)
+
+  const muted = useAudioStore((s) => s.muted)
+  const ambientEnabled = useAudioStore((s) => s.ambientEnabled)
+  const toggleMute = useAudioStore((s) => s.toggleMute)
+  const toggleAmbient = useAudioStore((s) => s.toggleAmbient)
 
   const dateLabel = formatImperialDate(game.turn)
   const climate = getClimateForTurn(game.turn)
@@ -33,53 +56,70 @@ export function TopBar() {
   const canalHealth = game.grainCanalHealth ?? 70
   const efficiencyPct = Math.round((game.executionEfficiency ?? 0.85) * 100)
 
+  const financeTip = buildFinanceBreakdown(game)
+  const corruptionTip = buildCorruptionBreakdown(game)
+  const efficiencyTip = buildEfficiencyBreakdown(game)
+  const canalTip = buildCanalBreakdown(game)
+  const warfareTip = buildWarfareBreakdown(game)
+  const emperorTip = buildEmperorBreakdown(game)
+
   return (
     <header className="top-bar">
-      <div className="top-brand">
-        <span className="imperial-chop" aria-hidden="true">
-          祯
-        </span>
-        <div className="top-era-badge">
-          <div className="top-era-title">
-            <span>{dateLabel}</span>
-            <span className="top-era-turn">第 {game.turn} / 67 季</span>
-          </div>
-          <div className="top-era-meta">
-            <span>{climate.label}</span>
-            <span>·</span>
-            <span>三饷 {game.fiscal.sanxiangLevel} 级</span>
-            <span>·</span>
-            <span>漏银 {Math.round(game.fiscal.corruptionRate * 100)}%</span>
+      <TelemetryTooltip breakdown={corruptionTip} align="left">
+        <div className="top-brand">
+          <span className="imperial-chop" aria-hidden="true">
+            祯
+          </span>
+          <div className="top-era-badge">
+            <div className="top-era-title">
+              <span>{dateLabel}</span>
+              <span className="top-era-turn">第 {game.turn} / 67 季</span>
+              {game.ironman && (
+                <span className="top-ironman-pill" title="铁人鉴证模式：禁止上季回档与中途读档">
+                  <ShieldAlert size={11} />
+                  铁人
+                </span>
+              )}
+            </div>
+            <div className="top-era-meta">
+              <span>{climate.label}</span>
+              <span>·</span>
+              <span>三饷 {game.fiscal.sanxiangLevel} 级</span>
+              <span>·</span>
+              <span>漏银 {Math.round(game.fiscal.corruptionRate * 100)}%</span>
+            </div>
           </div>
         </div>
-      </div>
+      </TelemetryTooltip>
 
-      <div className="top-metrics" aria-label="大明核心国势（点击快速开启对应系统窗口）">
-        <button
-          type="button"
-          className={`metric-chip ${game.fiscal.taicang <= 25 ? 'danger' : ''}`}
-          title="太仓公库（万两）：点击打开【户部变法】窗口"
-          onClick={() => openWindow('reforms')}
-        >
-          <Coins size={14} color="#e5bc69" />
-          <div>
-            <div className="metric-chip-label">太仓银</div>
-            <div className="metric-chip-value">{Math.round(game.fiscal.taicang)} 万</div>
-          </div>
-        </button>
+      <div className="top-metrics" aria-label="大明核心国势（悬停查看实时公式，点击开启对应系统窗口）">
+        <TelemetryTooltip breakdown={financeTip} align="left">
+          <button
+            type="button"
+            className={`metric-chip ${game.fiscal.taicang <= 25 ? 'danger' : ''}`}
+            onClick={() => openWindow('reforms')}
+          >
+            <Coins size={14} color="#e5bc69" />
+            <div>
+              <div className="metric-chip-label">太仓银</div>
+              <div className="metric-chip-value">{Math.round(game.fiscal.taicang)} 万</div>
+            </div>
+          </button>
+        </TelemetryTooltip>
 
-        <button
-          type="button"
-          className={`metric-chip ${game.fiscal.neitang <= 20 ? 'danger' : ''}`}
-          title="皇帝私库内帑（万两）：点击打开【户部变法】窗口"
-          onClick={() => openWindow('reforms')}
-        >
-          <Vault size={14} color="#d4a06a" />
-          <div>
-            <div className="metric-chip-label">内帑</div>
-            <div className="metric-chip-value">{Math.round(game.fiscal.neitang)} 万</div>
-          </div>
-        </button>
+        <TelemetryTooltip breakdown={financeTip} align="left">
+          <button
+            type="button"
+            className={`metric-chip ${game.fiscal.neitang <= 20 ? 'danger' : ''}`}
+            onClick={() => openWindow('reforms')}
+          >
+            <Vault size={14} color="#d4a06a" />
+            <div>
+              <div className="metric-chip-label">内帑</div>
+              <div className="metric-chip-value">{Math.round(game.fiscal.neitang)} 万</div>
+            </div>
+          </button>
+        </TelemetryTooltip>
 
         <button
           type="button"
@@ -94,87 +134,105 @@ export function TopBar() {
           </div>
         </button>
 
-        <button
-          type="button"
-          className={`metric-chip ${game.emperor.prestige <= 28 ? 'danger' : ''}`}
-          title="皇帝威望：点击查看【圣躬御览】"
-          onClick={() => openWindow('emperor')}
-        >
-          <Crown size={14} color="#f0ca78" />
-          <div>
-            <div className="metric-chip-label">威望</div>
-            <div className="metric-chip-value">{game.emperor.prestige}</div>
-          </div>
-        </button>
+        <TelemetryTooltip breakdown={emperorTip}>
+          <button
+            type="button"
+            className={`metric-chip ${game.emperor.prestige <= 28 ? 'danger' : ''}`}
+            onClick={() => openWindow('emperor')}
+          >
+            <Crown size={14} color="#f0ca78" />
+            <div>
+              <div className="metric-chip-label">威望</div>
+              <div className="metric-chip-value">{game.emperor.prestige}</div>
+            </div>
+          </button>
+        </TelemetryTooltip>
 
-        <button
-          type="button"
-          className={`metric-chip ${game.emperor.health <= 35 ? 'danger' : ''}`}
-          title="龙体健康：点击查看【圣躬御览】"
-          onClick={() => openWindow('emperor')}
-        >
-          <Activity size={14} color="#6cd4a4" />
-          <div>
-            <div className="metric-chip-label">龙体</div>
-            <div className="metric-chip-value">{game.emperor.health}</div>
-          </div>
-        </button>
+        <TelemetryTooltip breakdown={emperorTip}>
+          <button
+            type="button"
+            className={`metric-chip ${game.emperor.health <= 35 ? 'danger' : ''}`}
+            onClick={() => openWindow('emperor')}
+          >
+            <Activity size={14} color="#6cd4a4" />
+            <div>
+              <div className="metric-chip-label">龙体</div>
+              <div className="metric-chip-value">{game.emperor.health}</div>
+            </div>
+          </button>
+        </TelemetryTooltip>
 
-        <button
-          type="button"
-          className={`metric-chip ${game.qingPressure >= 75 || game.rebelStrength >= 75 ? 'danger' : ''}`}
-          title="辽东后金压力 / 中原流寇声势：点击打开【兵部军机】"
-          onClick={() => openWindow('military')}
-        >
-          <Flame size={14} color="#ee6b5a" />
-          <div>
-            <div className="metric-chip-label">清 / 寇</div>
-            <div className="metric-chip-value">
-              {game.qingPressure} / {game.rebelStrength}
+        <TelemetryTooltip breakdown={warfareTip}>
+          <button
+            type="button"
+            className={`metric-chip ${game.qingPressure >= 75 || game.rebelStrength >= 75 ? 'danger' : ''}`}
+            onClick={() => openWindow('military')}
+          >
+            <Flame size={14} color="#ee6b5a" />
+            <div>
+              <div className="metric-chip-label">清 / 寇</div>
+              <div className="metric-chip-value">
+                {game.qingPressure} / {game.rebelStrength}
+              </div>
+            </div>
+          </button>
+        </TelemetryTooltip>
+
+        <TelemetryTooltip breakdown={canalTip}>
+          <button
+            id="metric-grain-canal"
+            type="button"
+            className={`metric-chip ${canalHealth < 45 ? 'danger' : ''}`}
+            onClick={() => openWindow('military')}
+          >
+            <Waves size={14} color={canalHealth < 45 ? '#f06e63' : '#66d1c6'} />
+            <div>
+              <div className="metric-chip-label">漕运</div>
+              <div className="metric-chip-value">{canalHealth}</div>
+            </div>
+          </button>
+        </TelemetryTooltip>
+
+        <TelemetryTooltip breakdown={efficiencyTip} align="right">
+          <button
+            id="metric-execution-efficiency"
+            type="button"
+            className={`metric-chip ${efficiencyPct < 72 ? 'danger' : ''}`}
+            onClick={() => openWindow('court')}
+          >
+            <Gauge size={14} color={efficiencyPct < 72 ? '#f06e63' : '#e0bb6f'} />
+            <div>
+              <div className="metric-chip-label">政令</div>
+              <div className="metric-chip-value">{efficiencyPct}%</div>
+            </div>
+          </button>
+        </TelemetryTooltip>
+
+        <TelemetryTooltip breakdown={emperorTip} align="right">
+          <div className="metric-chip metric-chip-ap">
+            <Sparkles size={14} color="#f5dc93" />
+            <div>
+              <div className="metric-chip-label">政令点</div>
+              <div className="metric-chip-value">
+                {game.actionPoints}/{game.maxActionPoints}
+              </div>
             </div>
           </div>
-        </button>
-
-        <button
-          id="metric-grain-canal"
-          type="button"
-          className={`metric-chip ${canalHealth < 45 ? 'danger' : ''}`}
-          title="江南大运河漕运命脉：点击打开【兵部军机】查看与疏浚"
-          onClick={() => openWindow('military')}
-        >
-          <Waves size={14} color={canalHealth < 45 ? '#f06e63' : '#66d1c6'} />
-          <div>
-            <div className="metric-chip-label">漕运</div>
-            <div className="metric-chip-value">{canalHealth}</div>
-          </div>
-        </button>
-
-        <button
-          id="metric-execution-efficiency"
-          type="button"
-          className={`metric-chip ${efficiencyPct < 72 ? 'danger' : ''}`}
-          title="朝堂政令通达率：点击打开【六部朝堂】调和政敌与官署"
-          onClick={() => openWindow('court')}
-        >
-          <Gauge size={14} color={efficiencyPct < 72 ? '#f06e63' : '#e0bb6f'} />
-          <div>
-            <div className="metric-chip-label">政令</div>
-            <div className="metric-chip-value">{efficiencyPct}%</div>
-          </div>
-        </button>
-
-        <div className="metric-chip metric-chip-ap" title="本季剩余勤政行动点（用于政令、人事、召对与调度）">
-          <Sparkles size={14} color="#f5dc93" />
-          <div>
-            <div className="metric-chip-label">政令点</div>
-            <div className="metric-chip-value">
-              {game.actionPoints}/{game.maxActionPoints}
-            </div>
-          </div>
-        </div>
+        </TelemetryTooltip>
       </div>
 
       <div className="top-controls">
+        <button
+          id="btn-open-save-manager"
+          type="button"
+          className="btn btn-ghost-dark"
+          onClick={() => setShowSaveManager(true)}
+          title="皇史宬御档库：5 槽存档、上季回档与历史节点快照"
+        >
+          <Archive size={14} />
+          档库
+        </button>
+
         <button
           id="btn-open-codex"
           type="button"
@@ -204,15 +262,52 @@ export function TopBar() {
         >
           <span className={`ai-status-dot ${aiReady ? 'active' : ''}`} />
           <Cpu size={14} />
-          {aiReady ? 'AI 译官' : '配置 AI'}
+          {aiReady ? 'AI 译官' : 'AI'}
+        </button>
+
+        <button
+          id="btn-toggle-sound"
+          type="button"
+          className="btn btn-ghost-dark top-icon-btn"
+          onClick={toggleMute}
+          title={muted ? '开启明末声景音效' : '静音全部音效'}
+          aria-label={muted ? '开启音效' : '静音'}
+        >
+          {muted ? <VolumeX size={14} /> : <Volume2 size={14} color="#e5bc69" />}
+        </button>
+
+        {!muted && (
+          <button
+            id="btn-toggle-ambient"
+            type="button"
+            className="btn btn-ghost-dark top-icon-btn"
+            onClick={toggleAmbient}
+            title={ambientEnabled ? '关闭小冰河环境风声' : '开启小冰河环境风声'}
+            aria-label="切换环境风声"
+            style={{ opacity: ambientEnabled ? 1 : 0.45 }}
+          >
+            <Wind size={14} color={ambientEnabled ? '#7ad5c8' : undefined} />
+          </button>
+        )}
+
+        <button
+          id="btn-open-onboarding"
+          type="button"
+          className="btn btn-ghost-dark top-icon-btn"
+          onClick={() => setShowOnboarding(true)}
+          title="查看天启七年初登大宝御政指引"
+          aria-label="打开新手引导"
+        >
+          <HelpCircle size={14} />
         </button>
 
         <button
           id="btn-return-title"
           type="button"
-          className="btn btn-ghost-dark"
+          className="btn btn-ghost-dark top-icon-btn"
           onClick={returnToTitle}
           title="返回封面（当前进度已自动保存）"
+          aria-label="返回封面"
         >
           <Home size={14} />
         </button>

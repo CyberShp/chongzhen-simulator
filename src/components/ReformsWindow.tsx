@@ -9,7 +9,7 @@ const REFORM_ENACTED_BENEFITS: Record<ReformId, string> = {
   maritime_trade: '永久生效：市舶关税每季稳入太仓，助推西学与漕运',
   commercial_tax: '永久生效：江南士绅商税每季巨额入库，缓解三饷压力',
   western_firearms: '永久生效：红夷炮局与甘薯农政常设，战力抗灾双升',
-  clan_stipend_cut: '永久生效：宗室自食其力，每季为国库常省 16 万两',
+  clan_stipend_cut: '永久生效：宗室自食其力，每季为国库常省 12 万两',
   jingying_overhaul: '永久生效：京营战力大振、季饷降至 11 万两',
 }
 

@@ -38,6 +38,52 @@ export type ImperialMandateId =
   | 'iron_eunuch_purge'
   | 'southern_contingency'
 
+export type ScenarioId = 'tianqi_accession' | 'chongzhen_year9' | 'jiashen_100_days'
+
+export interface ExternalPowersState {
+  koreaPidao: number // 0-100 朝鲜与皮岛东江牵制力
+  zhengFleet: number // 0-100 东南郑芝龙海师羁縻度
+  macauGuns: number // 0-100 澳门葡商红夷火炮合作度
+}
+
+export type BattleId =
+  | 'ningjin_defense'
+  | 'songjin_clash'
+  | 'tongguan_ambush'
+  | 'luoyang_relief'
+  | 'beijing_siege'
+
+export type BattleTactic = 'fortify' | 'encircle' | 'blitz'
+
+export interface BattleOutcome {
+  victoryTier: 'decisive_victory' | 'marginal_victory' | 'stalemate' | 'defeat'
+  commanderName: string
+  tactic: BattleTactic
+  eunuchSupervised: boolean
+  mingPower: number
+  enemyPower: number
+  phases: string[]
+  summary: string
+  effectSummaries: string[]
+}
+
+export interface ActiveBattle {
+  id: BattleId
+  title: string
+  subtitle: string
+  theater: RegionId
+  enemyType: 'qing' | 'rebels'
+  enemyName: string
+  enemyStrength: number
+  briefing: string
+  stakes: string
+  candidateCommanderIds: string[]
+  defaultCommanderId: string | null
+  canAssignEunuchSupervisor: boolean
+  resolved: boolean
+  result?: BattleOutcome
+}
+
 export type MinisterStatus =
   | 'active'
   | 'idle'
@@ -278,6 +324,15 @@ export type WhitelistedAction =
       flag: string
       value: boolean
     }
+  | {
+      type: 'ADJUST_EXTERNAL_POWER'
+      target: keyof ExternalPowersState
+      delta: number
+    }
+  | {
+      type: 'ADJUST_ZHANG_THREAT'
+      delta: number
+    }
 
 export type DistortionType =
   | 'honest'
@@ -450,6 +505,13 @@ export interface GameState {
   rebelCampaign: RebelCampaignState
   courtMemories: MemoryRecord[]
   triggeredSideMemorialIds: string[]
+
+  // V3.0 Geopolitics, Dual-Rebel, Battles & Scenarios
+  scenarioId?: ScenarioId
+  zhangXianzhongThreat?: number // 0-100 张献忠湖广四川游击势头
+  externalPowers?: ExternalPowersState
+  resolvedBattleIds?: BattleId[]
+  activeBattle?: ActiveBattle | null
 
   factions: Record<FactionId, FactionState>
   regions: Record<RegionId, RegionState>

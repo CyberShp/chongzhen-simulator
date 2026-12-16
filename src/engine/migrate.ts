@@ -245,5 +245,34 @@ export function migrateGameState(raw: GameState): GameState {
     state.executionEfficiency = Number(clamp(state.executionEfficiency, 0.45, 1.05).toFixed(2))
   }
 
+  // Backfill V3.0 fields seamlessly onto older v1/v2 saves
+  if (
+    state.scenarioId !== 'tianqi_accession' &&
+    state.scenarioId !== 'chongzhen_year9' &&
+    state.scenarioId !== 'jiashen_100_days'
+  ) {
+    state.scenarioId = 'tianqi_accession'
+  }
+  if (typeof state.zhangXianzhongThreat !== 'number' || Number.isNaN(state.zhangXianzhongThreat)) {
+    state.zhangXianzhongThreat = clamp(Math.round((state.rebelStrength ?? 18) * 0.65), 8, 90)
+  } else {
+    state.zhangXianzhongThreat = clamp(Math.round(state.zhangXianzhongThreat), 0, 100)
+  }
+  if (!state.externalPowers || typeof state.externalPowers !== 'object') {
+    state.externalPowers = { koreaPidao: 42, zhengFleet: 26, macauGuns: 22 }
+  } else {
+    state.externalPowers = {
+      koreaPidao: clamp(Math.round(state.externalPowers.koreaPidao ?? 42), 0, 100),
+      zhengFleet: clamp(Math.round(state.externalPowers.zhengFleet ?? 26), 0, 100),
+      macauGuns: clamp(Math.round(state.externalPowers.macauGuns ?? 22), 0, 100),
+    }
+  }
+  if (!Array.isArray(state.resolvedBattleIds)) {
+    state.resolvedBattleIds = []
+  }
+  if (state.activeBattle === undefined) {
+    state.activeBattle = null
+  }
+
   return state
 }

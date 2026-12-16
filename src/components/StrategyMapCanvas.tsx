@@ -1,9 +1,19 @@
-import { Flame, Shield, Swords } from 'lucide-react'
+import { Flame, Layers, LocateFixed, Shield, Swords, ZoomIn, ZoomOut } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
 import type { ArmyId, RebelNodeId, RegionId } from '../engine/types'
 import { REBEL_NODE_LABELS, REBEL_ROUTE_ORDER } from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
+
+type MapLayerMode = 'politics' | 'disaster' | 'logistics' | 'warfare'
+
+const MAP_LAYER_MODES: ReadonlyArray<{ id: MapLayerMode; label: string }> = [
+  { id: 'politics', label: '政区掌控' },
+  { id: 'disaster', label: '小冰河灾情' },
+  { id: 'logistics', label: '漕运财赋' },
+  { id: 'warfare', label: '双线烽烟' },
+]
 
 const REGION_POINTS: Record<
   RegionId,
@@ -38,8 +48,18 @@ export function StrategyMapCanvas() {
   const selectRegion = useGameStore((s) => s.selectRegion)
   const openWindow = useWindowStore((s) => s.openWindow)
 
+  const [layerMode, setLayerMode] = useState<MapLayerMode>('politics')
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
+    null,
+  )
+
   const canalHealth = game.grainCanalHealth ?? 80
   const canalColor = canalHealth >= 60 ? '#4fc3b5' : canalHealth >= 45 ? '#e0a94d' : '#df4b3e'
+  const zhangThreat = game.zhangXianzhongThreat ?? 12
+  const zhengFleet = game.externalPowers?.zhengFleet ?? 26
+  const koreaPidao = game.externalPowers?.koreaPidao ?? 42
 
   const currentRebelIdx = REBEL_ROUTE_ORDER.indexOf(game.rebelCampaign.currentNode)
   const regionIds = Object.keys(REGION_POINTS) as RegionId[]
@@ -52,6 +72,54 @@ export function StrategyMapCanvas() {
     game.rebelStrength >= 72 ||
     game.rebelCampaign.currentNode === 'beijing_gate'
 
+  const clampZoom = (next: number) => Math.max(0.88, Math.min(1.65, Number(next.toFixed(2))))
+  const clampPan = (nx: number, ny: number, z: number) => {
+    const maxPanX = Math.max(40, (z - 0.85) * 420)
+    const maxPanY = Math.max(30, (z - 0.85) * 260)
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, Math.round(nx))),
+      y: Math.max(-maxPanY, Math.min(maxPanY, Math.round(ny))),
+    }
+  }
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const delta = e.deltaY < 0 ? 0.1 : -0.1
+    setZoom((cur) => {
+      const next = clampZoom(cur + delta)
+      setPan((p) => clampPan(p.x, p.y, next))
+      return next
+    })
+  }
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return
+    const dx = e.clientX - dragRef.current.startX
+    const dy = e.clientY - dragRef.current.startY
+    setPan(clampPan(dragRef.current.origX + dx, dragRef.current.origY + dy, zoom))
+  }
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // ignore if capture already released
+    }
+  }
+
+  const resetCamera = () => {
+    soundEngine.play('paper')
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
   const handleSelectRegion = (regionId: RegionId) => {
     soundEngine.play('paper')
     selectRegion(regionId)
@@ -59,8 +127,21 @@ export function StrategyMapCanvas() {
   }
 
   return (
-    <div className="strategy-map-canvas" aria-label="大明大战略实时舆图">
-      <div className="map-stage">
+    <div
+      className={`strategy-map-canvas layer-${layerMode}`}
+      aria-label="大明大战略实时舆图"
+      onWheel={handleWheel}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+    >
+      <div
+        className="map-stage"
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transformOrigin: 'center center',
+        }}
+      >
         <div className="map-backdrop-img" aria-hidden="true" />
         <div className="map-atmosphere-vignette" aria-hidden="true" />
         {isWinterSnow && (
@@ -72,7 +153,7 @@ export function StrategyMapCanvas() {
         {isSevereDrought && <div className="map-weather-drought" aria-hidden="true" />}
         {isWarBlaze && <div className="map-weather-embers" aria-hidden="true" />}
 
-        {/* Vector Tactical Overlays (Grand Canal, Rebel Ember Path, Qing Invasion, Army Transit Arcs) */}
+        {/* Vector Tactical Overlays */}
         <svg
           className="map-vector-layer"
           viewBox="0 0 1600 900"
@@ -96,16 +177,96 @@ export function StrategyMapCanvas() {
             </filter>
           </defs>
 
+          {/* Disaster Heatmap Layer */}
+          {layerMode === 'disaster' &&
+            regionIds.map((rId) => {
+              const pt = REGION_POINTS[rId]
+              const d = game.regions[rId].disaster
+              const radius = 58 + d * 1.15
+              const fill =
+                d >= 60
+                  ? 'rgba(224, 62, 46, 0.42)'
+                  : d >= 35
+                    ? 'rgba(224, 154, 58, 0.34)'
+                    : 'rgba(92, 186, 152, 0.2)'
+              return (
+                <g key={`heat-${rId}`}>
+                  <circle cx={pt.x} cy={pt.y} r={radius} fill={fill} filter="url(#glowRed)" />
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={radius * 0.52}
+                    fill="none"
+                    stroke="rgba(255, 212, 160, 0.36)"
+                    strokeDasharray="6 6"
+                  />
+                </g>
+              )
+            })}
+
           {/* Grand Canal Waterway (江南 -> 南京 -> 淮扬 -> 京师) */}
           <path
             d="M 1096 554 Q 1038 532 984 500 Q 1005 395 992 332 Q 970 272 920 220"
             fill="none"
             stroke={canalColor}
-            strokeWidth="4.5"
+            strokeWidth={layerMode === 'logistics' ? 7 : 4.5}
             strokeDasharray="10 6"
-            opacity="0.72"
+            opacity={layerMode === 'logistics' ? 0.96 : 0.72}
             className="map-animated-flow"
           />
+
+          {/* Southeast Maritime Trade & Zheng Fleet Sea Lane (苏松 -> 福建/东宁 -> 澳门) */}
+          {(layerMode === 'logistics' || game.fiscal.maritimeTradeOpen || zhengFleet >= 40) && (
+            <g opacity={layerMode === 'logistics' ? 0.92 : 0.6} filter="url(#glowGold)">
+              <path
+                d="M 1096 554 Q 1168 640 1135 742 Q 1068 802 978 824"
+                fill="none"
+                stroke="#63d1c4"
+                strokeWidth={layerMode === 'logistics' ? 4.5 : 3}
+                strokeDasharray="8 6"
+                className="map-animated-flow"
+              />
+              <circle cx="1142" cy="726" r="5" fill="#7ce5d8" />
+              <text
+                x="1156"
+                y="730"
+                fontSize="12"
+                fontWeight="700"
+                fill="#b8f5ec"
+                stroke="#140f0c"
+                strokeWidth="3.2"
+                paintOrder="stroke"
+              >
+                郑氏海师 ({zhengFleet})
+              </text>
+            </g>
+          )}
+
+          {/* Korea / Pidao flank traction indicator */}
+          {(layerMode === 'warfare' || koreaPidao >= 35) && (
+            <g opacity={layerMode === 'warfare' ? 0.92 : 0.58}>
+              <path
+                d="M 1278 242 Q 1218 205 1168 164"
+                fill="none"
+                stroke="#7ec8e3"
+                strokeWidth="2.8"
+                strokeDasharray="6 5"
+              />
+              <circle cx="1278" cy="242" r="5" fill="#7ec8e3" />
+              <text
+                x="1286"
+                y="246"
+                fontSize="11.5"
+                fontWeight="600"
+                fill="#c2eaf7"
+                stroke="#140f0c"
+                strokeWidth="3"
+                paintOrder="stroke"
+              >
+                皮岛朝鲜 ({koreaPidao})
+              </text>
+            </g>
+          )}
 
           {/* Imperial Post Roads */}
           <g fill="none" stroke="rgba(218, 184, 118, 0.34)" strokeWidth="2" strokeDasharray="6 6">
@@ -121,11 +282,39 @@ export function StrategyMapCanvas() {
                 d="M 1320 70 Q 1230 112 1146 142"
                 fill="none"
                 stroke="#e0483a"
-                strokeWidth="4.5"
+                strokeWidth={layerMode === 'warfare' ? 6.2 : 4.5}
                 strokeDasharray="12 6"
                 className="map-animated-flow-fast"
               />
               <polygon points="1136,145 1154,132 1152,150" fill="#e0483a" />
+            </g>
+          )}
+
+          {/* Zhang Xianzhong Southern Rebel Ember (湖广/襄阳游击线) */}
+          {(zhangThreat >= 22 || layerMode === 'warfare') && (
+            <g filter="url(#glowRed)" opacity={Math.min(0.95, 0.35 + zhangThreat / 100)}>
+              <path
+                d="M 665 560 Q 795 545 942 512"
+                fill="none"
+                stroke="#f08a3c"
+                strokeWidth="3"
+                strokeDasharray="7 6"
+                className="map-animated-flow"
+              />
+              <circle cx="665" cy="560" r="6" fill="#ff9447" stroke="#1b1410" strokeWidth="1.5" />
+              <text
+                x="665"
+                y="580"
+                textAnchor="middle"
+                fontSize="11.5"
+                fontWeight="700"
+                fill="#ffc694"
+                stroke="#140f0c"
+                strokeWidth="3.2"
+                paintOrder="stroke"
+              >
+                张献忠湖广 ({zhangThreat})
+              </text>
             </g>
           )}
 
@@ -143,9 +332,9 @@ export function StrategyMapCanvas() {
                 x2={cur.x}
                 y2={cur.y}
                 stroke={active ? '#e65a3c' : 'rgba(220, 145, 90, 0.25)'}
-                strokeWidth={active ? 3.2 : 1.6}
+                strokeWidth={active ? (layerMode === 'warfare' ? 4.4 : 3.2) : 1.6}
                 strokeDasharray={active ? '8 5' : '4 6'}
-                opacity={active ? 0.88 : 0.45}
+                opacity={active ? 0.92 : 0.45}
               />
             )
           })}
@@ -225,8 +414,25 @@ export function StrategyMapCanvas() {
             const pt = REGION_POINTS[rId]
             const r = game.regions[rId]
             const isSelected = selectedRegionId === rId
+            const primaryNum =
+              layerMode === 'disaster'
+                ? r.disaster
+                : layerMode === 'logistics'
+                  ? r.taxBase
+                  : r.control
             const statusTone =
-              r.control >= 65 ? 'stable' : r.control >= 38 ? 'strained' : 'critical'
+              layerMode === 'disaster'
+                ? r.disaster >= 60
+                  ? 'critical'
+                  : r.disaster >= 35
+                    ? 'strained'
+                    : 'stable'
+                : r.control >= 65
+                  ? 'stable'
+                  : r.control >= 38
+                    ? 'strained'
+                    : 'critical'
+
             return (
               <button
                 key={rId}
@@ -235,16 +441,22 @@ export function StrategyMapCanvas() {
                 className={`map-city-pin tone-${statusTone} ${isSelected ? 'selected' : ''}`}
                 style={{ left: `${pt.xPct}%`, top: `${pt.yPct}%` }}
                 onClick={() => handleSelectRegion(rId)}
-                title={`${r.name} · 掌控 ${r.control} · 灾情 ${r.disaster} · 点击打开兵部军机窗口`}
+                title={`${r.name} · 掌控 ${r.control} · 灾情 ${r.disaster} · 秋赋 ${r.taxBase} 万 · 点击打开兵部军机窗口`}
               >
                 <div className="map-city-crest">
-                  <span className="map-city-ctrl">{r.control}</span>
+                  <span className="map-city-ctrl">{primaryNum}</span>
                 </div>
                 <div className="map-city-info">
                   <div className="map-city-name">{pt.title}</div>
                   <div className="map-city-sub">
-                    <span>{pt.sub}</span>
-                    {r.disaster >= 45 && (
+                    <span>
+                      {layerMode === 'logistics'
+                        ? `秋赋 ${r.taxBase}万`
+                        : layerMode === 'disaster'
+                          ? `灾情 ${r.disaster}`
+                          : pt.sub}
+                    </span>
+                    {r.disaster >= 45 && layerMode !== 'disaster' && (
                       <span className="map-city-fire">
                         <Flame size={10} /> 灾{r.disaster}
                       </span>
@@ -285,26 +497,80 @@ export function StrategyMapCanvas() {
             )
           })}
         </div>
+      </div>
 
-        {/* Floating Subtle Strategic Threat Legend in Top-Right Map Corner */}
-        <div className="map-threat-legend">
-          <div className="map-legend-row">
-            <span className="legend-dot red" />
-            <span>
-              流寇主锋：<strong>{REBEL_NODE_LABELS[game.rebelCampaign.currentNode]}</strong> (
-              {game.rebelCampaign.nodeProgress}%)
-            </span>
-          </div>
-          <div className="map-legend-row">
-            <span className="legend-dot teal" />
-            <span>
-              大运河漕运：<strong>{canalHealth}/100</strong>
-            </span>
-          </div>
-          <div className="map-legend-row">
-            <span className="legend-dot gold" />
-            <span>点击城徽或军旗可调兵、补饷与赈灾</span>
-          </div>
+      {/* Floating Strategic Threat Legend in Top-Right Map Corner */}
+      <div className="map-threat-legend">
+        <div className="map-legend-row">
+          <span className="legend-dot red" />
+          <span>
+            李自成主锋：<strong>{REBEL_NODE_LABELS[game.rebelCampaign.currentNode]}</strong> (
+            {game.rebelCampaign.nodeProgress}%)
+          </span>
+        </div>
+        <div className="map-legend-row">
+          <span className="legend-dot gold" />
+          <span>
+            张献忠湖广：<strong>{zhangThreat}/100</strong>
+          </span>
+        </div>
+        <div className="map-legend-row">
+          <span className="legend-dot teal" />
+          <span>
+            大运河漕运：<strong>{canalHealth}/100</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Bottom-Center Map Layer Filter & Zoom Bar */}
+      <div className="map-toolbar-dock" role="toolbar" aria-label="舆图图层与视角缩放">
+        <div className="map-layer-pills">
+          <Layers size={13} color="#d8af63" style={{ marginRight: 2 }} />
+          {MAP_LAYER_MODES.map((m) => (
+            <button
+              key={m.id}
+              id={`btn-map-layer-${m.id}`}
+              type="button"
+              className={`map-layer-btn ${layerMode === m.id ? 'active' : ''}`}
+              onClick={() => {
+                soundEngine.play('paper')
+                setLayerMode(m.id)
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="map-zoom-controls">
+          <button
+            type="button"
+            className="map-zoom-btn"
+            aria-label="缩小舆图"
+            title="缩小舆图"
+            onClick={() => setZoom((z) => clampZoom(z - 0.15))}
+          >
+            <ZoomOut size={13} />
+          </button>
+          <span className="map-zoom-readout">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            className="map-zoom-btn"
+            aria-label="放大舆图"
+            title="放大舆图"
+            onClick={() => setZoom((z) => clampZoom(z + 0.15))}
+          >
+            <ZoomIn size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-zoom-btn"
+            aria-label="重置视角"
+            title="复位舆图视角"
+            onClick={resetCamera}
+          >
+            <LocateFixed size={13} />
+          </button>
         </div>
       </div>
     </div>

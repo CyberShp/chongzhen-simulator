@@ -101,11 +101,15 @@ export function computeGrainCanalHealth(state: GameState): number {
     central.disaster * 0.14 + jiangnan.disaster * 0.12 + nanjing.disaster * 0.08
 
   const rebelCorridorDrag = Math.max(0, (central.rebelPresence - 30) * 0.18)
+  const zhangDrag = Math.max(0, ((state.zhangXianzhongThreat ?? 12) - 42) * 0.12)
   const fallenHenanDrag = state.rebelCampaign?.nodesFallen.includes('henan') ? 5 : 0
-  const maritimeRelief = state.fiscal.maritimeTradeOpen ? 7 : 0
+  const zhengFleetRelief = (state.externalPowers?.zhengFleet ?? 26) >= 60 ? 5 : 0
+  const maritimeRelief = (state.fiscal.maritimeTradeOpen ? 7 : 0) + zhengFleetRelief
 
   return clamp(
-    Math.round(controlBase - disasterDrag - rebelCorridorDrag - fallenHenanDrag + maritimeRelief),
+    Math.round(
+      controlBase - disasterDrag - rebelCorridorDrag - zhangDrag - fallenHenanDrag + maritimeRelief,
+    ),
     0,
     100,
   )
@@ -311,7 +315,9 @@ export function resolveWarfareAndLogistics(
     liaodongCmdId && state.ministers[liaodongCmdId]
       ? (state.ministers[liaodongCmdId].ability - 50) * 0.07
       : -2.5
-  const westernDefBonus = state.westernTech * 0.035
+  const westernDefBonus =
+    state.westernTech * 0.035 + ((state.externalPowers?.macauGuns ?? 22) >= 55 ? 0.8 : 0)
+  const koreaFlankBonus = ((state.externalPowers?.koreaPidao ?? 42) - 40) * 0.045
   const peaceOffset = state.secretPeaceActive ? -4 : 0
   const autumnSurge = season === 'autumn' ? 5 : 2
 
@@ -326,7 +332,7 @@ export function resolveWarfareAndLogistics(
     )
     events.push('【辽东空虚】关外无大军驻守，建奴铁骑趁虚猛攻关宁堡垒，后金压力与辽东失控暴涨！')
   } else {
-    const garrisonDefense = (liaodongPower - 52) * 0.075 + westernDefBonus
+    const garrisonDefense = (liaodongPower - 52) * 0.075 + westernDefBonus + koreaFlankBonus
     const qingDelta = Math.round(
       (autumnSurge + peaceOffset - liaodongCmdBonus - garrisonDefense) * diffMult,
     )
@@ -524,5 +530,25 @@ export function resolveWarfareAndLogistics(
       )
       events.push('流寇势如燎原，中原州县望风瓦解，京畿震动！')
     }
+  }
+
+  // 7. V3.0 Secondary Rebel Front: Zhang Xianzhong in Huguang / Sichuan (flanks Nanjing & Canal)
+  const nanjingPower = computeRegionGarrisonPower(state, 'nanjing')
+  const curZhang = state.zhangXianzhongThreat ?? 12
+  const zhangGrowth =
+    state.turn >= 14
+      ? Math.round(
+          ((state.rebelStrength - 28) * 0.08 + state.fiscal.sanxiangLevel * 0.9 - nanjingPower * 0.045) *
+            diffMult,
+        )
+      : 0
+  state.zhangXianzhongThreat = clamp(curZhang + zhangGrowth, 0, 100)
+
+  if (state.zhangXianzhongThreat >= 68) {
+    state.regions.nanjing.control = clamp(state.regions.nanjing.control - 4, 0, 100)
+    state.regions.central.control = clamp(state.regions.central.control - 2, 0, 100)
+    events.push(
+      `【张献忠扰江淮】八大王张献忠部流窜湖广襄阳，频袭长江上游与留都侧翼（势头 ${state.zhangXianzhongThreat}）！`,
+    )
   }
 }

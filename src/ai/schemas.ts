@@ -196,6 +196,15 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     flag: z.string(),
     value: z.boolean(),
   }),
+  z.object({
+    type: z.literal('ADJUST_EXTERNAL_POWER'),
+    target: z.enum(['koreaPidao', 'zhengFleet', 'macauGuns']),
+    delta: z.number().min(-25).max(25),
+  }),
+  z.object({
+    type: z.literal('ADJUST_ZHANG_THREAT'),
+    delta: z.number().min(-30).max(30),
+  }),
 ])
 
 export const RescriptJudgmentSchema = z.object({

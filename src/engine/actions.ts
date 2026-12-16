@@ -758,6 +758,43 @@ export function executeActions(
         state.flags[action.flag] = action.value
         break
       }
+
+      case 'ADJUST_EXTERNAL_POWER': {
+        if (!state.externalPowers) {
+          state.externalPowers = { koreaPidao: 42, zhengFleet: 26, macauGuns: 22 }
+        }
+        const delta = clamp(Math.round(action.delta), -25, 25)
+        state.externalPowers[action.target] = clamp(
+          state.externalPowers[action.target] + delta,
+          0,
+          100,
+        )
+        const names: Record<typeof action.target, string> = {
+          koreaPidao: '皮岛与朝鲜牵制力',
+          zhengFleet: '东南郑芝龙海师羁縻',
+          macauGuns: '澳门葡商红夷火炮',
+        }
+        effectSummaries.push(
+          `${names[action.target]} ${delta >= 0 ? '+' : ''}${delta}（达 ${state.externalPowers[action.target]}）`,
+        )
+        // High Zheng fleet loyalty unlocks maritime escape readiness organically!
+        if (action.target === 'zhengFleet' && state.externalPowers.zhengFleet >= 65) {
+          state.flags.sea_escape_ready = true
+        }
+        if (action.target === 'macauGuns' && delta > 0) {
+          state.westernTech = clamp(state.westernTech + Math.round(delta * 0.35), 0, 100)
+        }
+        break
+      }
+
+      case 'ADJUST_ZHANG_THREAT': {
+        const delta = clamp(Math.round(action.delta), -30, 30)
+        state.zhangXianzhongThreat = clamp((state.zhangXianzhongThreat ?? 12) + delta, 0, 100)
+        effectSummaries.push(
+          `张献忠湖广游击势头 ${delta >= 0 ? '+' : ''}${delta}（现 ${state.zhangXianzhongThreat}）`,
+        )
+        break
+      }
     }
   }
 

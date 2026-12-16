@@ -87,6 +87,11 @@ export function createInitialGameState(
     resolvedBattleIds: [],
     activeBattle: null,
 
+    // V3.2 Event Chains & Saved Battle Reports
+    activeEventChains: [],
+    completedEventChainIds: [],
+    battleReports: [],
+
     factions: {
       donglin: {
         id: 'donglin',
@@ -294,17 +299,18 @@ export function createInitialGameState(
   baseState.maxActionPoints = calculateActionPoints(baseState.emperor.diligence, baseState.emperor.health)
   baseState.actionPoints = baseState.maxActionPoints
 
-  const assembled = assembleTurnMemorials(baseState) as {
-    memorials: GameState['memorials']
-    newlyTriggeredEventIds: string[]
-    newlyTriggeredSideMemorialIds?: string[]
-    consumedPregeneratedCount: number
-  }
+  const assembled = assembleTurnMemorials(baseState)
   baseState.memorials = assembled.memorials
   baseState.triggeredEventIds = Array.from(
     new Set([...baseState.triggeredEventIds, ...assembled.newlyTriggeredEventIds]),
   )
   baseState.triggeredSideMemorialIds = assembled.newlyTriggeredSideMemorialIds ?? []
+  if (assembled.newlySpawnedChains.length > 0) {
+    baseState.activeEventChains = [
+      ...(baseState.activeEventChains ?? []),
+      ...assembled.newlySpawnedChains,
+    ]
+  }
 
   return baseState
 }

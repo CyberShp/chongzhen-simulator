@@ -84,6 +84,19 @@ export interface ActiveBattle {
   result?: BattleOutcome
 }
 
+export interface BattleReportRecord {
+  id: string
+  battleId: BattleId
+  turn: number
+  dateLabel: string
+  title: string
+  subtitle: string
+  theater: RegionId
+  enemyType: 'qing' | 'rebels'
+  enemyName: string
+  outcome: BattleOutcome
+}
+
 export type MinisterStatus =
   | 'active'
   | 'idle'
@@ -364,6 +377,47 @@ export interface MemorialChoice {
   requiresHighSuspicion?: boolean
   blockedByHighSuspicion?: boolean
   requiresAudited?: boolean
+  chainBranch?: string
+}
+
+export interface EventChainHistoryStep {
+  stage: number
+  turn: number
+  dateLabel: string
+  memorialTitle: string
+  playerDecision: string
+  outcomeSummary: string
+  branchTag: string
+}
+
+export interface MemorialEventChain {
+  id: string
+  templateId: string
+  title: string
+  category: Memorial['category']
+  currentStage: number
+  maxStages: number
+  dueTurn: number
+  leadMinisterId: string
+  antagonistMinisterId?: string
+  region?: RegionId
+  army?: ArmyId
+  reformId?: ReformId
+  tension: number // 0-100
+  branchTag: string
+  nextStagePrompt?: string
+  history: EventChainHistoryStep[]
+  resolved: boolean
+  resolutionOutcome?: string
+}
+
+export interface MemorialChainMeta {
+  chainId: string
+  chainTitle: string
+  stage: number
+  maxStages: number
+  previousSummary?: string
+  branchTag?: string
 }
 
 export interface AudienceSeed {
@@ -402,6 +456,7 @@ export interface Memorial {
   auditReport: string
   choices: MemorialChoice[]
   audienceSeed?: AudienceSeed
+  chainMeta?: MemorialChainMeta
   resolved: boolean
   chosenLabel?: string
   customRescript?: string
@@ -513,6 +568,11 @@ export interface GameState {
   resolvedBattleIds?: BattleId[]
   activeBattle?: ActiveBattle | null
 
+  // V3.2 Event Chains & Saved Battle Reports
+  activeEventChains?: MemorialEventChain[]
+  completedEventChainIds?: string[]
+  battleReports?: BattleReportRecord[]
+
   factions: Record<FactionId, FactionState>
   regions: Record<RegionId, RegionState>
   armies: Record<ArmyId, ArmyState>
@@ -542,10 +602,43 @@ export interface ExecutionReport {
 export type AIProviderPresetId =
   | 'deepseek'
   | 'gemini'
+  | 'siliconflow'
+  | 'qwen'
+  | 'zhipu'
+  | 'moonshot'
   | 'openai'
   | 'openrouter'
   | 'ollama'
+  | 'lmstudio'
   | 'custom'
+
+export type AIProxyMode = 'direct' | 'dev_proxy' | 'custom_proxy'
+
+export interface AIProfileSlot {
+  id: string
+  name: string
+  preset: AIProviderPresetId
+  baseUrl: string
+  apiKey: string
+  model: string
+  fastModel: string
+  proxyMode: AIProxyMode
+  customProxyUrl?: string
+  compatNoJsonMode?: boolean
+}
+
+export interface AISessionTelemetry {
+  totalCalls: number
+  successCalls: number
+  failedCalls: number
+  retries: number
+  promptTokens: number
+  completionTokens: number
+  totalLatencyMs: number
+  lastLatencyMs: number | null
+  lastError: string | null
+  lastModelUsed: string | null
+}
 
 export interface AIConfig {
   enabled: boolean
@@ -555,6 +648,11 @@ export interface AIConfig {
   model: string
   fastModel: string
   useDevProxy: boolean
+  proxyMode?: AIProxyMode
+  customProxyUrl?: string
+  timeoutMs?: number
+  maxRetries?: number
+  compatNoJsonMode?: boolean
   sessionOnlyKey: boolean
   layers: {
     rescript: boolean
@@ -562,6 +660,20 @@ export interface AIConfig {
     memorials: boolean
     historian: boolean
   }
+}
+
+export type InterjectionTone =
+  | 'normal'
+  | 'slam_table'
+  | 'provoke'
+  | 'soothe'
+  | 'whisper_probe'
+  | 'observe'
+
+export interface MinisterDebateStance {
+  label: string
+  pressure: number // 0-100
+  side: 'support' | 'oppose' | 'evade' | 'neutral'
 }
 
 export interface AudienceMessage {
@@ -573,6 +685,9 @@ export interface AudienceMessage {
   faction?: FactionId
   mood?: string
   content: string
+  interrupted?: boolean
+  tone?: InterjectionTone
+  targetMinisterName?: string
 }
 
 export interface ActiveAudience {
@@ -587,6 +702,13 @@ export interface ActiveAudience {
   isThinking: boolean
   concluded: boolean
   finalSummary?: string
+  // V3.2 Free-Interjection Debate State
+  targetMinisterId?: string | null
+  courtTension?: number // 0-100
+  ministerStances?: Record<string, MinisterDebateStance>
+  pendingQueue?: AudienceMessage[]
+  interruptedCount?: number
+  debateSummaryNote?: string
 }
 
 export interface CodexEndingUnlock {

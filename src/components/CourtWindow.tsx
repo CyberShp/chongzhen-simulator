@@ -17,6 +17,7 @@ import { MinisterPortrait } from './MinisterPortrait'
 export function CourtWindow() {
   const [expandedOffice, setExpandedOffice] = useState<OfficeId | null>('grand_secretary')
   const [summonTopic, setSummonTopic] = useState('筹措边饷与平定流寇')
+  const [selectedSummonIds, setSelectedSummonIds] = useState<string[]>([])
 
   const game = useGameStore((s) => s.game)
   const executeImperialDecree = useGameStore((s) => s.executeImperialDecree)
@@ -29,18 +30,36 @@ export function CourtWindow() {
   const activeOfficeMinisterIds = new Set(
     officeIds.map((o) => game.offices[o]).filter((id): id is string => Boolean(id)),
   )
+  const activeOfficeList = officeIds
+    .map((o) => game.offices[o])
+    .filter((id): id is string => Boolean(id && game.ministers[id]))
+
+  const effectiveSummonIds =
+    selectedSummonIds.filter((id) => activeOfficeList.includes(id)).length >= 2
+      ? selectedSummonIds.filter((id) => activeOfficeList.includes(id)).slice(0, 4)
+      : activeOfficeList.slice(0, 4)
 
   const candidates = Object.values(game.ministers).filter(
     (m) => (m.status === 'idle' || m.status === 'dismissed') && m.availableFromTurn <= game.turn,
   )
 
+  const toggleSummonMinister = (id: string) => {
+    const base = effectiveSummonIds
+    if (base.includes(id)) {
+      if (base.length <= 2) return
+      setSelectedSummonIds(base.filter((x) => x !== id))
+    } else {
+      if (base.length >= 4) {
+        setSelectedSummonIds([...base.slice(1), id])
+      } else {
+        setSelectedSummonIds([...base, id])
+      }
+    }
+  }
+
   const handleSummonActiveCourt = () => {
-    const activeIds = officeIds
-      .map((o) => game.offices[o])
-      .filter((id): id is string => Boolean(id))
-      .slice(0, 4)
-    if (activeIds.length === 0) return
-    summonCustomAudience(summonTopic.trim() || '乾清宫国是廷议', activeIds)
+    if (effectiveSummonIds.length === 0) return
+    summonCustomAudience(summonTopic.trim() || '乾清宫国是廷议', effectiveSummonIds)
   }
 
   return (
@@ -90,11 +109,28 @@ export function CourtWindow() {
           </div>
 
           <div className="hud-card court-summon-card">
-            <div className="section-subhead" style={{ marginBottom: '7px' }}>
-              <span>乾清宫主动召对</span>
+            <div className="section-subhead" style={{ marginBottom: '6px' }}>
+              <span>乾清宫自由点名召对（选 2–4 人）</span>
               <span>1 政令点</span>
             </div>
-            <div style={{ display: 'flex', gap: '6px' }}>
+            <div className="court-summon-roster">
+              {activeOfficeList.map((id) => {
+                const m = game.ministers[id]
+                const picked = effectiveSummonIds.includes(id)
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`summon-chip ${picked ? 'picked' : ''}`}
+                    onClick={() => toggleSummonMinister(id)}
+                    title={`点击${picked ? '移出' : '加入'}廷议名单`}
+                  >
+                    {m.name}
+                  </button>
+                )
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
               <input
                 id="input-summon-topic"
                 type="text"
@@ -108,11 +144,11 @@ export function CourtWindow() {
                 id="btn-summon-audience"
                 type="button"
                 className="btn btn-sm btn-gold"
-                disabled={game.actionPoints < 1}
+                disabled={game.actionPoints < 1 || effectiveSummonIds.length === 0}
                 onClick={handleSummonActiveCourt}
               >
                 <MessageSquareQuote size={13} />
-                召对
+                召对({effectiveSummonIds.length})
               </button>
             </div>
           </div>

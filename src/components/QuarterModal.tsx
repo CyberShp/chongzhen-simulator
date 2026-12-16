@@ -1,4 +1,4 @@
-import { Brain, ScrollText, X } from 'lucide-react'
+import { Brain, Image as ImageIcon, Link2, ScrollText, X } from 'lucide-react'
 import { useState } from 'react'
 import { formatImperialDate, getClimateForTurn } from '../engine/dateUtils'
 import type { FactionId, MemoryRecord } from '../engine/types'
@@ -124,14 +124,16 @@ export function QuarterModal() {
 }
 
 export function ChronicleModal() {
-  const [activeTab, setActiveTab] = useState<'chronicle' | 'memories'>('chronicle')
+  const [activeTab, setActiveTab] = useState<'chronicle' | 'memories' | 'chains'>('chronicle')
   const showChronicle = useGameStore((s) => s.showChronicle)
   const setShowChronicle = useGameStore((s) => s.setShowChronicle)
+  const openScrollExport = useGameStore((s) => s.openScrollExport)
   const game = useGameStore((s) => s.game)
 
   if (!showChronicle) return null
 
   const memories = game.courtMemories ?? []
+  const chains = game.activeEventChains ?? []
 
   const resolveActorName = (id: string): string => {
     if (game.ministers[id]) return game.ministers[id].name
@@ -146,7 +148,7 @@ export function ChronicleModal() {
         <div className="modal-header">
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ScrollText size={17} />
-            乾清宫史官起居注与君臣旧账
+            乾清宫史官起居注 · 旧账与事件链
           </h2>
           <button
             id="btn-close-chronicle"
@@ -158,7 +160,7 @@ export function ChronicleModal() {
           </button>
         </div>
 
-        <div className="codex-tabs codex-tabs-2" role="tablist" aria-label="起居注与旧账切换">
+        <div className="codex-tabs codex-tabs-3" role="tablist" aria-label="起居注、旧账与事件链切换">
           <button
             id="tab-chronicle-entries"
             type="button"
@@ -179,7 +181,18 @@ export function ChronicleModal() {
             onClick={() => setActiveTab('memories')}
           >
             <Brain size={14} />
-            君臣旧账 · AI 长期记忆（{memories.length}）
+            君臣旧账（{memories.length}）
+          </button>
+          <button
+            id="tab-chronicle-chains"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'chains'}
+            className={`codex-tab ${activeTab === 'chains' ? 'active' : ''}`}
+            onClick={() => setActiveTab('chains')}
+          >
+            <Link2 size={14} />
+            连环事件链（{chains.length}）
           </button>
         </div>
 
@@ -214,8 +227,8 @@ export function ChronicleModal() {
           {activeTab === 'memories' && (
             <div>
               <div className="memory-intro-note">
-                以下条目已铭刻于朝堂记忆档案：每逢<strong>平台召对</strong>、<strong>AI 朱批裁断</strong>与
-                <strong>动态奏折</strong>，涉事重臣与派系均会检索这些杀臣、顶缸、毁约、秘和或变法旧账，据此翻旧账、试探或阴阳怪气。
+                以下条目已铭刻于朝堂记忆档案：每逢<strong>御前廷议自由辩论</strong>、<strong>AI 朱批裁断</strong>与
+                <strong>动态奏折事件链</strong>，涉事重臣与派系均会检索这些杀臣、顶缸、毁约、秘和或变法旧账，据此翻旧账、试探或阴阳怪气。
               </div>
 
               {memories.length === 0 ? (
@@ -273,9 +286,84 @@ export function ChronicleModal() {
               )}
             </div>
           )}
+
+          {activeTab === 'chains' && (
+            <div>
+              <div className="memory-intro-note">
+                跨季连环事件链会根据你的每一次批红、东厂密查或手写朱批演化后续分支（共 3 回）；配置 AI Layer 3 后将由大模型续写定制剧情。
+              </div>
+
+              {chains.length === 0 ? (
+                <div className="memory-empty-state">
+                  当前尚未展开跨季连环事件链。随着朝局演进（第 3 季起），关外走私、大运河漕帮、江南罢市等连环大案将陆续浮现御案。
+                </div>
+              ) : (
+                <div className="memory-list">
+                  {chains.map((ch) => (
+                    <article
+                      key={ch.id}
+                      className={`memory-card ${!ch.resolved ? 'weight-high' : ''}`}
+                    >
+                      <div className="memory-card-head">
+                        <strong style={{ fontSize: '0.88rem', color: 'var(--gold-pale)' }}>
+                          《{ch.title}》
+                        </strong>
+                        <span
+                          className={`seal-stamp ${ch.resolved ? 'seal-stamp-jade' : 'seal-stamp-solid'}`}
+                          style={{ fontSize: '0.68rem', padding: '1px 6px' }}
+                        >
+                          {ch.resolved ? '三回定案' : `第 ${ch.currentStage}/${ch.maxStages} 回 · 张力 ${ch.tension}`}
+                        </span>
+                      </div>
+                      {ch.history.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.78rem', color: 'var(--ink-secondary)' }}>
+                          {ch.history.map((step) => (
+                            <div key={step.stage}>
+                              <strong style={{ color: 'var(--vermilion)' }}>
+                                [{step.dateLabel} · 第 {step.stage} 回]
+                              </strong>{' '}
+                              {step.playerDecision} → {step.outcomeSummary}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="memory-card-summary">第一回奏折已在御案候批，静待陛下首断。</p>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="modal-footer">
+        <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              id="btn-open-chronicle-export"
+              type="button"
+              className="btn btn-sm btn-vermilion"
+              onClick={() => {
+                setShowChronicle(false)
+                openScrollExport('chronicle')
+              }}
+            >
+              <ImageIcon size={14} />
+              导出起居注长图 (PNG)
+            </button>
+            <button
+              id="btn-open-reign-report-export"
+              type="button"
+              className="btn btn-sm btn-gold"
+              onClick={() => {
+                setShowChronicle(false)
+                openScrollExport('reign_report')
+              }}
+            >
+              <ImageIcon size={14} />
+              导出朝局综合战报
+            </button>
+          </div>
           <button type="button" className="btn" onClick={() => setShowChronicle(false)}>
             合卷
           </button>

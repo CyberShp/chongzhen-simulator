@@ -1,4 +1,4 @@
-import { Shield, ShieldAlert, Swords, Trophy, X } from 'lucide-react'
+import { Image as ImageIcon, Shield, ShieldAlert, Swords, Trophy, X } from 'lucide-react'
 import { useState } from 'react'
 import { TACTIC_METADATA } from '../engine/battles'
 import { OFFICE_LABELS } from '../engine/dateUtils'
@@ -13,6 +13,7 @@ export function BattleModal() {
   const game = useGameStore((s) => s.game)
   const commitActiveBattle = useGameStore((s) => s.commitActiveBattle)
   const dismissActiveBattle = useGameStore((s) => s.dismissActiveBattle)
+  const openScrollExport = useGameStore((s) => s.openScrollExport)
 
   const battle = game.activeBattle
   const [selectedCommanderId, setSelectedCommanderId] = useState<string | null>(null)
@@ -225,14 +226,28 @@ export function BattleModal() {
               <span style={{ fontSize: '0.76rem', color: 'var(--gold-bright)' }}>
                 战报已录《起居注》与朝堂长期记忆
               </span>
-              <button
-                id="btn-battle-finish"
-                type="button"
-                className="btn btn-gold"
-                onClick={dismissActiveBattle}
-              >
-                颁捷回朝
-              </button>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  id="btn-battle-export-poster"
+                  type="button"
+                  className="btn btn-sm btn-vermilion"
+                  onClick={() => {
+                    const latestId = game.battleReports?.[0]?.id ?? null
+                    openScrollExport('battle', latestId)
+                  }}
+                >
+                  <ImageIcon size={14} />
+                  导出战报长图
+                </button>
+                <button
+                  id="btn-battle-finish"
+                  type="button"
+                  className="btn btn-gold"
+                  onClick={dismissActiveBattle}
+                >
+                  颁捷回朝
+                </button>
+              </div>
             </>
           )}
         </div>

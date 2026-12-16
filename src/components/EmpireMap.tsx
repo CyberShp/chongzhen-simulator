@@ -79,7 +79,14 @@ export function EmpireMap() {
               strokeWidth="0.9"
               opacity="0.65"
             />
-            <text x="260" y="160" fontSize="7.5" fill="#637b76" fontFamily="serif" writingMode="tb">
+            <text
+              x="261"
+              y="160"
+              fontSize="7.5"
+              fill="#5d7570"
+              fontFamily="var(--font-ui)"
+              writingMode="tb"
+            >
               东溟海
             </text>
 
@@ -103,7 +110,7 @@ export function EmpireMap() {
               strokeWidth="2.1"
               strokeDasharray="6 3"
             />
-            <text x="96" y="63" fontSize="7.8" fill="#6f533a" fontFamily="serif" letterSpacing="1">
+            <text x="96" y="63" fontSize="8" fill="#684d35" fontFamily="var(--font-ui)" fontWeight="500">
               九边长城
             </text>
 
@@ -124,7 +131,7 @@ export function EmpireMap() {
               strokeWidth="2.2"
               opacity="0.68"
             />
-            <text x="114" y="187" fontSize="7.2" fill="#4f6f74" fontFamily="serif" opacity="0.85">
+            <text x="114" y="187" fontSize="7.5" fill="#47666b" fontFamily="var(--font-ui)" opacity="0.9">
               长江天险
             </text>
 
@@ -143,10 +150,11 @@ export function EmpireMap() {
                 <path d="M 262 16 L 246 33" stroke="#9d2820" strokeWidth="2.2" />
                 <polygon points="244,35 251,33 246,28" fill="#9d2820" />
                 <text
-                  x="194"
+                  x="190"
                   y="18"
                   fontSize="8.2"
                   fill="#9d2820"
+                  fontFamily="var(--font-ui)"
                   fontWeight="700"
                   stroke="#f3e9d4"
                   strokeWidth="2.5"
@@ -163,6 +171,7 @@ export function EmpireMap() {
                   y="165"
                   fontSize="8.2"
                   fill="#9d2820"
+                  fontFamily="var(--font-ui)"
                   fontWeight="700"
                   stroke="#f3e9d4"
                   strokeWidth="2.5"
@@ -174,12 +183,12 @@ export function EmpireMap() {
             )}
 
             {/* Antique Cartographer Red Seal in bottom-left */}
-            <g transform="translate(15, 200)" opacity="0.72">
+            <g transform="translate(15, 200)" opacity="0.78">
               <rect x="0" y="0" width="22" height="22" rx="1.5" fill="none" stroke="#9d2820" strokeWidth="1.2" />
-              <text x="11" y="10" textAnchor="middle" fontSize="7" fill="#9d2820" fontWeight="700">
+              <text x="11" y="10" textAnchor="middle" fontSize="7" fill="#9d2820" fontFamily="var(--font-serif)" fontWeight="700">
                 职方
               </text>
-              <text x="11" y="19" textAnchor="middle" fontSize="7" fill="#9d2820" fontWeight="700">
+              <text x="11" y="19" textAnchor="middle" fontSize="7" fill="#9d2820" fontFamily="var(--font-serif)" fontWeight="700">
                 舆图
               </text>
             </g>
@@ -225,6 +234,7 @@ export function EmpireMap() {
                     y={node.y + 3}
                     textAnchor="middle"
                     fontSize="8"
+                    fontFamily="var(--font-ui)"
                     fontWeight="700"
                     fill="#fffaf0"
                   >
@@ -235,6 +245,7 @@ export function EmpireMap() {
                     y={node.y + 25}
                     textAnchor="middle"
                     fontSize="10"
+                    fontFamily="var(--font-ui)"
                     fontWeight={isSelected ? '700' : '600'}
                     fill={isSelected ? '#9d2820' : '#201915'}
                     stroke="#efe4cf"

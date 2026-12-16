@@ -1,4 +1,5 @@
 import { formatImperialDate } from './dateUtils'
+import { countEnactedReforms } from './reforms'
 import type { EndingResult, GameState } from './types'
 
 function makeEnding(
@@ -14,10 +15,18 @@ function makeEnding(
 
 /**
  * Evaluates all 10 endings in priority order.
+ * Supports V2.5 6-city rebel siege at beijing_gate and multi-stage reform revival pathways.
  * Returns null if the reign continues.
  */
 export function evaluateEndings(state: GameState): EndingResult | null {
   if (state.ending) return state.ending
+
+  const enactedReforms = countEnactedReforms(state)
+  const rebelsAtBeijingGate = state.rebelCampaign?.currentNode === 'beijing_gate'
+  const rebelGateBreached =
+    rebelsAtBeijingGate &&
+    (state.rebelCampaign?.nodeProgress ?? 0) >= 95 &&
+    state.regions.jingji.control <= 35
 
   // 1. Emperor's health hits 0 -> overworked to death
   if (state.emperor.health <= 0) {
@@ -51,15 +60,18 @@ export function evaluateEndings(state: GameState): EndingResult | null {
     })
   }
 
-  // 3. Capital collapse condition (Jingji falls OR both fronts break simultaneously)
+  // 3. Capital collapse condition (Jingji falls, rebels breach Beijing gates, OR catastrophic collapse)
   const capitalCollapsed =
     state.regions.jingji.control <= 12 ||
-    (state.rebelStrength >= 94 && state.regions.central.control <= 18) ||
+    rebelGateBreached ||
+    (state.rebelStrength >= 96 && state.regions.central.control <= 10 && state.regions.jingji.control <= 35) ||
     (state.qingPressure >= 95 && state.regions.liaodong.control <= 12)
 
   if (capitalCollapsed) {
-    // 3a. Secret Maritime Escape: 东宁天子
+    // 3a. Secret Maritime Escape: 东宁天子 (requires surviving to mid-game & intact southern logistics)
     if (
+      state.turn >= 28 &&
+      (state.grainCanalHealth ?? 60) >= 40 &&
       state.fiscal.maritimeTradeOpen &&
       state.southernPrep >= 65 &&
       state.westernTech >= 45 &&
@@ -78,7 +90,13 @@ export function evaluateEndings(state: GameState): EndingResult | null {
     }
 
     // 3b. Southern Ming relocation: 偏安江左·南明续命
-    if (state.southernPrep >= 70 && state.regions.nanjing.control >= 55 && state.regions.jiangnan.control >= 45) {
+    if (
+      state.turn >= 28 &&
+      (state.grainCanalHealth ?? 60) >= 45 &&
+      state.southernPrep >= 70 &&
+      state.regions.nanjing.control >= 55 &&
+      state.regions.jiangnan.control >= 45
+    ) {
       return makeEnding(state, {
         id: 'southern_ming',
         title: '偏安江左·南明续命',
@@ -93,9 +111,9 @@ export function evaluateEndings(state: GameState): EndingResult | null {
 
     // 3c. Hollow Court satire ending: 众正盈朝·诸臣误我
     if (
-      state.factions.donglin.influence >= 75 &&
-      state.factions.donglin.satisfaction >= 68 &&
-      state.fiscal.taicang <= 15 &&
+      state.factions.donglin.influence >= 62 &&
+      state.factions.donglin.satisfaction >= 58 &&
+      state.fiscal.taicang <= 25 &&
       !state.fiscal.commercialTaxActive
     ) {
       return makeEnding(state, {
@@ -131,18 +149,22 @@ export function evaluateEndings(state: GameState): EndingResult | null {
       subtitle: '鸣钟无人至，独留王承恩相伴景山',
       templeName: '毅宗 · 烈皇帝',
       tier: 'tragic',
-      summary:
-        '城破钟鸣，百官无一人赴朝。你与忠仆王承恩登上景山（煤山），于歪脖老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明二百七十六年国祚，至此黯然落幕。',
+      summary: rebelGateBreached
+        ? '大顺军一路攻破重镇直抵京师城下、广宁门洞开，煤山钟鸣竟无一官赴朝。你与忠仆王承恩登上景山老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明二百七十六年国祚，至此黯然落幕。'
+        : '城破钟鸣，百官无一人赴朝。你与忠仆王承恩登上景山（煤山），于歪脖老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明二百七十六年国祚，至此黯然落幕。',
       historicalEpitaph: '十七年焦劳，终登煤山。遗诏犹念百姓，读史者未尝不掩卷长叹。',
     })
   }
 
-  // 4. Mid-game / Late-game Special Triumph: 大明议和·澶渊重演 (peace with Qing + rebels crushed)
+  // 4. Mid-game / Late-game Special Triumph: 大明议和·澶渊重演 (must actively pursue secret peace while Qing still threatens)
   if (
+    state.secretPeaceActive &&
+    state.qingPressure >= 30 &&
     state.peaceProgress >= 85 &&
     state.rebelStrength <= 22 &&
     state.turn >= 36 &&
-    state.regions.jingji.control >= 60
+    state.regions.jingji.control >= 60 &&
+    !rebelsAtBeijingGate
   ) {
     return makeEnding(state, {
       id: 'chanyuan_peace',
@@ -161,31 +183,15 @@ export function evaluateEndings(state: GameState): EndingResult | null {
   const reachedMaxTurn = state.turn >= state.maxTurns
 
   if (reached1644Milestone) {
-    // 5a. Western Modernization: 西学东渐·火器维新
-    if (
-      state.westernTech >= 78 &&
-      state.fiscal.maritimeTradeOpen &&
-      state.qingPressure <= 45 &&
-      state.rebelStrength <= 35
-    ) {
-      return makeEnding(state, {
-        id: 'western_modernization',
-        title: '西学东渐·火器维新',
-        subtitle: '红夷巨炮护山河，大明提前推开近代化之门',
-        templeName: '文宗 · 宪皇帝',
-        tier: 'triumph',
-        summary:
-          '你力排众议重用徐光启、宋应星一脉，开海通商、广铸西洋火炮、推行番薯玉米新农政。小冰河寒冬渐退之际，装备新式火器与近代税制的大明帝国傲然屹立于东方，改写了整个东亚历史。',
-        historicalEpitaph: '采泰西之长技，开海贸以富国。历十七年危局而不坠，反启中兴新运。',
-      })
-    }
+    const imprisonedCount = Object.values(state.ministers).filter((m) => m.status === 'imprisoned').length
 
-    // 5b. Iron-fist Hongwu Reborn: 太祖附体·洪武再世
+    // 5a. Iron-fist Hongwu Reborn: 太祖附体·洪武再世 (checked before generic revival for high-terror runs!)
     if (
-      state.emperor.suspicion >= 74 &&
-      state.emperor.prestige >= 70 &&
-      state.executedMinisterNames.length >= 4 &&
-      state.chillingEffect >= 65 &&
+      state.emperor.suspicion >= 68 &&
+      state.emperor.prestige >= 66 &&
+      (state.executedMinisterNames.length >= 3 ||
+        state.executedMinisterNames.length + imprisonedCount >= 5) &&
+      state.chillingEffect >= 58 &&
       state.qingPressure <= 55 &&
       state.rebelStrength <= 45
     ) {
@@ -201,21 +207,61 @@ export function evaluateEndings(state: GameState): EndingResult | null {
       })
     }
 
-    // 5c. Grand Revival: 崇祯中兴·再造大明 (can trigger early at 67+ if both threats crushed & finances healthy, or at maxTurns)
+    // 5b. Western Modernization: 西学东渐·火器维新 (requires dedicated Western tech mastery >= 88)
+    const dualWesternReforms =
+      state.reforms?.western_firearms?.status === 'enacted' &&
+      state.reforms?.maritime_trade?.status === 'enacted'
     if (
+      (state.westernTech >= 88 &&
+        state.fiscal.maritimeTradeOpen &&
+        state.qingPressure <= 45 &&
+        state.rebelStrength <= 35) ||
+      (dualWesternReforms &&
+        state.westernTech >= 84 &&
+        state.qingPressure <= 48 &&
+        state.rebelStrength <= 38)
+    ) {
+      return makeEnding(state, {
+        id: 'western_modernization',
+        title: '西学东渐·火器维新',
+        subtitle: '红夷巨炮护山河，大明提前推开近代化之门',
+        templeName: '文宗 · 宪皇帝',
+        tier: 'triumph',
+        summary:
+          '你力排众议重用徐光启、宋应星一脉，冲破守旧阻力完成西学火器与开海通商变法。小冰河寒冬渐退之际，装备新式火器与近代税制的大明帝国傲然屹立于东方，改写了整个东亚历史。',
+        historicalEpitaph: '采泰西之长技，开海贸以富国。历十七年危局而不坠，反启中兴新运。',
+      })
+    }
+
+    // 5c. Grand Revival: 崇祯中兴·再造大明 (classic triumph OR multi-stage reform revival!)
+    const classicRevival =
       state.qingPressure <= 35 &&
       state.rebelStrength <= 25 &&
       state.peopleMorale >= 60 &&
-      state.fiscal.taicang >= 60
-    ) {
+      state.fiscal.taicang >= 60 &&
+      !rebelsAtBeijingGate
+    const reformRevival =
+      enactedReforms >= 3 &&
+      state.qingPressure <= 45 &&
+      state.rebelStrength <= 35 &&
+      state.peopleMorale >= 52 &&
+      (state.grainCanalHealth ?? 70) >= 50 &&
+      !rebelsAtBeijingGate
+
+    if (classicRevival || reformRevival) {
       return makeEnding(state, {
         id: 'chongzhen_revival',
-        title: '崇祯中兴·再造大明',
-        subtitle: '熬过小冰河严冬，重开大明盛世新章',
+        title: reformRevival && !classicRevival ? '变法中兴·再造大明' : '崇祯中兴·再造大明',
+        subtitle:
+          reformRevival && !classicRevival
+            ? `力行 ${enactedReforms} 项帝国新政，以制度革新打破亡明死结`
+            : '熬过小冰河严冬，重开大明盛世新章',
         templeName: '兴宗 · 圣毅皇帝',
         tier: 'triumph',
         summary:
-          '面对百年未遇的天灾、党争与双线死局，你以惊人的战略定力开源节流、平抑党争、信赏必罚，终于熬过最凛冽的小冰河寒冬，平定流寇、稳固辽疆。崇祯十七年春，京师不再鸣亡国之钟，而闻中兴之鼓。',
+          reformRevival && !classicRevival
+            ? `面对百年未遇的天灾、党争与双线死局，你顶住既得利益集团的疯狂反扑，先后落地 ${enactedReforms} 项根本变法并稳守大运河漕运命脉。崇祯十七年春，京师不再鸣亡国之钟，而闻新政中兴之鼓。`
+            : '面对百年未遇的天灾、党争与双线死局，你以惊人的战略定力开源节流、平抑党争、信赏必罚，终于熬过最凛冽的小冰河寒冬，平定流寇、稳固辽疆。崇祯十七年春，京师不再鸣亡国之钟，而闻中兴之鼓。',
         historicalEpitaph: '当百六之危运，定倾扶危，整饬纪纲。大明中兴，实自毅宗始。',
       })
     }
@@ -223,7 +269,13 @@ export function evaluateEndings(state: GameState): EndingResult | null {
 
   // 6. Reached Turn 80 (崇祯二十年) -> Graceful resolution based on state
   if (reachedMaxTurn) {
-    if (state.qingPressure <= 55 && state.rebelStrength <= 50 && state.peopleMorale >= 48) {
+    const survivedStrong =
+      (state.qingPressure <= 55 && state.rebelStrength <= 50 && state.peopleMorale >= 48) ||
+      (enactedReforms >= 3 &&
+        state.qingPressure <= 60 &&
+        state.rebelStrength <= 55 &&
+        state.peopleMorale >= 44)
+    if (survivedStrong) {
       return makeEnding(state, {
         id: 'chongzhen_revival',
         title: '崇祯中兴·续命百年',

@@ -1,6 +1,60 @@
 import { z } from 'zod'
 import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
-import type { GameState, OfficeId } from '../engine/types'
+import type {
+  ArmyId,
+  GameState,
+  OfficeId,
+  RebelNodeId,
+  ReformId,
+  ReformState,
+  RegionId,
+} from '../engine/types'
+
+export const REGION_LABELS: Record<RegionId, string> = {
+  liaodong: '辽东',
+  jingji: '京畿',
+  central: '陕豫中原',
+  jiangnan: '江南',
+  nanjing: '南京留都',
+}
+
+export const ARMY_LABELS: Record<ArmyId, string> = {
+  guanning: '关宁铁骑',
+  qinjun: '秦军',
+  jingying: '京师三大营',
+  militia: '地方乡勇',
+}
+
+export const REFORM_LABELS: Record<ReformId, string> = {
+  maritime_trade: '东南开海',
+  commercial_tax: '江南商税清丈',
+  western_firearms: '西学火器农政',
+  clan_stipend_cut: '裁减宗室禄米',
+  jingying_overhaul: '整顿京师三大营',
+}
+
+export const REFORM_STATUS_LABELS: Record<ReformState['status'], string> = {
+  idle: '未启',
+  pushing: '推进中',
+  stalled: '受阻停滞',
+  enacted: '已成法',
+  aborted: '已中止',
+}
+
+export const REBEL_NODE_LABELS: Record<RebelNodeId, string> = {
+  shaanbei: '陕北延安',
+  shanxi: '山西汾太',
+  henan: '河南中原',
+  luoyang: '洛阳福藩',
+  xian: '西安关中',
+  beijing_gate: '京师城下',
+}
+
+export const SUPPLY_STATUS_LABELS: Record<'supplied' | 'strained' | 'cut', string> = {
+  supplied: '粮足',
+  strained: '粮紧',
+  cut: '断粮',
+}
 
 const ActionTierSchema = z.enum(['tiny', 'small', 'medium', 'large'])
 const FactionIdSchema = z.enum(['donglin', 'eunuch', 'nobles', 'pragmatists'])
@@ -14,6 +68,23 @@ const OfficeIdSchema = z.enum([
 ])
 const RegionIdSchema = z.enum(['liaodong', 'jingji', 'central', 'jiangnan', 'nanjing'])
 const ArmyIdSchema = z.enum(['guanning', 'qinjun', 'jingying', 'militia'])
+const ReformIdSchema = z.enum([
+  'maritime_trade',
+  'commercial_tax',
+  'western_firearms',
+  'clan_stipend_cut',
+  'jingying_overhaul',
+])
+const MemoryKindSchema = z.enum([
+  'execution',
+  'broken_promise',
+  'scapegoat',
+  'reform_clash',
+  'heroic_save',
+  'custom_rescript',
+  'secret_peace',
+  'factional_purge',
+])
 
 export const WhitelistedActionSchema = z.discriminatedUnion('type', [
   z.object({
@@ -42,6 +113,17 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
       'issue_paper_money',
     ]),
     value: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('ADVANCE_REFORM'),
+    reform: ReformIdSchema,
+    stance: z.enum(['push', 'compromise', 'suspend']),
+    tier: ActionTierSchema,
+  }),
+  z.object({
+    type: z.literal('REDEPLOY_ARMY'),
+    army: ArmyIdSchema,
+    destination: RegionIdSchema,
   }),
   z.object({
     type: z.literal('RELIEF_DISASTER'),
@@ -92,6 +174,7 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
       'westernTech',
       'southernPrep',
       'peaceProgress',
+      'grainCanalHealth',
     ]),
     sign: z.union([z.literal(1), z.literal(-1)]),
     tier: ActionTierSchema,
@@ -100,6 +183,13 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     type: z.literal('EMPEROR_TRAIT'),
     trait: z.enum(['diligence', 'suspicion', 'stubbornness', 'prestige', 'health']),
     delta: z.number().min(-10).max(10),
+  }),
+  z.object({
+    type: z.literal('RECORD_GRUDGE'),
+    kind: MemoryKindSchema,
+    involvedIds: z.array(z.string()).max(6),
+    summary: z.string().min(4).max(160),
+    weight: z.number().min(1).max(10).optional(),
   }),
   z.object({
     type: z.literal('SET_FLAG'),
@@ -141,8 +231,8 @@ export const AudienceDecreeSchema = z.object({
 
 export const DynamicMemorialSchema = z.object({
   title: z.string().min(4).max(50),
-  content: z.string().min(30).max(480),
-  auditReport: z.string().min(16).max(260),
+  content: z.string().min(30).max(560),
+  auditReport: z.string().min(16).max(300),
   choices: z
     .array(
       z.object({
@@ -178,14 +268,17 @@ export const ACTION_CATALOG_PROMPT = `合法白名单指令 (actions 数组，�
 2. {"type":"TRANSFER_NEITANG_TO_TAICANG","tier":"tiny"|"small"|"medium"|"large"}
 3. {"type":"ADJUST_SANXIANG","delta":1|-1}
 4. {"type":"POLICY_TOGGLE","policy":"maritime_trade"|"commercial_tax"|"western_firearms"|"secret_peace"|"southern_prep"|"issue_paper_money","value":true|false}
-5. {"type":"RELIEF_DISASTER","region":"liaodong"|"jingji"|"central"|"jiangnan"|"nanjing","tier":"tiny"|"small"|"medium"|"large"}
-6. {"type":"FUND_ARMY","army":"guanning"|"qinjun"|"jingying"|"militia","tier":"tiny"|"small"|"medium"|"large"}
-7. {"type":"MILITARY_OPERATION","target":"qing"|"rebels","stance":"attack"|"defend"|"pacify","tier":"tiny"|"small"|"medium"|"large"}
-8. {"type":"FACTION_SHIFT","faction":"donglin"|"eunuch"|"nobles"|"pragmatists","stat":"influence"|"satisfaction","sign":1|-1,"tier":"tiny"|"small"|"medium"|"large"}
-9. {"type":"DISCIPLINE_MINISTER","ministerId":"具体id","measure":"praise"|"reprimand"|"dismiss"|"imprison"|"execute"|"confiscate"}
-10. {"type":"LAUNCH_SECRET_AUDIT","targetDesc":"密查事由"}
-11. {"type":"ADJUST_GLOBAL","stat":"peopleMorale"|"chillingEffect"|"qingPressure"|"rebelStrength"|"westernTech"|"southernPrep"|"peaceProgress","sign":1|-1,"tier":"tiny"|"small"|"medium"|"large"}
-12. {"type":"EMPEROR_TRAIT","trait":"diligence"|"suspicion"|"stubbornness"|"prestige"|"health","delta":-10到10整数}`
+5. {"type":"ADVANCE_REFORM","reform":"maritime_trade"|"commercial_tax"|"western_firearms"|"clan_stipend_cut"|"jingying_overhaul","stance":"push"|"compromise"|"suspend","tier":"tiny"|"small"|"medium"|"large"} （五大变法推阻：东南开海/江南商税清丈/西学火器农政/裁减宗室禄米/整顿京师三大营；push强推、compromise妥协降阻、suspend停办暂缓）
+6. {"type":"REDEPLOY_ARMY","army":"guanning"|"qinjun"|"jingying"|"militia","destination":"liaodong"|"jingji"|"central"|"jiangnan"|"nanjing"} （跨战区调兵，行军需1季，原驻地防务将暂空）
+7. {"type":"RELIEF_DISASTER","region":"liaodong"|"jingji"|"central"|"jiangnan"|"nanjing","tier":"tiny"|"small"|"medium"|"large"}
+8. {"type":"FUND_ARMY","army":"guanning"|"qinjun"|"jingying"|"militia","tier":"tiny"|"small"|"medium"|"large"}
+9. {"type":"MILITARY_OPERATION","target":"qing"|"rebels","stance":"attack"|"defend"|"pacify","tier":"tiny"|"small"|"medium"|"large"}
+10. {"type":"FACTION_SHIFT","faction":"donglin"|"eunuch"|"nobles"|"pragmatists","stat":"influence"|"satisfaction","sign":1|-1,"tier":"tiny"|"small"|"medium"|"large"}
+11. {"type":"DISCIPLINE_MINISTER","ministerId":"具体id","measure":"praise"|"reprimand"|"dismiss"|"imprison"|"execute"|"confiscate"}
+12. {"type":"LAUNCH_SECRET_AUDIT","targetDesc":"密查事由"}
+13. {"type":"ADJUST_GLOBAL","stat":"peopleMorale"|"chillingEffect"|"qingPressure"|"rebelStrength"|"westernTech"|"southernPrep"|"peaceProgress"|"grainCanalHealth","sign":1|-1,"tier":"tiny"|"small"|"medium"|"large"} （含 grainCanalHealth 江南漕运命脉）
+14. {"type":"EMPEROR_TRAIT","trait":"diligence"|"suspicion"|"stubbornness"|"prestige"|"health","delta":-10到10整数}
+15. {"type":"RECORD_GRUDGE","kind":"execution"|"broken_promise"|"scapegoat"|"reform_clash"|"heroic_save"|"custom_rescript"|"secret_peace"|"factional_purge","involvedIds":["相关大臣id或派系id"],"summary":"记入君臣旧账的一句话实录","weight":1到10整数} （用于记录震撼朝野的旧怨、顶缸、失信、变法激斗或御笔狂言，供数年后大臣翻旧账）`
 
 /**
  * Compact, high-signal empire snapshot for LLM prompts.
@@ -199,14 +292,75 @@ export function summarizeStateForPrompt(state: GameState): string {
     })
     .join('；')
 
+  const efficiencyPct = Math.round((state.executionEfficiency ?? 1) * 100)
+  const efficiencyNote =
+    (state.executionEfficiency ?? 1) < 0.72
+      ? '（内阁与地方阳奉阴违严重，政令折损）'
+      : (state.executionEfficiency ?? 1) >= 0.92
+        ? '（政令畅达）'
+        : ''
+
+  const grainCanal = Math.round(state.grainCanalHealth ?? 70)
+  const canalNote = grainCanal < 45 ? '（危急·京辽缺粮）' : grainCanal < 65 ? '（吃紧）' : ''
+
+  const rebelCampaign = state.rebelCampaign
+  const rebelRouteSummary = rebelCampaign
+    ? `流寇主锋抵${REBEL_NODE_LABELS[rebelCampaign.currentNode]}(攻城进度${Math.round(rebelCampaign.nodeProgress)}%,声势${Math.round(rebelCampaign.momentum)})，已陷城池：${
+        rebelCampaign.nodesFallen.length > 0
+          ? rebelCampaign.nodesFallen.map((n) => REBEL_NODE_LABELS[n]).join('→')
+          : '尚无重镇陷落'
+      }`
+    : `中原流寇声势${state.rebelStrength}`
+
+  const armyOrder: ArmyId[] = ['guanning', 'qinjun', 'jingying', 'militia']
+  const armiesSummary = armyOrder
+    .map((id) => {
+      const a = state.armies[id]
+      if (!a) return ''
+      const loc = REGION_LABELS[a.region]
+      const transit = a.inTransitTo
+        ? `→调防在途赴${REGION_LABELS[a.inTransitTo]}(余${a.transitTurnsLeft ?? 1}季)`
+        : ''
+      const supply =
+        a.supplyStatus && a.supplyStatus !== 'supplied'
+          ? `,${SUPPLY_STATUS_LABELS[a.supplyStatus]}`
+          : ''
+      return `${ARMY_LABELS[id]}[驻${loc}${transit},战力${a.strength},欠饷${a.arrearsMonths}月${supply}]`
+    })
+    .filter(Boolean)
+    .join('；')
+
+  const reformOrder: ReformId[] = [
+    'maritime_trade',
+    'commercial_tax',
+    'western_firearms',
+    'clan_stipend_cut',
+    'jingying_overhaul',
+  ]
+  const reformsSummary = state.reforms
+    ? reformOrder
+        .map((id) => {
+          const r = state.reforms[id]
+          if (!r) return ''
+          const statusLabel = REFORM_STATUS_LABELS[r.status]
+          const resistanceTag = r.resistance >= 65 ? `阻力${r.resistance}!高危` : `阻力${r.resistance}`
+          return `${r.shortName || REFORM_LABELS[id]}(${statusLabel},进${r.progress}%,${resistanceTag})`
+        })
+        .filter(Boolean)
+        .join('；')
+    : `海贸${state.fiscal.maritimeTradeOpen ? '已开' : '未开'}；商税${state.fiscal.commercialTaxActive ? '已征' : '未征'}；西学火器${state.fiscal.westernFirearmsActive ? '已启' : '未启'}`
+
   return [
     `时局：${formatImperialDate(state.turn)}（第${state.turn}季）`,
-    `财政：太仓${Math.round(state.fiscal.taicang)}万两，内帑${Math.round(state.fiscal.neitang)}万两，三饷${state.fiscal.sanxiangLevel}级，贪腐漏银率${Math.round(state.fiscal.corruptionRate * 100)}%，海贸${state.fiscal.maritimeTradeOpen ? '已开' : '未开'}，商税${state.fiscal.commercialTaxActive ? '已征' : '未征'}`,
-    `全局：天下民心${state.peopleMorale}，朝野寒心${state.chillingEffect}，后金压力${state.qingPressure}，流寇声势${state.rebelStrength}，西学${state.westernTech}，南迁筹备${state.southernPrep}，议和进度${state.peaceProgress}`,
-    `军情：关宁(战力${state.armies.guanning.strength},欠饷${state.armies.guanning.arrearsMonths}月)，秦军(战力${state.armies.qinjun.strength},欠饷${state.armies.qinjun.arrearsMonths}月)，京营(战力${state.armies.jingying.strength})`,
-    `战区掌控/灾情：辽东(${state.regions.liaodong.control}/${state.regions.liaodong.disaster}) 京畿(${state.regions.jingji.control}/${state.regions.jingji.disaster}) 陕豫中原(${state.regions.central.control}/${state.regions.central.disaster}) 江南(${state.regions.jiangnan.control}/${state.regions.jiangnan.disaster})`,
+    `财政：太仓${Math.round(state.fiscal.taicang)}万两，内帑${Math.round(state.fiscal.neitang)}万两，三饷${state.fiscal.sanxiangLevel}级，贪腐漏银率${Math.round(state.fiscal.corruptionRate * 100)}%，海贸${state.fiscal.maritimeTradeOpen ? '已开' : '未开'}，商税${state.fiscal.commercialTaxActive ? '已征' : '未征'}，裁宗禄${state.fiscal.clanStipendCutActive ? '已成' : '未成'}，整京营${state.fiscal.jingyingOverhaulActive ? '已成' : '未成'}`,
+    `全局与朝纲：天下民心${state.peopleMorale}，朝野寒心${state.chillingEffect}，后金压力${state.qingPressure}，流寇声势${state.rebelStrength}，江南漕运命脉${grainCanal}/100${canalNote}，政令通达率${efficiencyPct}%${efficiencyNote}，西学${state.westernTech}，南迁筹备${state.southernPrep}，议和进度${state.peaceProgress}`,
+    `流寇战线：${rebelRouteSummary}`,
+    `五大变法：${reformsSummary}`,
+    `兵团驻防：${armiesSummary}`,
+    `战区掌控/灾情：辽东(${state.regions.liaodong.control}/${state.regions.liaodong.disaster}) 京畿(${state.regions.jingji.control}/${state.regions.jingji.disaster}) 陕豫中原(${state.regions.central.control}/${state.regions.central.disaster}) 江南(${state.regions.jiangnan.control}/${state.regions.jiangnan.disaster}) 南京留都(${state.regions.nanjing.control}/${state.regions.nanjing.disaster})`,
     `帝王心性：勤政${state.emperor.diligence} 猜忌${state.emperor.suspicion} 刚愎${state.emperor.stubbornness} 威望${state.emperor.prestige} 龙体${state.emperor.health}`,
     `四大派系(势力/满意)：东林(${state.factions.donglin.influence}/${state.factions.donglin.satisfaction}) 厂卫(${state.factions.eunuch.influence}/${state.factions.eunuch.satisfaction}) 勋贵(${state.factions.nobles.influence}/${state.factions.nobles.satisfaction}) 实干(${state.factions.pragmatists.influence}/${state.factions.pragmatists.satisfaction})`,
     `六部重臣：${officesSummary}`,
   ].join('\n')
 }
+

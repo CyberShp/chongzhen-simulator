@@ -43,4 +43,23 @@ describe('AI Layer Schemas, JSON Extractor & Anti-Cheat Gate', () => {
     expect(judged.validity).toBe('absurd_magic')
     expect(judged.actions.every((a) => a.type === 'EMPEROR_TRAIT')).toBe(true)
   })
+
+  it('parses V2.5 reform and cross-region redeployment directives in offline fallback judge', () => {
+    const state = createInitialGameState('standard')
+    const mem = state.memorials[0]
+
+    const reformJudged = fallbackJudgeRescript(state, mem, '着全力强推江南商税清丈与裁减宗室禄米！')
+    expect(reformJudged.validity).toBe('valid')
+    expect(reformJudged.actions.some((a) => a.type === 'ADVANCE_REFORM' && a.reform === 'commercial_tax')).toBe(true)
+    expect(reformJudged.actions.some((a) => a.type === 'ADVANCE_REFORM' && a.reform === 'clan_stipend_cut')).toBe(true)
+
+    const redeployJudged = fallbackJudgeRescript(state, mem, '急诏关宁铁骑火速驰援中原剿寇！')
+    expect(redeployJudged.validity).toBe('valid')
+    expect(
+      redeployJudged.actions.some(
+        (a) => a.type === 'REDEPLOY_ARMY' && a.army === 'guanning' && a.destination === 'central',
+      ),
+    ).toBe(true)
+  })
 })
+

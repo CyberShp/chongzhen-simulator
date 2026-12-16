@@ -1,0 +1,248 @@
+import { createInitialMinisters } from '../data/ministers'
+import { computeCorruptionRate, computeExecutionEfficiency } from './actions'
+import { clamp, formatImperialDate } from './dateUtils'
+import { createInitialReforms, REFORM_IDS } from './reforms'
+import type {
+  ArmyId,
+  GameState,
+  ImperialMandateId,
+  MemoryRecord,
+  RebelCampaignState,
+  RebelNodeId,
+  ReformId,
+} from './types'
+import {
+  computeGrainCanalHealth,
+  createInitialRebelCampaign,
+  REBEL_ROUTE_ORDER,
+} from './warfare'
+
+export const CURRENT_SAVE_VERSION = 2
+
+const VALID_MANDATES: ReadonlySet<string> = new Set<ImperialMandateId>([
+  'canonical_crisis',
+  'fiscal_reformer',
+  'western_enlightenment',
+  'iron_eunuch_purge',
+  'southern_contingency',
+])
+
+const VALID_REBEL_NODES: ReadonlySet<string> = new Set<RebelNodeId>(REBEL_ROUTE_ORDER)
+
+function synthesizeRebelCampaignFromLegacy(state: GameState): RebelCampaignState {
+  const base = createInitialRebelCampaign(state.difficulty ?? 'standard')
+  const strength = state.rebelStrength ?? 18
+
+  if (strength >= 82 || (state.regions?.central?.control ?? 70) <= 22) {
+    return {
+      currentNode: 'xian',
+      nodeProgress: clamp(Math.round((strength - 60) * 2.5), 20, 85),
+      nodesFallen: ['shaanbei', 'shanxi', 'henan', 'luoyang'],
+      momentum: clamp(strength, 55, 100),
+    }
+  }
+  if (strength >= 65) {
+    return {
+      currentNode: 'luoyang',
+      nodeProgress: clamp(Math.round((strength - 55) * 3), 15, 80),
+      nodesFallen: ['shaanbei', 'shanxi', 'henan'],
+      momentum: clamp(strength, 45, 95),
+    }
+  }
+  if (strength >= 48) {
+    return {
+      currentNode: 'henan',
+      nodeProgress: clamp(Math.round((strength - 40) * 3), 15, 75),
+      nodesFallen: ['shaanbei', 'shanxi'],
+      momentum: clamp(strength, 35, 85),
+    }
+  }
+  if (strength >= 34) {
+    return {
+      currentNode: 'shanxi',
+      nodeProgress: clamp(Math.round((strength - 25) * 3), 15, 70),
+      nodesFallen: ['shaanbei'],
+      momentum: clamp(strength, 25, 70),
+    }
+  }
+
+  return {
+    ...base,
+    momentum: clamp(Math.max(base.momentum, strength), 0, 100),
+  }
+}
+
+/**
+ * Seamlessly migrates legacy v1 saves (or partially formed JSON imports) to V2.5 GameState,
+ * filling all missing fields without breaking runtime progress or mutating the input object.
+ */
+export function migrateGameState(raw: GameState): GameState {
+  const state = structuredClone(raw) as GameState
+
+  state.version = Math.max(CURRENT_SAVE_VERSION, typeof state.version === 'number' ? state.version : 1)
+  state.difficulty = state.difficulty === 'hell' ? 'hell' : 'standard'
+  state.mandate = VALID_MANDATES.has(state.mandate) ? state.mandate : 'canonical_crisis'
+
+  // Ensure standard collection fields exist
+  state.flags = state.flags && typeof state.flags === 'object' ? state.flags : {}
+  state.triggeredEventIds = Array.isArray(state.triggeredEventIds) ? state.triggeredEventIds : []
+  state.triggeredSideMemorialIds = Array.isArray(state.triggeredSideMemorialIds)
+    ? state.triggeredSideMemorialIds
+    : []
+  state.memorials = Array.isArray(state.memorials) ? state.memorials : []
+  state.pregeneratedMemorials = Array.isArray(state.pregeneratedMemorials)
+    ? state.pregeneratedMemorials
+    : []
+  state.chronicle = Array.isArray(state.chronicle) ? state.chronicle : []
+  state.gazette = Array.isArray(state.gazette) ? state.gazette : []
+  state.customRescriptHistory = Array.isArray(state.customRescriptHistory)
+    ? state.customRescriptHistory
+    : []
+  state.executedMinisterNames = Array.isArray(state.executedMinisterNames)
+    ? state.executedMinisterNames
+    : []
+
+  // Backfill new V2.5 ministers & relationship metadata onto legacy minister records
+  const templateMinisters = createInitialMinisters()
+  if (!state.ministers || typeof state.ministers !== 'object') {
+    state.ministers = templateMinisters
+  } else {
+    for (const [id, tpl] of Object.entries(templateMinisters)) {
+      const existing = state.ministers[id]
+      if (!existing) {
+        state.ministers[id] = tpl
+      } else {
+        if (!Array.isArray(existing.rivals)) {
+          existing.rivals = tpl.rivals ? [...tpl.rivals] : []
+        }
+        if (!Array.isArray(existing.allies)) {
+          existing.allies = tpl.allies ? [...tpl.allies] : []
+        }
+        if (!existing.historicalQuote && tpl.historicalQuote) {
+          existing.historicalQuote = tpl.historicalQuote
+        }
+        if (typeof existing.sabotageCount !== 'number') {
+          existing.sabotageCount = 0
+        }
+      }
+    }
+  }
+
+  // Backfill reforms & synchronize with legacy fiscal policy flags
+  const defaultReforms = createInitialReforms()
+  const rawReforms = state.reforms as Partial<GameState['reforms']> | undefined
+  const mergedReforms = { ...defaultReforms }
+  for (const id of REFORM_IDS) {
+    if (rawReforms?.[id]) {
+      mergedReforms[id] = {
+        ...defaultReforms[id],
+        ...rawReforms[id],
+      }
+    }
+  }
+
+  const legacyActiveMap: Record<ReformId, boolean> = {
+    maritime_trade: Boolean(state.fiscal?.maritimeTradeOpen),
+    commercial_tax: Boolean(state.fiscal?.commercialTaxActive),
+    western_firearms: Boolean(state.fiscal?.westernFirearmsActive),
+    clan_stipend_cut: Boolean(state.fiscal?.clanStipendCutActive),
+    jingying_overhaul: Boolean(state.fiscal?.jingyingOverhaulActive),
+  }
+
+  for (const id of REFORM_IDS) {
+    if (legacyActiveMap[id] && mergedReforms[id].status !== 'enacted') {
+      mergedReforms[id].status = 'enacted'
+      mergedReforms[id].progress = 100
+    }
+  }
+  state.reforms = mergedReforms
+
+  state.fiscal.clanStipendCutActive = Boolean(
+    state.fiscal.clanStipendCutActive || state.reforms.clan_stipend_cut.status === 'enacted',
+  )
+  state.fiscal.jingyingOverhaulActive = Boolean(
+    state.fiscal.jingyingOverhaulActive || state.reforms.jingying_overhaul.status === 'enacted',
+  )
+
+  // Backfill army redeployment & supply fields
+  const armyIds: ArmyId[] = ['guanning', 'qinjun', 'jingying', 'militia']
+  for (const armyId of armyIds) {
+    const army = state.armies?.[armyId]
+    if (!army) continue
+    if (army.inTransitTo === undefined) {
+      army.inTransitTo = null
+    }
+    if (typeof army.transitTurnsLeft !== 'number' || Number.isNaN(army.transitTurnsLeft)) {
+      army.transitTurnsLeft = army.inTransitTo ? 1 : 0
+    }
+    if (
+      army.supplyStatus !== 'supplied' &&
+      army.supplyStatus !== 'strained' &&
+      army.supplyStatus !== 'cut'
+    ) {
+      army.supplyStatus = 'supplied'
+    }
+  }
+
+  // Backfill 6-city rebel campaign
+  const rawCampaign = state.rebelCampaign as Partial<RebelCampaignState> | undefined
+  if (rawCampaign && rawCampaign.currentNode && VALID_REBEL_NODES.has(rawCampaign.currentNode)) {
+    state.rebelCampaign = {
+      currentNode: rawCampaign.currentNode,
+      nodeProgress: clamp(
+        typeof rawCampaign.nodeProgress === 'number' ? rawCampaign.nodeProgress : 15,
+        0,
+        100,
+      ),
+      nodesFallen: Array.isArray(rawCampaign.nodesFallen)
+        ? rawCampaign.nodesFallen.filter((n): n is RebelNodeId => VALID_REBEL_NODES.has(n))
+        : [],
+      momentum: clamp(
+        typeof rawCampaign.momentum === 'number' ? rawCampaign.momentum : state.rebelStrength,
+        0,
+        100,
+      ),
+    }
+  } else {
+    state.rebelCampaign = synthesizeRebelCampaignFromLegacy(state)
+  }
+
+  // Backfill courtMemories (and synthesize legacy execution grudges if upgrading from v1)
+  if (Array.isArray(state.courtMemories)) {
+    state.courtMemories = state.courtMemories.slice(0, 60)
+  } else {
+    const seeded: MemoryRecord[] = []
+    for (const name of state.executedMinisterNames) {
+      const matched = Object.values(state.ministers).find((m) => m.name === name)
+      seeded.push({
+        id: `mem_legacy_exec_${matched?.id ?? name}`,
+        turn: Math.max(1, state.turn - 1),
+        dateLabel: formatImperialDate(Math.max(1, state.turn - 1)),
+        kind: 'execution',
+        involvedIds: matched
+          ? [matched.id, matched.faction, ...(matched.allies ?? []).slice(0, 3)]
+          : ['pragmatists'],
+        summary: `前岁陛下曾敕令处决${name}，朝中百官至今心有余悸、不敢忘怀。`,
+        weight: 9,
+      })
+    }
+    state.courtMemories = seeded
+  }
+
+  // Backfill Grand Canal health, corruption rate, and execution efficiency
+  if (typeof state.grainCanalHealth !== 'number' || Number.isNaN(state.grainCanalHealth)) {
+    state.grainCanalHealth = computeGrainCanalHealth(state)
+  } else {
+    state.grainCanalHealth = clamp(Math.round(state.grainCanalHealth), 0, 100)
+  }
+
+  state.fiscal.corruptionRate = computeCorruptionRate(state)
+
+  if (typeof state.executionEfficiency !== 'number' || Number.isNaN(state.executionEfficiency)) {
+    state.executionEfficiency = computeExecutionEfficiency(state)
+  } else {
+    state.executionEfficiency = Number(clamp(state.executionEfficiency, 0.45, 1.05).toFixed(2))
+  }
+
+  return state
+}

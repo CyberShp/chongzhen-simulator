@@ -1,18 +1,36 @@
-import { BookOpen, Cpu, Play, RotateCcw } from 'lucide-react'
+import { BookMarked, BookOpen, Cpu, Play, RotateCcw, Scroll } from 'lucide-react'
 import { useState } from 'react'
 import { isAIConfigured } from '../ai/client'
-import type { Difficulty } from '../engine/types'
+import { ACHIEVEMENTS_CATALOG, ENDINGS_CATALOG } from '../data/codexCatalog'
+import { IMPERIAL_MANDATES } from '../engine/mandates'
+import type { Difficulty, ImperialMandateId } from '../engine/types'
+import { useCodexStore } from '../store/codexStore'
 import { useGameStore } from '../store/gameStore'
+
+const MANDATE_SHORT_HINTS: Record<ImperialMandateId, { gain: string; cost: string }> = {
+  canonical_crisis: { gain: '标准均衡·全线自由', cost: '无先发银粮扶持' },
+  fiscal_reformer: { gain: '太仓+30·商税宗禄30%', cost: '东林勋贵警觉-12' },
+  western_enlightenment: { gain: '西学+22·火器40%开海25%', cost: '太仓-12·清流非议' },
+  iron_eunuch_purge: { gain: '内帑+45·威望+10·京营30%', cost: '猜忌+14·寒心+14' },
+  southern_contingency: { gain: '南迁+28·漕运+12·留都强', cost: '威望-10·辽东承压' },
+}
 
 export function TitleScreen() {
   const [difficulty, setDifficulty] = useState<Difficulty>('standard')
+  const [mandate, setMandate] = useState<ImperialMandateId>('canonical_crisis')
+
   const hasSavedGame = useGameStore((s) => s.hasSavedGame)
   const aiConfig = useGameStore((s) => s.aiConfig)
   const startNewGame = useGameStore((s) => s.startNewGame)
   const continueSavedGame = useGameStore((s) => s.continueSavedGame)
   const setShowAISettings = useGameStore((s) => s.setShowAISettings)
+  const setShowCodex = useGameStore((s) => s.setShowCodex)
+  const codex = useCodexStore((s) => s.codex)
 
   const aiReady = isAIConfigured(aiConfig)
+  const activeMandate = IMPERIAL_MANDATES.find((m) => m.id === mandate) ?? IMPERIAL_MANDATES[0]
+  const unlockedEndingsCount = Object.keys(codex.unlockedEndings).length
+  const unlockedAchievementsCount = codex.unlockedAchievements.length
 
   return (
     <main className="title-screen">
@@ -37,13 +55,15 @@ export function TitleScreen() {
         <p className="title-subtitle">
           天启七年八月，十七岁的信王朱由检步入乾清宫。殿外魏忠贤党羽环伺，关外八旗铁骑虎视，
           西北赤地千里、太仓银库见底。你将亲手批阅每一份真假难辨的奏折，在东林清议、厂卫密查、
-          双账本财政与双线烽火之间，寻找那条几乎不存在的破局生路。
+          多阶段变法与双线烽火之间，寻找那条几乎不存在的破局生路。
         </p>
 
         <div className="title-difficulty-row" role="radiogroup" aria-label="选择游戏难度">
           <button
             id="btn-diff-standard"
             type="button"
+            role="radio"
+            aria-checked={difficulty === 'standard'}
             className={`difficulty-card ${difficulty === 'standard' ? 'selected' : ''}`}
             onClick={() => setDifficulty('standard')}
           >
@@ -57,6 +77,8 @@ export function TitleScreen() {
           <button
             id="btn-diff-hell"
             type="button"
+            role="radio"
+            aria-checked={difficulty === 'hell'}
             className={`difficulty-card ${difficulty === 'hell' ? 'selected' : ''}`}
             onClick={() => setDifficulty('hell')}
           >
@@ -68,12 +90,72 @@ export function TitleScreen() {
           </button>
         </div>
 
+        {/* Starting Mandate Selector: 先帝遗诏 · 潜邸密志 */}
+        <div className="mandate-selector-block">
+          <div className="mandate-section-head">
+            <span className="mandate-section-title">
+              <Scroll size={13} color="#9d2820" />
+              先帝遗诏 · 潜邸密志
+            </span>
+            <span className="mandate-section-rec">适于：{activeMandate.recommendedFor}</span>
+          </div>
+
+          <div className="mandate-grid" role="radiogroup" aria-label="选择先帝遗诏开局特质">
+            {IMPERIAL_MANDATES.map((m) => {
+              const isSelected = mandate === m.id
+              const [mainTitle, subTitle] = m.title.split(' · ')
+              const hints = MANDATE_SHORT_HINTS[m.id]
+              return (
+                <button
+                  key={m.id}
+                  id={`btn-mandate-${m.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  className={`mandate-card ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setMandate(m.id)}
+                >
+                  <div className="mandate-card-top">
+                    <strong>{mainTitle}</strong>
+                    {subTitle && <span className="mandate-card-sub">{subTitle}</span>}
+                  </div>
+                  <div className="mandate-card-cue gain">+ {hints.gain}</div>
+                  <div className="mandate-card-cue cost">− {hints.cost}</div>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="mandate-detail-ribbon">
+            <div className="mandate-detail-tagline">
+              <strong>{activeMandate.title}</strong>
+              <span>{activeMandate.subtitle}</span>
+            </div>
+            <div className="mandate-detail-cols">
+              <div className="mandate-detail-list">
+                {activeMandate.bonuses.map((b, idx) => (
+                  <div key={idx} className="mandate-bullet gain">
+                    ▲ {b}
+                  </div>
+                ))}
+              </div>
+              <div className="mandate-detail-list">
+                {activeMandate.penalties.map((p, idx) => (
+                  <div key={idx} className="mandate-bullet cost">
+                    ▼ {p}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div className="title-actions">
           <button
             id="btn-start-new-game"
             type="button"
             className="btn btn-vermilion"
-            onClick={() => startNewGame(difficulty)}
+            onClick={() => startNewGame(difficulty, mandate)}
           >
             <Play size={16} />
             登基执政（新开一局）
@@ -92,6 +174,17 @@ export function TitleScreen() {
           )}
 
           <button
+            id="btn-title-codex"
+            type="button"
+            className="btn"
+            onClick={() => setShowCodex(true)}
+          >
+            <BookMarked size={16} color="#9d2820" />
+            大明图鉴（{unlockedEndingsCount}/{ENDINGS_CATALOG.length} 终局 ·{' '}
+            {unlockedAchievementsCount}/{ACHIEVEMENTS_CATALOG.length} 勋章）
+          </button>
+
+          <button
             id="btn-title-ai-settings"
             type="button"
             className="btn"
@@ -104,22 +197,22 @@ export function TitleScreen() {
 
         <div className="title-features">
           <div>
-            <b>御笔亲批 · 防开挂裁判</b>：手写任意朱批，由 AI 转译为严谨朝局指令，荒诞圣旨将遭户部婉拒。
+            <b>御笔亲批 · 长期记忆</b>：手写任意朱批由 AI 转译，朝堂重臣铭记历次杀臣、毁约与变法旧账。
           </div>
           <div>
             <b>平台召对 · 多臣廷议</b>：直面袁崇焕、孙传庭、温体仁、王承恩实时辩论甩锅，套话逼问并当庭拍板。
           </div>
           <div>
-            <b>奏折迷雾 · 春秋笔法</b>：地方瞒灾、边将冒功、党争诬陷暗藏破绽，遣东厂密查一键揭露朱红真相。
+            <b>变法拉锯 · 跨区调兵</b>：推进五项中兴变法化解派系反扑，拆东补西调度关宁秦军、死守江南漕运。
           </div>
           <div>
-            <b>十重终局 · 明史本纪</b>：从煤山自缢、南明偏安到火器维新与崇祯中兴，局末生成专属《毅宗本纪》。
+            <b>十重终局 · 大明图鉴</b>：收录十重结局、三十位晚明名臣录与十二项功过勋章，局末纂修《毅宗本纪》。
           </div>
         </div>
 
         <p
           style={{
-            marginTop: '18px',
+            marginTop: '14px',
             fontSize: '0.76rem',
             color: 'var(--ink-muted)',
             display: 'flex',
@@ -134,3 +227,4 @@ export function TitleScreen() {
     </main>
   )
 }
+

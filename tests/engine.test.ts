@@ -79,8 +79,10 @@ describe('Chongzhen Simulator Core Engine', () => {
     s1.emperor.prestige = 40
     expect(evaluateEndings(s1)?.id).toBe('jingshan_tree')
 
-    // 2. Southern Ming relocation
+    // 2. Southern Ming relocation (requires Turn >= 28 & southern logistics)
     const s2 = createInitialGameState('standard')
+    s2.turn = 36
+    s2.grainCanalHealth = 60
     s2.regions.jingji.control = 8
     s2.southernPrep = 78
     s2.regions.nanjing.control = 75
@@ -90,7 +92,7 @@ describe('Chongzhen Simulator Core Engine', () => {
     // 3. Western Modernization triumph at 1644
     const s3 = createInitialGameState('standard')
     s3.turn = 67
-    s3.westernTech = 85
+    s3.westernTech = 90
     s3.fiscal.maritimeTradeOpen = true
     s3.qingPressure = 30
     s3.rebelStrength = 20
@@ -107,9 +109,11 @@ describe('Chongzhen Simulator Core Engine', () => {
     s4.rebelStrength = 30
     expect(evaluateEndings(s4)?.id).toBe('hongwu_reborn')
 
-    // 5. Chanyuan Peace
+    // 5. Chanyuan Peace (requires active secret peace & surviving Qing threat)
     const s5 = createInitialGameState('standard')
     s5.turn = 42
+    s5.secretPeaceActive = true
+    s5.qingPressure = 45
     s5.peaceProgress = 90
     s5.rebelStrength = 18
     s5.regions.jingji.control = 75
@@ -117,6 +121,8 @@ describe('Chongzhen Simulator Core Engine', () => {
 
     // 6. Dongning Maritime Escape
     const s6 = createInitialGameState('standard')
+    s6.turn = 36
+    s6.grainCanalHealth = 58
     s6.regions.jingji.control = 5
     s6.fiscal.maritimeTradeOpen = true
     s6.southernPrep = 72

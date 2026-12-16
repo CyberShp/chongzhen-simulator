@@ -9,17 +9,21 @@ import { cloneGameState, executeActions } from '../engine/actions'
 import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
 import { evaluateEndings } from '../engine/endings'
 import { createInitialGameState } from '../engine/initialState'
+import { getImperialMandate } from '../engine/mandates'
+import { migrateGameState } from '../engine/migrate'
 import { resolveQuarter } from '../engine/turnResolver'
 import type {
   ActiveAudience,
   AIConfig,
   Difficulty,
   GameState,
+  ImperialMandateId,
   Memorial,
   MemorialChoice,
   RegionId,
   WhitelistedAction,
 } from '../engine/types'
+import { useCodexStore } from './codexStore'
 
 const SAVE_STORAGE_KEY = 'chongzhen_sim_save_v1'
 const AI_CONFIG_STORAGE_KEY = 'chongzhen_sim_ai_config_v1'
@@ -60,7 +64,7 @@ function loadSavedGame(): GameState | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as GameState
     if (parsed && typeof parsed.turn === 'number' && parsed.fiscal && parsed.emperor) {
-      return parsed
+      return migrateGameState(parsed)
     }
     return null
   } catch {
@@ -79,8 +83,23 @@ function persistGame(state: GameState): void {
 
 export interface ToastNotice {
   id: string
-  tone: 'info' | 'success' | 'warn' | 'crimson'
+  tone: 'info' | 'success' | 'warn' | 'crimson' | 'gold'
   text: string
+}
+
+function syncCodexAndNotify(
+  prevEndingPresent: boolean,
+  nextState: GameState,
+  pushToast: (tone: ToastNotice['tone'], text: string) => void,
+): void {
+  const codexStore = useCodexStore.getState()
+  const newlyUnlocked =
+    !prevEndingPresent && nextState.ending
+      ? codexStore.recordEnding(nextState)
+      : codexStore.syncRunProgress(nextState)
+  for (const title of newlyUnlocked) {
+    pushToast('gold', `🏆 解锁成就：${title}`)
+  }
 }
 
 interface GameStore {
@@ -98,10 +117,11 @@ interface GameStore {
   showAISettings: boolean
   showChronicle: boolean
   showQuarterModal: boolean
+  showCodex: boolean
   toasts: ToastNotice[]
 
   // Navigation & Save lifecycle
-  startNewGame: (difficulty: Difficulty) => void
+  startNewGame: (difficulty: Difficulty, mandate?: ImperialMandateId) => void
   continueSavedGame: () => void
   returnToTitle: () => void
   exportSaveJson: () => string
@@ -113,6 +133,7 @@ interface GameStore {
   setShowAISettings: (v: boolean) => void
   setShowChronicle: (v: boolean) => void
   setShowQuarterModal: (v: boolean) => void
+  setShowCodex: (v: boolean) => void
   updateAIConfig: (patch: Partial<AIConfig>) => void
   pushToast: (tone: ToastNotice['tone'], text: string) => void
   dismissToast: (id: string) => void
@@ -160,21 +181,26 @@ export const useGameStore = create<GameStore>((set, get) => ({
   showAISettings: false,
   showChronicle: false,
   showQuarterModal: false,
+  showCodex: false,
   toasts: [],
 
   pushToast: (tone, text) => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, tone, text }] }))
-    setTimeout(() => {
-      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
-    }, 4500)
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, tone, text }] }))
+    setTimeout(
+      () => {
+        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+      },
+      tone === 'gold' ? 6000 : 4500,
+    )
   },
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-  startNewGame: (difficulty) => {
-    const fresh = createInitialGameState(difficulty)
+  startNewGame: (difficulty, mandate = 'canonical_crisis') => {
+    const fresh = createInitialGameState(difficulty, mandate)
     persistGame(fresh)
+    useCodexStore.getState().recordRunStarted(fresh)
     set({
       screen: 'playing',
       hasSavedGame: true,
@@ -184,12 +210,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
       activeAudience: null,
       showQuarterModal: false,
       showChronicle: false,
+      showCodex: false,
     })
+    const mandateDef = getImperialMandate(mandate)
+    const mandateHint = mandate === 'canonical_crisis' ? '' : `【${mandateDef.title}】`
     get().pushToast(
       'info',
       difficulty === 'hell'
-        ? '已开启「历史炼狱」档位：天启七年秋，大明危在旦夕。'
-        : '天启七年秋，信王入继大统，乾清宫灯火通明。',
+        ? `已开启「历史炼狱」${mandateHint}：天启七年秋，大明危在旦夕。`
+        : `${mandateHint}天启七年秋，信王入继大统，乾清宫灯火通明。`,
     )
     // Silently pre-generate an AI dynamic memorial for Turn 2 if AI Layer 3 is active
     const { aiConfig } = get()
@@ -238,14 +267,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       if (!parsed || typeof parsed.turn !== 'number' || !parsed.fiscal || !parsed.emperor) {
         return false
       }
-      persistGame(parsed)
+      const migrated = migrateGameState(parsed)
+      persistGame(migrated)
       set({
         screen: 'playing',
         hasSavedGame: true,
-        game: parsed,
-        selectedMemorialId: parsed.memorials[0]?.id ?? null,
+        game: migrated,
+        selectedMemorialId:
+          migrated.memorials.find((m) => !m.resolved)?.id ?? migrated.memorials[0]?.id ?? null,
       })
-      get().pushToast('success', `已导入存档：${formatImperialDate(parsed.turn)}`)
+      get().pushToast('success', `已导入存档：${formatImperialDate(migrated.turn)}`)
       return true
     } catch {
       return false
@@ -257,6 +288,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setShowAISettings: (v) => set({ showAISettings: v }),
   setShowChronicle: (v) => set({ showChronicle: v }),
   setShowQuarterModal: (v) => set({ showQuarterModal: v }),
+  setShowCodex: (v) => set({ showCodex: v }),
 
   updateAIConfig: (patch) => {
     const next: AIConfig = {
@@ -290,6 +322,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     persistGame(nextState)
     set({ game: nextState })
     get().pushToast('crimson', '东厂锦衣卫已呈上朱红密报，请速览实情！')
+    syncCodexAndNotify(Boolean(game.ending), nextState, get().pushToast)
   },
 
   resolveMemorialChoice: (memorialId, choice) => {
@@ -333,6 +366,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     } else if (report.effectSummaries[0]) {
       get().pushToast('info', report.effectSummaries[0])
     }
+
+    syncCodexAndNotify(Boolean(game.ending), nextState, get().pushToast)
 
     if (nextState.ending) {
       void get().regenerateBiography()
@@ -415,6 +450,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         )
       }
 
+      syncCodexAndNotify(Boolean(currentGame.ending), nextState, get().pushToast)
+
       if (nextState.ending) {
         void get().regenerateBiography()
       }
@@ -453,6 +490,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       report.warnings.length > 0 ? 'warn' : 'info',
       report.warnings[0] ?? `${label}：${report.effectSummaries.join('；') || '圣旨已行'}`,
     )
+    syncCodexAndNotify(Boolean(game.ending), nextState, get().pushToast)
     if (nextState.ending) {
       void get().regenerateBiography()
     }
@@ -633,6 +671,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         finalSummary: `${decree.outcomeText}${report.effectSummaries.length ? `\n\n【朝局变动】${report.effectSummaries.join('；')}` : ''}`,
       },
     })
+    syncCodexAndNotify(Boolean(game.ending), nextState, get().pushToast)
     if (nextState.ending) {
       void get().regenerateBiography()
     }
@@ -703,6 +742,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         finalSummary: `${res.outcomeSummary}${report.effectSummaries.length ? `\n\n【朝局变动】${report.effectSummaries.join('；')}` : ''}`,
       },
     })
+    syncCodexAndNotify(Boolean(currentGame.ending), nextState, get().pushToast)
     if (nextState.ending) {
       void get().regenerateBiography()
     }
@@ -736,6 +776,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...resolvedState.triggeredEventIds,
         ...assembled.newlyTriggeredEventIds,
       ]
+      resolvedState.triggeredSideMemorialIds = [
+        ...(resolvedState.triggeredSideMemorialIds ?? []),
+        ...assembled.newlyTriggeredSideMemorialIds,
+      ]
       resolvedState.pregeneratedMemorials = resolvedState.pregeneratedMemorials.slice(
         assembled.consumedPregeneratedCount,
       )
@@ -747,6 +791,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       selectedMemorialId: resolvedState.memorials[0]?.id ?? null,
       showQuarterModal: !resolvedState.ending,
     })
+
+    syncCodexAndNotify(Boolean(game.ending), resolvedState, get().pushToast)
 
     if (resolvedState.ending) {
       void get().regenerateBiography()

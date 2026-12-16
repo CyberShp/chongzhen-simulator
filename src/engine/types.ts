@@ -16,6 +16,28 @@ export type RegionId = 'liaodong' | 'jingji' | 'central' | 'jiangnan' | 'nanjing
 
 export type ArmyId = 'guanning' | 'qinjun' | 'jingying' | 'militia'
 
+export type ReformId =
+  | 'maritime_trade'
+  | 'commercial_tax'
+  | 'western_firearms'
+  | 'clan_stipend_cut'
+  | 'jingying_overhaul'
+
+export type RebelNodeId =
+  | 'shaanbei'
+  | 'shanxi'
+  | 'henan'
+  | 'luoyang'
+  | 'xian'
+  | 'beijing_gate'
+
+export type ImperialMandateId =
+  | 'canonical_crisis'
+  | 'fiscal_reformer'
+  | 'western_enlightenment'
+  | 'iron_eunuch_purge'
+  | 'southern_contingency'
+
 export type MinisterStatus =
   | 'active'
   | 'idle'
@@ -40,6 +62,11 @@ export interface Minister {
   agenda: string
   bio: string
   availableFromTurn: number
+  // V2.5 Relationship & Codex fields
+  rivals?: string[]
+  allies?: string[]
+  historicalQuote?: string
+  sabotageCount?: number
 }
 
 export interface FactionState {
@@ -51,13 +78,53 @@ export interface FactionState {
   satisfaction: number // 0-100
 }
 
+export interface ReformState {
+  id: ReformId
+  name: string
+  shortName: string
+  description: string
+  status: 'idle' | 'pushing' | 'stalled' | 'enacted' | 'aborted'
+  progress: number // 0-100; 100 = enacted
+  resistance: number // 0-100; >65 risks strikes/protests/sabotage
+  quartersActive: number
+  quarterlyCost: number
+  opposingFaction: FactionId
+}
+
+export interface RebelCampaignState {
+  currentNode: RebelNodeId
+  nodeProgress: number // 0-100 progress toward capturing/advancing past currentNode
+  nodesFallen: RebelNodeId[]
+  momentum: number // 0-100
+}
+
+export interface MemoryRecord {
+  id: string
+  turn: number
+  dateLabel: string
+  kind:
+    | 'execution'
+    | 'broken_promise'
+    | 'scapegoat'
+    | 'reform_clash'
+    | 'heroic_save'
+    | 'custom_rescript'
+    | 'secret_peace'
+    | 'factional_purge'
+  involvedIds: string[] // ministerIds and/or factionIds
+  summary: string
+  weight: number // 1-10 importance for long-term AI recall
+}
+
 export interface FiscalState {
   taicang: number // 太仓银（万两）
   neitang: number // 内帑银（万两）
   sanxiangLevel: 0 | 1 | 2 | 3 // 0=停征 1=辽饷 2=辽+剿 3=三饷全征
-  maritimeTradeOpen: boolean // 开海征商
+  maritimeTradeOpen: boolean // 开海征商（由变法完成或敕令激活）
   commercialTaxActive: boolean // 江南商税改革
   westernFirearmsActive: boolean // 西洋火器/农政改制
+  clanStipendCutActive?: boolean // 裁减宗禄改革完成
+  jingyingOverhaulActive?: boolean // 整顿京营改革完成
   paperMoneyInflation: number // 0-100 宝钞通胀
   corruptionRate: number // 0.05-0.55 官场贪腐漏银率
   lastQuarterIncome: number
@@ -87,6 +154,10 @@ export interface ArmyState {
   arrearsMonths: number // 欠饷月数（0-18）
   loyalty: number // 0-100
   morale: number // 0-100
+  // V2.5 Cross-region Redeployment & Supply
+  inTransitTo?: RegionId | null
+  transitTurnsLeft?: number
+  supplyStatus?: 'supplied' | 'strained' | 'cut'
 }
 
 export interface EmperorTraits {
@@ -125,6 +196,17 @@ export type WhitelistedAction =
         | 'southern_prep'
         | 'issue_paper_money'
       value: boolean
+    }
+  | {
+      type: 'ADVANCE_REFORM'
+      reform: ReformId
+      stance: 'push' | 'compromise' | 'suspend'
+      tier: ActionTier
+    }
+  | {
+      type: 'REDEPLOY_ARMY'
+      army: ArmyId
+      destination: RegionId
     }
   | {
       type: 'RELIEF_DISASTER'
@@ -175,6 +257,7 @@ export type WhitelistedAction =
         | 'westernTech'
         | 'southernPrep'
         | 'peaceProgress'
+        | 'grainCanalHealth'
       sign: 1 | -1
       tier: ActionTier
     }
@@ -182,6 +265,13 @@ export type WhitelistedAction =
       type: 'EMPEROR_TRAIT'
       trait: keyof EmperorTraits
       delta: number
+    }
+  | {
+      type: 'RECORD_GRUDGE'
+      kind: MemoryRecord['kind']
+      involvedIds: string[]
+      summary: string
+      weight?: number
     }
   | {
       type: 'SET_FLAG'
@@ -210,15 +300,15 @@ export interface GroundTruthFact {
 export interface MemorialChoice {
   id: string
   label: string
-  stampText: string // 朱批短词，如「照准」「驳回」「着拿问」
+  stampText: string
   description: string
   tone: 'rational' | 'harsh' | 'compromise' | 'impulsive' | 'audit_reveal'
   actions: WhitelistedAction[]
   responseText: string
   chronicleText: string
-  requiresHighSuspicion?: boolean // 猜忌 >= 62 才显现的冲动朱批
-  blockedByHighSuspicion?: boolean // 猜忌 >= 75 时被灰置锁定
-  requiresAudited?: boolean // 必须厂卫密查识破真相后才解锁的诛心选项
+  requiresHighSuspicion?: boolean
+  blockedByHighSuspicion?: boolean
+  requiresAudited?: boolean
 }
 
 export interface AudienceSeed {
@@ -247,7 +337,7 @@ export interface Memorial {
   senderName: string
   senderTitle: string
   senderFaction: FactionId
-  category: 'historical' | 'fiscal' | 'military' | 'disaster' | 'factional' | 'diplomacy'
+  category: 'historical' | 'fiscal' | 'military' | 'disaster' | 'factional' | 'diplomacy' | 'reform'
   urgency: 'normal' | 'urgent' | 'crisis'
   isHistorical: boolean
   isAiGenerated: boolean
@@ -268,7 +358,15 @@ export interface ChronicleEntry {
   id: string
   turn: number
   dateLabel: string
-  category: 'decree' | 'military' | 'fiscal' | 'personnel' | 'historical' | 'gazette' | 'audience'
+  category:
+    | 'decree'
+    | 'military'
+    | 'fiscal'
+    | 'personnel'
+    | 'historical'
+    | 'gazette'
+    | 'audience'
+    | 'reform'
   text: string
   isCustomRescript?: boolean
 }
@@ -305,7 +403,7 @@ export interface EndingResult {
   id: EndingId
   title: string
   subtitle: string
-  templeName: string // 庙号/谥号考评
+  templeName: string
   tier: 'tragic' | 'bittersweet' | 'triumph' | 'satire' | 'secret'
   summary: string
   historicalEpitaph: string
@@ -324,24 +422,33 @@ export interface CustomRescriptRecord {
 export interface GameState {
   version: number
   difficulty: Difficulty
-  turn: number // 1 = 天启七年秋(1627), 2 = 天启七年冬, 3 = 崇祯元年春(1628)... 67 = 崇祯十七年春(1644), max 80
+  mandate: ImperialMandateId
+  turn: number
   maxTurns: number
   year: number
   season: Season
-  climateSeverity: number // 1-5 小冰河烈度
+  climateSeverity: number
   actionPoints: number
   maxActionPoints: number
 
   fiscal: FiscalState
   emperor: EmperorTraits
-  peopleMorale: number // 0-100 天下民心
-  chillingEffect: number // 0-100 朝野寒心度（频繁易帅/诛杀累积）
-  qingPressure: number // 0-100 后金/大清压力
-  rebelStrength: number // 0-100 中原流寇声势
-  westernTech: number // 0-100 西学火器与农政进度
-  southernPrep: number // 0-100 南迁留都筹备度
-  peaceProgress: number // 0-100 秘密议和进度
+  peopleMorale: number
+  chillingEffect: number
+  qingPressure: number
+  rebelStrength: number
+  westernTech: number
+  southernPrep: number
+  peaceProgress: number
   secretPeaceActive: boolean
+
+  // V2.5 Deep Systems
+  grainCanalHealth: number // 0-100 江南漕运命脉
+  executionEfficiency: number // 0.45-1.05 朝堂政令通达率（受阳奉阴违与党争影响）
+  reforms: Record<ReformId, ReformState>
+  rebelCampaign: RebelCampaignState
+  courtMemories: MemoryRecord[]
+  triggeredSideMemorialIds: string[]
 
   factions: Record<FactionId, FactionState>
   regions: Record<RegionId, RegionState>
@@ -387,10 +494,10 @@ export interface AIConfig {
   useDevProxy: boolean
   sessionOnlyKey: boolean
   layers: {
-    rescript: boolean // Layer 1 自由朱批
-    audience: boolean // Layer 2 平台召对/御前廷议
-    memorials: boolean // Layer 3 动态奏折与春秋笔法
-    historian: boolean // Layer 4 每季邸报与终局明史本纪
+    rescript: boolean
+    audience: boolean
+    memorials: boolean
+    historian: boolean
   }
 }
 
@@ -417,4 +524,21 @@ export interface ActiveAudience {
   isThinking: boolean
   concluded: boolean
   finalSummary?: string
+}
+
+export interface CodexEndingUnlock {
+  id: EndingId
+  firstDate: string
+  bestTurn: number
+  count: number
+  difficulty: Difficulty
+}
+
+export interface MetaCodexState {
+  version: number
+  totalRuns: number
+  bestSurvivalTurn: number
+  unlockedEndings: Partial<Record<EndingId, CodexEndingUnlock>>
+  encounteredMinisterIds: string[]
+  unlockedAchievements: string[]
 }

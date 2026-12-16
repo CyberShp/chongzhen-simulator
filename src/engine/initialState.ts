@@ -1,11 +1,18 @@
 import { assembleTurnMemorials } from '../data/fallbackMemorials'
 import { createInitialMinisters } from '../data/ministers'
-import { computeCorruptionRate } from './actions'
+import { computeCorruptionRate, computeExecutionEfficiency } from './actions'
 import { formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
+import { applyMandateToState } from './mandates'
+import { CURRENT_SAVE_VERSION } from './migrate'
+import { createInitialReforms } from './reforms'
 import { calculateActionPoints } from './turnResolver'
-import type { Difficulty, GameState } from './types'
+import type { Difficulty, GameState, ImperialMandateId } from './types'
+import { computeGrainCanalHealth, createInitialRebelCampaign } from './warfare'
 
-export function createInitialGameState(difficulty: Difficulty = 'standard'): GameState {
+export function createInitialGameState(
+  difficulty: Difficulty = 'standard',
+  mandate: ImperialMandateId = 'canonical_crisis',
+): GameState {
   const turn = 1
   const { year, season } = turnToDate(turn)
   const climate = getClimateForTurn(turn)
@@ -13,8 +20,9 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
   const isHell = difficulty === 'hell'
 
   const baseState: GameState = {
-    version: 1,
+    version: CURRENT_SAVE_VERSION,
     difficulty,
+    mandate,
     turn,
     maxTurns: 80, // Up to Chongzhen Year 20 (1647) if surviving past 1644
     year,
@@ -30,6 +38,8 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
       maritimeTradeOpen: false,
       commercialTaxActive: false,
       westernFirearmsActive: false,
+      clanStipendCutActive: false,
+      jingyingOverhaulActive: false,
       paperMoneyInflation: 0,
       corruptionRate: 0.28,
       lastQuarterIncome: 0,
@@ -53,6 +63,14 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
     southernPrep: 10,
     peaceProgress: 0,
     secretPeaceActive: false,
+
+    // V2.5 Deep Systems
+    grainCanalHealth: isHell ? 70 : 74,
+    executionEfficiency: 0.73,
+    reforms: createInitialReforms(),
+    rebelCampaign: createInitialRebelCampaign(difficulty),
+    courtMemories: [],
+    triggeredSideMemorialIds: [],
 
     factions: {
       donglin: {
@@ -154,6 +172,9 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
         arrearsMonths: isHell ? 4 : 3,
         loyalty: 66,
         morale: 68,
+        inTransitTo: null,
+        transitTurnsLeft: 0,
+        supplyStatus: 'supplied',
       },
       qinjun: {
         id: 'qinjun',
@@ -166,6 +187,9 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
         arrearsMonths: isHell ? 3 : 2,
         loyalty: 70,
         morale: 64,
+        inTransitTo: null,
+        transitTurnsLeft: 0,
+        supplyStatus: 'supplied',
       },
       jingying: {
         id: 'jingying',
@@ -178,6 +202,9 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
         arrearsMonths: 2,
         loyalty: 52,
         morale: 44,
+        inTransitTo: null,
+        transitTurnsLeft: 0,
+        supplyStatus: 'supplied',
       },
       militia: {
         id: 'militia',
@@ -190,6 +217,9 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
         arrearsMonths: 1,
         loyalty: 62,
         morale: 56,
+        inTransitTo: null,
+        transitTurnsLeft: 0,
+        supplyStatus: 'supplied',
       },
     },
 
@@ -238,13 +268,25 @@ export function createInitialGameState(difficulty: Difficulty = 'standard'): Gam
     aiBiography: null,
   }
 
+  // Compute baseline Grand Canal health before layering mandate modifiers
+  baseState.grainCanalHealth = computeGrainCanalHealth(baseState)
+  applyMandateToState(baseState, mandate)
+
+  // Compute derived rates and action points after mandate adjustments
   baseState.fiscal.corruptionRate = computeCorruptionRate(baseState)
+  baseState.executionEfficiency = computeExecutionEfficiency(baseState)
   baseState.maxActionPoints = calculateActionPoints(baseState.emperor.diligence, baseState.emperor.health)
   baseState.actionPoints = baseState.maxActionPoints
 
-  const assembled = assembleTurnMemorials(baseState)
+  const assembled = assembleTurnMemorials(baseState) as {
+    memorials: GameState['memorials']
+    newlyTriggeredEventIds: string[]
+    newlyTriggeredSideMemorialIds?: string[]
+    consumedPregeneratedCount: number
+  }
   baseState.memorials = assembled.memorials
   baseState.triggeredEventIds = assembled.newlyTriggeredEventIds
+  baseState.triggeredSideMemorialIds = assembled.newlyTriggeredSideMemorialIds ?? []
 
   return baseState
 }

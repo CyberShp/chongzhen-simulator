@@ -1,5 +1,6 @@
 import { AISettingsModal } from './components/AISettingsModal'
 import { AudienceModal } from './components/AudienceModal'
+import { CodexModal } from './components/CodexModal'
 import { CourtPanel } from './components/CourtPanel'
 import { EmpireMap } from './components/EmpireMap'
 import { EndingScroll } from './components/EndingScroll'
@@ -34,6 +35,7 @@ export function App() {
       )}
 
       <AISettingsModal />
+      <CodexModal />
 
       {toasts.length > 0 && (
         <div className="toast-stack" aria-live="polite">

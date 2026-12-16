@@ -2,6 +2,7 @@ import { OFFICE_LABELS } from '../engine/dateUtils'
 import { buildGroundTruthSeed, type TruthGenerationSeed } from '../engine/truthFactory'
 import type { GameState, Memorial, MemorialChoice } from '../engine/types'
 import { HISTORICAL_EVENTS } from './historicalEvents'
+import { SIDE_MEMORIALS, type SideMemorialDef } from './sideMemorials'
 
 /**
  * Builds a complete, richly authored fallback memorial from a deterministic TruthGenerationSeed.
@@ -395,19 +396,58 @@ export function buildFallbackMemorialFromSeed(
   }
 }
 
+function pickNextSideMemorial(
+  state: GameState,
+  alreadyTriggered: ReadonlySet<string>,
+  currentTurnMemorials: readonly Memorial[],
+): { def: SideMemorialDef; built: Memorial } | null {
+  const usedCategories = new Set(currentTurnMemorials.map((m) => m.category))
+  const usedSenders = new Set(currentTurnMemorials.map((m) => m.senderId))
+
+  let bestCandidate: { def: SideMemorialDef; built: Memorial; score: number } | null = null
+
+  for (let i = 0; i < SIDE_MEMORIALS.length; i++) {
+    const def = SIDE_MEMORIALS[i]
+    if (alreadyTriggered.has(def.id)) continue
+    if (def.minTurn !== undefined && state.turn < def.minTurn) continue
+    if (def.maxTurn !== undefined && state.turn > def.maxTurn) continue
+    if (!def.condition(state)) continue
+
+    const built = def.build(state)
+    let score = def.priority ?? 55
+
+    // Favor variety within the same quarter so two memorials don't feel redundant
+    if (usedCategories.has(built.category)) score -= 18
+    if (usedSenders.has(built.senderId)) score -= 14
+
+    // Mild deterministic rotation across turns so playthroughs feel organic
+    const rotation = ((state.turn * 7 + i * 13 + currentTurnMemorials.length * 5) % 11)
+    score += rotation
+
+    if (!bestCandidate || score > bestCandidate.score) {
+      bestCandidate = { def, built, score }
+    }
+  }
+
+  return bestCandidate ? { def: bestCandidate.def, built: bestCandidate.built } : null
+}
+
 /**
  * Assembles the 2-3 memorials for a newly entered turn:
- * 1) Any due historical event whose window & condition match (not yet triggered)
+ * 1) Any due historical event whose window & condition match (at most 1 per quarter)
  * 2) Any AI pre-generated memorials waiting in queue (if available)
- * 3) Deterministic Truth-First fallback memorials to ensure 2-3 rich memorials per quarter
+ * 3) Handcrafted non-repeating side memorials from SIDE_MEMORIALS matching the current situation
+ * 4) Deterministic Truth-First fallback memorials only after eligible side memorials are exhausted
  */
 export function assembleTurnMemorials(state: GameState): {
   memorials: Memorial[]
   newlyTriggeredEventIds: string[]
+  newlyTriggeredSideMemorialIds: string[]
   consumedPregeneratedCount: number
 } {
   const memorials: Memorial[] = []
   const newlyTriggeredEventIds: string[] = []
+  const newlyTriggeredSideMemorialIds: string[] = []
 
   // 1. Due historical events (at most 1 major historical event per quarter to keep pacing tight)
   for (const evt of HISTORICAL_EVENTS) {
@@ -430,7 +470,17 @@ export function assembleTurnMemorials(state: GameState): {
     consumedPregeneratedCount++
   }
 
-  // 3. Fill remainder with Truth-First local fallback memorials
+  // 3. Fill with handcrafted, non-repeating side memorials tailored to current imperial dynamics
+  const triggeredSideSet = new Set<string>(state.triggeredSideMemorialIds ?? [])
+  while (memorials.length < targetCount) {
+    const picked = pickNextSideMemorial(state, triggeredSideSet, memorials)
+    if (!picked) break
+    memorials.push(picked.built)
+    newlyTriggeredSideMemorialIds.push(picked.def.id)
+    triggeredSideSet.add(picked.def.id)
+  }
+
+  // 4. Fill any remaining slot with Truth-First local fallback memorials
   let salt = 1
   while (memorials.length < targetCount) {
     const seed = buildGroundTruthSeed(state, salt * 19)
@@ -438,5 +488,10 @@ export function assembleTurnMemorials(state: GameState): {
     salt++
   }
 
-  return { memorials, newlyTriggeredEventIds, consumedPregeneratedCount }
+  return {
+    memorials,
+    newlyTriggeredEventIds,
+    newlyTriggeredSideMemorialIds,
+    consumedPregeneratedCount,
+  }
 }

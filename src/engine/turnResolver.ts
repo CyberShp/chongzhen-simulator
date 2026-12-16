@@ -1,13 +1,26 @@
-import { cloneGameState, computeCorruptionRate } from './actions'
+import {
+  appendCourtMemory,
+  cloneGameState,
+  computeCorruptionRate,
+  computeExecutionEfficiency,
+  getActiveRivalConflicts,
+} from './actions'
 import { clamp, formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { evaluateEndings } from './endings'
+import {
+  getActiveReformQuarterlyCost,
+  REFORM_IDS,
+  tickReformsQuarterly,
+} from './reforms'
 import type {
   ArmyId,
+  ChronicleEntry,
   GameState,
   GazetteItem,
   QuarterSummary,
   RegionId,
 } from './types'
+import { REBEL_NODE_LABELS, resolveWarfareAndLogistics } from './warfare'
 
 export function calculateActionPoints(diligence: number, health: number): number {
   let ap = 2
@@ -25,45 +38,67 @@ export function estimateQuarterlyFinance(state: GameState): {
 } {
   const { season } = turnToDate(state.turn)
   const corruption = computeCorruptionRate(state)
+  const efficiency = computeExecutionEfficiency(state)
 
   // Regional agricultural tax: main collection in Autumn, minor installment in Spring/Summer/Winter
   const seasonTaxMult =
     season === 'autumn' ? 1.0 : season === 'spring' ? 0.34 : season === 'summer' ? 0.25 : 0.22
+
+  // Grand Canal health shrinks autumn & regional grain-tax remittance when clogged (< 45)
+  const canalHealth = state.grainCanalHealth ?? 70
+  const canalMult =
+    canalHealth < 25 ? 0.62 : canalHealth < 45 ? 0.78 : canalHealth < 60 ? 0.92 : 1.0
 
   let rawTax = 0
   for (const rId of Object.keys(state.regions) as RegionId[]) {
     const r = state.regions[rId]
     const controlFactor = r.control / 100
     const disasterFactor = Math.max(0.2, 1 - r.disaster / 135)
-    rawTax += r.taxBase * seasonTaxMult * controlFactor * disasterFactor
+    const regionCanalFactor =
+      rId === 'jiangnan' || rId === 'nanjing' || rId === 'central' ? canalMult : 1.0
+    rawTax += r.taxBase * seasonTaxMult * controlFactor * disasterFactor * regionCanalFactor
   }
 
   // Sanxiang surtax (辽/剿/练饷)
   const sanxiangYield =
-    state.fiscal.sanxiangLevel * 22 * (state.regions.jiangnan.control / 100) * (season === 'autumn' ? 1.2 : 0.85)
-  // Maritime trade & commercial tax
-  const maritimeYield = state.fiscal.maritimeTradeOpen ? 24 * (state.regions.jiangnan.control / 100) : 0
-  const commercialYield = state.fiscal.commercialTaxActive ? 30 * (state.regions.jiangnan.control / 100) : 0
+    state.fiscal.sanxiangLevel *
+    22 *
+    (state.regions.jiangnan.control / 100) *
+    (season === 'autumn' ? 1.2 : 0.85) *
+    (canalHealth < 45 ? 0.85 : 1.0)
 
-  // Revenue minister ability modifies collection efficiency
+  // Maritime trade & commercial tax
+  const maritimeYield = state.fiscal.maritimeTradeOpen
+    ? 18 * (state.regions.jiangnan.control / 100)
+    : 0
+  const commercialYield = state.fiscal.commercialTaxActive
+    ? 22 * (state.regions.jiangnan.control / 100)
+    : 0
+
+  // Revenue minister ability + execution efficiency modify tax collection
   const revId = state.offices.revenue
   const revAbility = revId && state.ministers[revId] ? state.ministers[revId].ability : 50
-  const adminFactor = 0.82 + (revAbility / 100) * 0.36
+  const adminFactor = (0.82 + (revAbility / 100) * 0.36) * clamp(0.76 + efficiency * 0.26, 0.84, 1.05)
 
   const grossIncome = (rawTax + sanxiangYield + maritimeYield + commercialYield) * adminFactor
   const inflationDrag = 1 - state.fiscal.paperMoneyInflation * 0.003
   const leak = Math.round(grossIncome * corruption)
   const income = Math.max(8, Math.round(grossIncome * inflationDrag - leak))
 
-  // Quarterly expenses: armies + court administration + winter coat allowance
+  // Quarterly expenses: armies + court administration + winter coat allowance + active reforms - clan stipend cut savings
   let armyExpense = 0
   for (const aId of Object.keys(state.armies) as ArmyId[]) {
     armyExpense += state.armies[aId].quarterlyCost
   }
   const winterExtra = season === 'winter' ? 18 : 0
   const westernCost = state.fiscal.westernFirearmsActive ? 10 : 0
+  const activeReformCost = state.reforms ? getActiveReformQuarterlyCost(state) : 0
+  const clanStipendSaving = state.fiscal.clanStipendCutActive ? 12 : 0
   const baseAdmin = 22
-  const expense = Math.round(armyExpense + baseAdmin + winterExtra + westernCost)
+  const expense = Math.max(
+    20,
+    Math.round(armyExpense + baseAdmin + winterExtra + westernCost + activeReformCost - clanStipendSaving),
+  )
 
   return {
     income,
@@ -76,7 +111,13 @@ export function estimateQuarterlyFinance(state: GameState): {
 export function buildFallbackGazette(state: GameState, events: string[]): GazetteItem[] {
   const items: GazetteItem[] = []
 
-  if (state.fiscal.sanxiangLevel >= 2) {
+  // 1. 京师茶坊 (Canal famine / Sanxiang / Morale)
+  if ((state.grainCanalHealth ?? 70) < 45) {
+    items.push({
+      source: '京师茶坊',
+      text: `粮店门前排起长龙：江南漕船断绝数旬，京师米价一日三涨，坊间叹言“运河一断、京城饿殍”。`,
+    })
+  } else if (state.fiscal.sanxiangLevel >= 2) {
     items.push({
       source: '京师茶坊',
       text: `茶客私语：三饷加至第${state.fiscal.sanxiangLevel}重，京城米价又涨三成，不知何日是个头。`,
@@ -93,7 +134,19 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
     })
   }
 
-  if (state.chillingEffect >= 55) {
+  // 2. 江南清议 (High-resistance reforms / Chilling effect / Commercial tax)
+  const highResReform = state.reforms
+    ? REFORM_IDS.map((id) => state.reforms[id]).find(
+        (r) => r && (r.status === 'stalled' || (r.status === 'pushing' && r.resistance >= 65)),
+      )
+    : undefined
+
+  if (highResReform) {
+    items.push({
+      source: '江南清议',
+      text: `士林议论沸腾：「${highResReform.name}」触动盘根错节之利，各省缙绅联名递折抗议，地方官暗中敷衍塞责。`,
+    })
+  } else if (state.chillingEffect >= 55) {
     items.push({
       source: '江南清议',
       text: '士林私书相告：朝廷近日拿问频仍，入阁犹如登刀山，不如称病归乡保命。',
@@ -110,14 +163,32 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
     })
   }
 
+  // 3. 九边军谣 (Rebel city campaign / Supply cut / Arrears)
   const maxArrears = Math.max(
     state.armies.guanning.arrearsMonths,
     state.armies.qinjun.arrearsMonths,
   )
-  if (maxArrears >= 6) {
+  const cutArmy = Object.values(state.armies).find((a) => a.supplyStatus === 'cut')
+  if (state.rebelCampaign?.currentNode === 'beijing_gate') {
+    items.push({
+      source: '九边军谣',
+      text: '塘报火急：大顺贼军已抵京师城下，边镇勤王烽火彻夜不熄，人心惶惶！',
+    })
+  } else if (cutArmy) {
+    items.push({
+      source: '九边军谣',
+      text: `军中暗泣：${cutArmy.shortName}漕粮断绝、煮马革充饥，再无粮饷恐难御敌。`,
+    })
+  } else if (maxArrears >= 6) {
     items.push({
       source: '九边军谣',
       text: `边卒夜歌：“欠饷已逾${maxArrears}月寒，手里长枪换酒难；莫怪健儿心不定，谁家妻小不呼餐？”`,
+    })
+  } else if (state.rebelCampaign && state.rebelCampaign.nodesFallen.length >= 2) {
+    const nodeName = REBEL_NODE_LABELS[state.rebelCampaign.currentNode]
+    items.push({
+      source: '九边军谣',
+      text: `流寇锋芒已逼近${nodeName}，九边将士私议“中原若失，天下粮饷从何而来”。`,
     })
   } else if (events.length > 0) {
     items.push({
@@ -131,6 +202,19 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
     })
   }
 
+  // 4. 宫禁密闻 (Rival sabotage / Court memories)
+  if ((state.executionEfficiency ?? 0.85) < 0.72) {
+    items.push({
+      source: '宫禁密闻',
+      text: `内阁与六部暗中较劲，圣旨出宫往往层层拖延打折（当前政令通达率仅 ${Math.round((state.executionEfficiency ?? 0.7) * 100)}%）。`,
+    })
+  } else if (state.courtMemories && state.courtMemories.length > 0) {
+    items.push({
+      source: '宫禁密闻',
+      text: `朝臣私下犹窃议往事：「${state.courtMemories[0].summary.slice(0, 42)}」`,
+    })
+  }
+
   return items
 }
 
@@ -139,18 +223,37 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
  */
 export function resolveQuarter(baseState: GameState): GameState {
   const state = cloneGameState(baseState)
-  const diffMult = state.difficulty === 'hell' ? 1.22 : 1.0
+  const diffMult = state.difficulty === 'hell' ? 1.14 : 1.0
   const events: string[] = []
   const currentDateLabel = formatImperialDate(state.turn)
   const { season } = turnToDate(state.turn)
   const climate = getClimateForTurn(state.turn)
+
+  // 0. Refresh corruption & execution efficiency, warn on severe rival gridlock
+  state.fiscal.corruptionRate = computeCorruptionRate(state)
+  state.executionEfficiency = computeExecutionEfficiency(state)
+  if (state.executionEfficiency < 0.72) {
+    const rivalPairs = getActiveRivalConflicts(state)
+    if (rivalPairs.length > 0) {
+      const desc = rivalPairs
+        .slice(0, 2)
+        .map((p) => `${p.a.name}与${p.b.name}`)
+        .join('、')
+      events.push(
+        `【朝堂内耗】${desc}同朝倾轧，政令通达率跌至 ${Math.round(state.executionEfficiency * 100)}%，内外有司阳奉阴违！`,
+      )
+    } else {
+      events.push(
+        `【政令壅塞】朝野寒心、派系离心，政令通达率仅余 ${Math.round(state.executionEfficiency * 100)}%，赈灾催饷屡遭敷衍！`,
+      )
+    }
+  }
 
   // 1. Fiscal settlement
   const fin = estimateQuarterlyFinance(state)
   state.fiscal.lastQuarterIncome = fin.income
   state.fiscal.lastQuarterExpense = fin.expense
   state.fiscal.lastQuarterLeak = fin.leak
-  state.fiscal.corruptionRate = computeCorruptionRate(state)
 
   // Neitang small natural income from imperial estates
   state.fiscal.neitang = Math.round(state.fiscal.neitang + (season === 'autumn' ? 12 : 4))
@@ -172,7 +275,11 @@ export function resolveQuarter(baseState: GameState): GameState {
     const arrearsInc = shortfall >= 45 ? 3 : 2
     for (const aId of Object.keys(state.armies) as ArmyId[]) {
       state.armies[aId].arrearsMonths = clamp(state.armies[aId].arrearsMonths + arrearsInc, 0, 18)
-      state.armies[aId].morale = clamp(state.armies[aId].morale - (season === 'winter' ? 9 : 5), 0, 100)
+      state.armies[aId].morale = clamp(
+        state.armies[aId].morale - (season === 'winter' ? 9 : 5),
+        0,
+        100,
+      )
     }
     events.push(`太仓告罄，本季短缺银 ${Math.round(shortfall)} 万两，诸军再增欠饷 ${arrearsInc} 个月！`)
   }
@@ -185,14 +292,33 @@ export function resolveQuarter(baseState: GameState): GameState {
     state.fiscal.paperMoneyInflation = clamp(state.fiscal.paperMoneyInflation - 3, 0, 100)
   }
 
-  // 2. Little Ice Age disaster dynamics
-  const disasterHit = Math.round((climate.severity - 1) * 3.5 * diffMult)
+  // 2. Little Ice Age disaster dynamics (Western agricultural/sweet-potato reform cushions severity!)
+  const agriMitigation = state.fiscal.westernFirearmsActive ? 0.75 : 1.0
+  const disasterHit = Math.round((climate.severity - 1) * 3.5 * diffMult * agriMitigation)
   if (season === 'summer' || season === 'winter') {
     state.regions.central.disaster = clamp(state.regions.central.disaster + disasterHit, 0, 100)
-    state.regions.jingji.disaster = clamp(state.regions.jingji.disaster + Math.round(disasterHit * 0.65), 0, 100)
-    state.regions.liaodong.disaster = clamp(state.regions.liaodong.disaster + Math.round(disasterHit * 0.5), 0, 100)
+    state.regions.jingji.disaster = clamp(
+      state.regions.jingji.disaster + Math.round(disasterHit * 0.65),
+      0,
+      100,
+    )
+    state.regions.liaodong.disaster = clamp(
+      state.regions.liaodong.disaster + Math.round(disasterHit * 0.5),
+      0,
+      100,
+    )
     if (climate.severity >= 4) {
-      events.push(`小冰河严灾肆虐（${climate.label}），陕豫京畿灾荒加剧。`)
+      state.regions.jiangnan.disaster = clamp(
+        state.regions.jiangnan.disaster + Math.round(disasterHit * 0.45),
+        0,
+        100,
+      )
+      state.regions.nanjing.disaster = clamp(
+        state.regions.nanjing.disaster + Math.round(disasterHit * 0.35),
+        0,
+        100,
+      )
+      events.push(`小冰河严灾肆虐（${climate.label}），陕豫京畿灾荒加剧，连江南亦见旱蝗之象。`)
     }
   } else if (season === 'spring') {
     // Slight natural spring recovery if disaster isn't extreme
@@ -200,63 +326,22 @@ export function resolveQuarter(baseState: GameState): GameState {
     state.regions.nanjing.disaster = clamp(state.regions.nanjing.disaster - 4, 0, 100)
   }
 
-  // 3. Sanxiang & Famine -> Rebel conversion
-  const sanxiangAgitation = state.fiscal.sanxiangLevel * 2.2
-  const famineConversion = Math.max(0, (state.regions.central.disaster - 38) * 0.14)
-  const rebelCommanderId = state.offices.rebel_commander
-  const rebelCmdBonus =
-    rebelCommanderId && state.ministers[rebelCommanderId]
-      ? (state.ministers[rebelCommanderId].ability - 50) * 0.06
-      : -2
-
-  const rebelDelta = Math.round((sanxiangAgitation + famineConversion - rebelCmdBonus - (state.armies.qinjun.strength > 65 ? 2 : 0)) * diffMult)
-  if (rebelDelta > 0) {
-    state.rebelStrength = clamp(state.rebelStrength + rebelDelta, 0, 100)
-    state.regions.central.rebelPresence = clamp(state.regions.central.rebelPresence + rebelDelta, 0, 100)
-  } else {
-    state.rebelStrength = clamp(state.rebelStrength + rebelDelta, 0, 100)
+  // 3. Multi-stage Imperial Reforms quarterly resolution
+  if (state.reforms) {
+    tickReformsQuarterly(state, events)
   }
 
-  if (state.rebelStrength >= 60) {
-    const loss = Math.round((state.rebelStrength - 50) * 0.16 * diffMult)
-    state.regions.central.control = clamp(state.regions.central.control - loss, 0, 100)
-    if (state.rebelStrength >= 78) {
-      state.regions.jingji.control = clamp(state.regions.jingji.control - Math.round(loss * 0.7), 0, 100)
-      events.push('流寇势如燎原，中原州县望风瓦解，京畿震动！')
-    }
-  }
+  // 4. Two-Front Warfare, Cross-Region Redeployment, Grand Canal & 6-City Rebel Campaign
+  resolveWarfareAndLogistics(state, diffMult, season, events)
 
-  // 4. Jurchen / Qing pressure & Autumn raids
-  const liaodongCmdId = state.offices.liaodong_commander
-  const liaodongCmdBonus =
-    liaodongCmdId && state.ministers[liaodongCmdId]
-      ? (state.ministers[liaodongCmdId].ability - 50) * 0.07
-      : -2.5
-  const peaceOffset = state.secretPeaceActive ? -4 : 0
-  const autumnSurge = season === 'autumn' ? 5 : 2
-  const qingDelta = Math.round((autumnSurge + peaceOffset - liaodongCmdBonus) * diffMult)
-  state.qingPressure = clamp(state.qingPressure + qingDelta, 0, 100)
-  state.regions.liaodong.qingThreat = state.qingPressure
-
-  if (season === 'autumn' && state.qingPressure >= 68 && state.armies.guanning.strength < 65 && !state.secretPeaceActive) {
-    // 破墙入寇!
-    const raidDamage = Math.round((state.qingPressure - 55) * 0.35 * diffMult)
-    state.regions.jingji.control = clamp(state.regions.jingji.control - raidDamage, 0, 100)
-    state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - 18))
-    state.emperor.prestige = clamp(state.emperor.prestige - 6, 0, 100)
-    state.emperor.suspicion = clamp(state.emperor.suspicion + 6, 0, 100)
-    events.push(`建奴秋高马肥破长城口入寇京畿！京郊惨遭劫掠，控制度骤降 ${raidDamage} 点！`)
-  } else if (state.qingPressure >= 75) {
-    state.regions.liaodong.control = clamp(state.regions.liaodong.control - Math.round(5 * diffMult), 0, 100)
-  }
-
-  // 5. Army Mutiny / Defection checks (amplified in winter!)
+  // 5. Army Mutiny / Defection checks (amplified in winter & when supply is cut!)
   for (const aId of Object.keys(state.armies) as ArmyId[]) {
     const army = state.armies[aId]
     const winterRisk = season === 'winter' ? 2 : 1
-    if (army.arrearsMonths >= 7) {
-      army.loyalty = clamp(army.loyalty - 5 * winterRisk, 0, 100)
-      army.strength = clamp(army.strength - 4 * winterRisk, 5, 100)
+    const supplyRisk = army.supplyStatus === 'cut' ? 2 : 0
+    if (army.arrearsMonths >= 7 || army.supplyStatus === 'cut') {
+      army.loyalty = clamp(army.loyalty - (5 * winterRisk + supplyRisk * 2), 0, 100)
+      army.strength = clamp(army.strength - (4 * winterRisk + supplyRisk), 5, 100)
       if (army.arrearsMonths >= 10 || army.loyalty <= 25) {
         state.peopleMorale = clamp(state.peopleMorale - 6, 0, 100)
         state.emperor.prestige = clamp(state.emperor.prestige - 5, 0, 100)
@@ -265,7 +350,7 @@ export function resolveQuarter(baseState: GameState): GameState {
           events.push(`${army.name}欠饷已达 ${army.arrearsMonths} 月，前锋哗变降清，辽东告急！`)
         } else {
           state.rebelStrength = clamp(state.rebelStrength + 8, 0, 100)
-          events.push(`${army.name}长期欠饷引发哗变，部分士卒倒戈投贼！`)
+          events.push(`${army.name}长期欠饷断粮引发哗变，部分士卒倒戈投贼！`)
         }
         army.arrearsMonths = Math.max(4, army.arrearsMonths - 4)
       }
@@ -285,6 +370,14 @@ export function resolveQuarter(baseState: GameState): GameState {
       state.emperor.prestige = clamp(state.emperor.prestige - 8, 0, 100)
       state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 12, 0, 100)
       events.push('关外秘密议和风声走漏，科道言官痛哭弹劾，清议沸腾！')
+      const leakInvolved: string[] = ['donglin']
+      if (state.offices.war) leakInvolved.push(state.offices.war)
+      appendCourtMemory(state, {
+        kind: 'secret_peace',
+        involvedIds: leakInvolved,
+        summary: '关外秘密议和风声外泄，科道言官群起痛斥卖国，君臣彼此猜忌日深。',
+        weight: 8,
+      })
     }
   }
 
@@ -315,6 +408,10 @@ export function resolveQuarter(baseState: GameState): GameState {
     }
   }
 
+  // Recompute derived rates after settlement mutations
+  state.fiscal.corruptionRate = computeCorruptionRate(state)
+  state.executionEfficiency = computeExecutionEfficiency(state)
+
   // 9. Build quarter summary & fallback gazette
   const gazette = buildFallbackGazette(state, events)
   const summary: QuarterSummary = {
@@ -332,7 +429,12 @@ export function resolveQuarter(baseState: GameState): GameState {
 
   // Record major settlement events in chronicle
   for (const ev of events) {
-    const evCategory: 'fiscal' | 'military' = ev.includes('太仓') ? 'fiscal' : 'military'
+    const evCategory: ChronicleEntry['category'] =
+      ev.includes('变法') || ev.includes('罢市') || ev.includes('哭庙')
+        ? 'reform'
+        : ev.includes('太仓') || ev.includes('漕运')
+          ? 'fiscal'
+          : 'military'
     state.chronicle = [
       {
         id: `qev_${state.turn}_${Math.random().toString(36).slice(2, 7)}`,

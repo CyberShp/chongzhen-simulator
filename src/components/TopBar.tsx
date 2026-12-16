@@ -1,14 +1,17 @@
 import {
   Activity,
+  BookMarked,
   Coins,
   Cpu,
   Crown,
   Flame,
+  Gauge,
   Heart,
   Home,
   ScrollText,
   Sparkles,
   Vault,
+  Waves,
 } from 'lucide-react'
 import { isAIConfigured } from '../ai/client'
 import { formatImperialDate, getClimateForTurn } from '../engine/dateUtils'
@@ -19,11 +22,14 @@ export function TopBar() {
   const aiConfig = useGameStore((s) => s.aiConfig)
   const setShowAISettings = useGameStore((s) => s.setShowAISettings)
   const setShowChronicle = useGameStore((s) => s.setShowChronicle)
+  const setShowCodex = useGameStore((s) => s.setShowCodex)
   const returnToTitle = useGameStore((s) => s.returnToTitle)
 
   const dateLabel = formatImperialDate(game.turn)
   const climate = getClimateForTurn(game.turn)
   const aiReady = isAIConfigured(aiConfig)
+  const canalHealth = game.grainCanalHealth ?? 70
+  const efficiencyPct = Math.round((game.executionEfficiency ?? 0.85) * 100)
 
   return (
     <header className="top-bar">
@@ -115,6 +121,30 @@ export function TopBar() {
           </div>
         </div>
 
+        <div
+          id="metric-grain-canal"
+          className={`metric-chip ${canalHealth < 45 ? 'danger' : ''}`}
+          title="江南大运河漕运命脉：< 45 将导致秋赋缩水与北方驻军吃紧，< 25 则断粮饥荒"
+        >
+          <Waves size={14} color={canalHealth < 45 ? '#f06e63' : '#74b8c4'} />
+          <div>
+            <div className="metric-chip-label">漕运命脉</div>
+            <div className="metric-chip-value">{canalHealth}</div>
+          </div>
+        </div>
+
+        <div
+          id="metric-execution-efficiency"
+          className={`metric-chip ${efficiencyPct < 72 ? 'danger' : ''}`}
+          title="朝堂政令通达率：受首辅能忠、派系不满、寒心与政敌内耗影响；< 72% 将触发阳奉阴违折损"
+        >
+          <Gauge size={14} color={efficiencyPct < 72 ? '#f06e63' : '#d6b46c'} />
+          <div>
+            <div className="metric-chip-label">政令通达</div>
+            <div className="metric-chip-value">{efficiencyPct}%</div>
+          </div>
+        </div>
+
         <div className="metric-chip" title="本季剩余勤政行动点（用于政令、人事、召对与调度）">
           <Sparkles size={14} color="#f2d68d" />
           <div>
@@ -127,6 +157,17 @@ export function TopBar() {
       </div>
 
       <div className="top-controls">
+        <button
+          id="btn-open-codex"
+          type="button"
+          className="btn btn-ghost-dark"
+          onClick={() => setShowCodex(true)}
+          title="大明图鉴：十重终局、三十名臣录与功过勋章"
+        >
+          <BookMarked size={14} />
+          图鉴
+        </button>
+
         <button
           id="btn-open-chronicle"
           type="button"

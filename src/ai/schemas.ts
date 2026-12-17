@@ -205,6 +205,21 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     type: z.literal('ADJUST_ZHANG_THREAT'),
     delta: z.number().min(-30).max(30),
   }),
+  z.object({
+    type: z.literal('RESOLVE_REFORM_CRISIS'),
+    reform: ReformIdSchema,
+    mode: z.enum(['crackdown', 'concede', 'audit_escort']),
+  }),
+  z.object({
+    type: z.literal('FORTIFY_REGION'),
+    region: RegionIdSchema,
+    tier: ActionTierSchema,
+  }),
+  z.object({
+    type: z.literal('DRILL_ARMY'),
+    army: ArmyIdSchema,
+    tier: ActionTierSchema,
+  }),
 ])
 
 export const RescriptJudgmentSchema = z.object({

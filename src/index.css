@@ -5567,6 +5567,764 @@ select {
   line-height: 1.45;
 }
 
+/* ============================================================
+   Phase 4B: Reforms Sponsor, Tier Switcher, Crisis & Ledger
+   ============================================================ */
+.reform-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reform-tier-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(18, 13, 10, 0.85);
+  border: 1px solid rgba(200, 154, 75, 0.28);
+}
+
+.reform-tier-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.reform-tier-btn:hover {
+  color: var(--gold-pale);
+}
+
+.reform-tier-btn.active {
+  background: rgba(184, 132, 46, 0.36);
+  color: var(--gold-pale);
+  box-shadow: inset 0 0 0 1px rgba(224, 180, 102, 0.5);
+}
+
+.reform-row.has-crisis {
+  border-color: rgba(226, 78, 64, 0.82);
+  box-shadow: 0 0 0 1px rgba(226, 78, 64, 0.26);
+}
+
+.reform-sponsor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  margin: 4px 0 6px;
+  border-radius: 4px;
+  background: rgba(16, 12, 10, 0.65);
+  border: 1px solid rgba(200, 154, 75, 0.18);
+  font-size: 0.72rem;
+}
+
+.reform-sponsor-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-secondary);
+}
+
+.reform-sponsor-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.reform-sponsor-badge.tone-positive {
+  background: rgba(34, 122, 88, 0.28);
+  color: #93ecc7;
+  border: 1px solid rgba(92, 206, 160, 0.4);
+}
+
+.reform-sponsor-badge.tone-neutral {
+  background: rgba(154, 132, 98, 0.2);
+  color: var(--ink-secondary);
+  border: 1px solid rgba(200, 154, 75, 0.24);
+}
+
+.reform-sponsor-badge.tone-negative {
+  background: rgba(176, 44, 34, 0.28);
+  color: #f8b0a6;
+  border: 1px solid rgba(236, 98, 84, 0.42);
+}
+
+.reform-crisis-box {
+  margin: 8px 0;
+  padding: 9px 10px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(64, 18, 16, 0.9), rgba(38, 13, 12, 0.94));
+  border: 1px solid rgba(232, 88, 72, 0.68);
+}
+
+.reform-crisis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.reform-crisis-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-serif);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #ffc1b8;
+}
+
+.reform-crisis-turn {
+  font-size: 0.69rem;
+  color: #e6a49a;
+}
+
+.reform-crisis-summary {
+  margin: 0 0 8px;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: #f4d6ce;
+}
+
+.reform-crisis-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.reform-crisis-btn {
+  padding: 6px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(224, 178, 108, 0.35);
+  background: rgba(24, 16, 14, 0.88);
+  color: var(--ink-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.reform-crisis-btn:hover:not(:disabled) {
+  background: rgba(168, 44, 34, 0.36);
+  border-color: rgba(240, 152, 92, 0.72);
+}
+
+.reform-crisis-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.reform-crisis-btn-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--gold-pale);
+}
+
+.reform-crisis-btn-meta {
+  font-size: 0.65rem;
+  line-height: 1.3;
+  color: var(--ink-muted);
+}
+
+.reform-enacted-ledger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  margin-bottom: 7px;
+  border-radius: 4px;
+  background: rgba(26, 86, 62, 0.22);
+  border-left: 3px solid #4ec698;
+  color: #b4f2d8;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.reform-enacted-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reform-enacted-res {
+  margin-left: auto;
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+/* ============================================================
+   Phase 4B: Battle Pre-Launch Sandbox & Military Polish
+   ============================================================ */
+.battle-preview-sandbox {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(20, 15, 12, 0.92);
+  border: 1.5px solid rgba(212, 168, 92, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.battle-preview-sandbox.tier-decisive_victory {
+  border-color: rgba(86, 206, 158, 0.65);
+}
+
+.battle-preview-sandbox.tier-marginal_victory {
+  border-color: rgba(218, 178, 86, 0.62);
+}
+
+.battle-preview-sandbox.tier-stalemate {
+  border-color: rgba(224, 138, 62, 0.62);
+}
+
+.battle-preview-sandbox.tier-defeat {
+  border-color: rgba(226, 74, 62, 0.76);
+}
+
+.battle-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.battle-preview-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.battle-preview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-serif);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--gold-pale);
+}
+
+.battle-tier-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.battle-tier-badge.tier-decisive_victory {
+  background: rgba(34, 128, 92, 0.34);
+  border-color: rgba(96, 224, 172, 0.55);
+  color: #a6f4d4;
+}
+
+.battle-tier-badge.tier-marginal_victory {
+  background: rgba(176, 132, 42, 0.32);
+  border-color: rgba(232, 192, 102, 0.52);
+  color: #f6dc9c;
+}
+
+.battle-tier-badge.tier-stalemate {
+  background: rgba(182, 104, 34, 0.32);
+  border-color: rgba(236, 152, 74, 0.52);
+  color: #f8cca0;
+}
+
+.battle-tier-badge.tier-defeat {
+  background: rgba(178, 36, 28, 0.42);
+  border-color: rgba(242, 102, 88, 0.62);
+  color: #ffc2ba;
+}
+
+.battle-preview-scores {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.battle-score-ming {
+  color: #8ceac4;
+  font-weight: 800;
+}
+
+.battle-score-vs {
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+}
+
+.battle-score-enemy {
+  color: #f4958a;
+  font-weight: 800;
+}
+
+.battle-preview-margin {
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.battle-preview-margin.tone-positive {
+  background: rgba(36, 128, 92, 0.28);
+  color: #96ecc8;
+}
+
+.battle-preview-margin.tone-negative {
+  background: rgba(178, 42, 34, 0.32);
+  color: #f8aea5;
+}
+
+.battle-preview-margin.tone-neutral {
+  background: rgba(182, 134, 42, 0.24);
+  color: #efd08c;
+}
+
+.battle-compare-bar {
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(200, 154, 75, 0.25);
+}
+
+.battle-compare-ming {
+  height: 100%;
+  background: linear-gradient(90deg, #2d9970, #5fd6a8);
+  transition: width 0.2s ease;
+}
+
+.battle-compare-enemy {
+  height: 100%;
+  background: linear-gradient(90deg, #b83228, #e86254);
+  transition: width 0.2s ease;
+}
+
+.battle-breakdown-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.battle-breakdown-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.71rem;
+  background: rgba(30, 23, 18, 0.9);
+  border: 1px solid rgba(200, 154, 75, 0.2);
+}
+
+.battle-breakdown-chip.tone-positive {
+  border-color: rgba(88, 198, 152, 0.42);
+  color: #a8f0d2;
+}
+
+.battle-breakdown-chip.tone-negative {
+  border-color: rgba(232, 92, 78, 0.5);
+  background: rgba(128, 26, 22, 0.28);
+  color: #ffb8b0;
+}
+
+.battle-breakdown-chip.tone-neutral {
+  color: var(--ink-secondary);
+}
+
+.battle-chip-label {
+  opacity: 0.9;
+}
+
+.battle-chip-value {
+  font-weight: 800;
+}
+
+.battle-preview-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 4px;
+  background: rgba(164, 34, 26, 0.2);
+  border-left: 3px solid #df5246;
+}
+
+.battle-preview-warning-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: #ffc2ba;
+  line-height: 1.4;
+}
+
+.army-action-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ext-milestone-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.ext-milestone-chip {
+  font-size: 0.66rem;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(25, 19, 15, 0.84);
+  border: 1px solid rgba(200, 154, 75, 0.22);
+  color: var(--ink-muted);
+}
+
+.ext-milestone-chip.reached {
+  background: rgba(34, 118, 86, 0.3);
+  border-color: rgba(94, 214, 166, 0.55);
+  color: #a6f2d4;
+  font-weight: 700;
+}
+
+.ext-milestone-chip.info {
+  border-color: rgba(212, 169, 92, 0.34);
+  color: var(--gold-pale);
+}
+
+.ext-milestone-chip.danger {
+  border-color: rgba(226, 86, 72, 0.34);
+  color: #d9a098;
+}
+
+.ext-milestone-chip.danger.reached {
+  background: rgba(176, 36, 28, 0.44);
+  border-color: rgba(242, 106, 92, 0.72);
+  color: #ffc8c0;
+  font-weight: 700;
+}
+
+/* ============================================================
+   Phase 4B: Strategy Map Hover Tactical Card & Battle Beacons
+   ============================================================ */
+.map-rebel-hotspot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-rebel-hotspot-ring {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  transition: border-color 0.14s ease, transform 0.14s ease, background 0.14s ease;
+}
+
+.map-rebel-hotspot:hover .map-rebel-hotspot-ring,
+.map-rebel-hotspot.hovered .map-rebel-hotspot-ring {
+  border-color: rgba(255, 178, 128, 0.85);
+  background: rgba(230, 90, 60, 0.24);
+  transform: scale(1.22);
+}
+
+.map-city-pin.has-battle {
+  border-color: rgba(242, 96, 80, 0.88);
+  box-shadow: 0 0 0 2px rgba(242, 96, 80, 0.3), 0 8px 20px rgba(0, 0, 0, 0.65);
+}
+
+.map-battle-beacon {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 26px));
+  pointer-events: auto;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 168, 150, 0.82);
+  background: linear-gradient(180deg, rgba(182, 34, 24, 0.96), rgba(126, 20, 16, 0.96));
+  color: #fff6ee;
+  font-size: 0.71rem;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0 14px rgba(226, 62, 48, 0.58), 0 4px 12px rgba(0, 0, 0, 0.6);
+  transition: transform 0.12s ease, filter 0.14s ease;
+}
+
+.map-battle-beacon:hover {
+  transform: translate(-50%, calc(-100% - 28px)) scale(1.04);
+  filter: brightness(1.1);
+}
+
+.map-battle-beacon.low-ap {
+  background: linear-gradient(180deg, rgba(128, 66, 26, 0.95), rgba(86, 42, 18, 0.95));
+  border-color: rgba(240, 194, 114, 0.7);
+}
+
+.map-battle-beacon-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd18a;
+  box-shadow: 0 0 8px #ffd18a;
+}
+
+.map-battle-beacon-label {
+  letter-spacing: 0.03em;
+}
+
+.map-battle-beacon-extra {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.38);
+  font-size: 0.64rem;
+}
+
+.map-hover-card {
+  position: absolute;
+  left: 88px;
+  bottom: 64px;
+  width: 318px;
+  z-index: 14;
+  pointer-events: none;
+  padding: 11px 13px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(28, 22, 17, 0.96) 0%, rgba(16, 12, 10, 0.97) 100%);
+  border: 1.5px solid rgba(216, 172, 96, 0.56);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.78);
+  color: var(--ink-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.map-hover-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map-hover-title-group {
+  min-width: 0;
+}
+
+.map-hover-kicker {
+  font-size: 0.67rem;
+  color: var(--gold-bright);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.map-hover-title {
+  font-family: var(--font-serif);
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--gold-pale);
+}
+
+.map-hover-pill {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.map-hover-pill.tone-stable {
+  background: rgba(34, 124, 88, 0.3);
+  border-color: rgba(94, 214, 166, 0.5);
+  color: #a4f2d2;
+}
+
+.map-hover-pill.tone-strained,
+.map-hover-pill.tone-gold {
+  background: rgba(176, 128, 36, 0.3);
+  border-color: rgba(234, 188, 94, 0.52);
+  color: #f6dc9c;
+}
+
+.map-hover-pill.tone-critical {
+  background: rgba(176, 36, 28, 0.38);
+  border-color: rgba(242, 102, 88, 0.62);
+  color: #ffc2ba;
+}
+
+.map-hover-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(12, 9, 7, 0.72);
+  border: 1px solid rgba(200, 154, 75, 0.16);
+}
+
+.map-hover-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.map-hover-metric-label {
+  font-size: 0.66rem;
+  color: var(--ink-muted);
+}
+
+.map-hover-metric-value {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.map-hover-metric-value.tone-stable {
+  color: #8eeac4;
+}
+
+.map-hover-metric-value.tone-strained,
+.map-hover-metric-value.tone-gold {
+  color: #f2cf84;
+}
+
+.map-hover-metric-value.tone-critical {
+  color: #f69488;
+}
+
+.map-hover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.74rem;
+}
+
+.map-hover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-secondary);
+}
+
+.map-hover-armies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.map-hover-chip {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(34, 27, 21, 0.92);
+  border: 1px solid rgba(200, 154, 75, 0.26);
+  color: var(--gold-pale);
+  font-size: 0.69rem;
+}
+
+.map-hover-inbound {
+  font-size: 0.71rem;
+  color: #93ecc7;
+}
+
+.map-hover-outbound {
+  font-size: 0.71rem;
+  color: #f0c97e;
+}
+
+.map-hover-battle-alert {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(164, 34, 26, 0.26);
+  border: 1px solid rgba(238, 98, 84, 0.56);
+}
+
+.map-hover-battle-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #ffc2ba;
+}
+
+.map-hover-battle-sub {
+  font-size: 0.69rem;
+  color: #eab4ac;
+  margin-top: 2px;
+}
+
+.map-hover-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-hover-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.71rem;
+  color: var(--ink-secondary);
+}
+
+.map-hover-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.map-hover-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #d84b3e, #f29456);
+}
+
+.map-hover-desc {
+  margin: 0;
+  font-size: 0.73rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.map-hover-footer {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  border-top: 1px dashed rgba(200, 154, 75, 0.22);
+  padding-top: 5px;
+}
+
 @media (max-width: 960px) {
   .scenario-grid,
   .battle-supervisor-row,

@@ -9,7 +9,28 @@ import type {
   Minister,
   RegionId,
 } from './types'
-import { computeRegionGarrisonPower, pushBackRebelCampaign, REGION_LABELS } from './warfare'
+import {
+  computeRegionGarrisonPower,
+  getStationedArmies,
+  pushBackRebelCampaign,
+  REGION_LABELS,
+} from './warfare'
+
+export interface BattlePowerBreakdownItem {
+  label: string
+  value: number
+  tone: 'positive' | 'negative' | 'neutral'
+}
+
+export interface BattlePowerPreview {
+  mingPower: number
+  enemyPower: number
+  margin: number
+  expectedTier: BattleOutcome['victoryTier']
+  expectedLabel: string
+  items: BattlePowerBreakdownItem[]
+  warnings: string[]
+}
 
 export interface BattleTemplate {
   id: BattleId
@@ -124,6 +145,263 @@ export const TACTIC_METADATA: Record<
   },
 }
 
+const EXPECTED_TIER_LABELS: Record<BattleOutcome['victoryTier'], string> = {
+  decisive_victory: '大捷预期',
+  marginal_victory: '苦战可胜',
+  stalemate: '鏖战相持',
+  defeat: '败绩高危',
+}
+
+interface BattleCombatCalculation {
+  commander: Minister | undefined
+  commanderName: string
+  directGarrison: number
+  fallbackReserve: number
+  baseForce: number
+  cmdBonus: number
+  firearmsBonus: number
+  koreaBonus: number
+  canalSupplyMod: number
+  eunuchFriction: number
+  tacticMod: number
+  blitzRisk: number
+  mingPower: number
+  enemyPower: number
+  margin: number
+  victoryTier: BattleOutcome['victoryTier']
+}
+
+function computeBattleCombatPower(
+  state: GameState,
+  battle: ActiveBattle,
+  options: {
+    commanderId: string | null
+    tactic: BattleTactic
+    eunuchSupervised: boolean
+  },
+): BattleCombatCalculation {
+  const commander: Minister | undefined = options.commanderId
+    ? state.ministers[options.commanderId]
+    : undefined
+  const commanderName = commander ? commander.name : '御前临时督阵诸将'
+
+  // 1. Compute Ming combat power in theater (plus adjacent reserve bonus if capital defense)
+  const directGarrison = computeRegionGarrisonPower(state, battle.theater)
+  const fallbackReserve =
+    battle.theater === 'jingji'
+      ? Math.round(computeRegionGarrisonPower(state, 'liaodong') * 0.22)
+      : Math.round(computeRegionGarrisonPower(state, 'jingji') * 0.18)
+  const baseForce = Math.max(24, directGarrison + fallbackReserve)
+
+  const cmdAbility = commander ? commander.ability : 55
+  const cmdLoyalty = commander ? commander.loyalty : 60
+  const cmdBonus = Math.round((cmdAbility - 50) * 0.45 + (cmdLoyalty - 50) * 0.15)
+
+  // Western firearms & Macau guns boost (amplified 1.65x under fortify!)
+  const macauFactor = (state.externalPowers?.macauGuns ?? 20) * 0.12
+  const firearmsBase = state.westernTech * 0.22 + macauFactor
+  const firearmsBonus = Math.round(
+    options.tactic === 'fortify' ? firearmsBase * 1.65 : firearmsBase,
+  )
+
+  // External geopolitical support
+  const koreaBonus =
+    battle.enemyType === 'qing' ? Math.round((state.externalPowers?.koreaPidao ?? 30) * 0.12) : 0
+  const canalSupplyMod =
+    (state.grainCanalHealth ?? 70) < 35 ? -10 : (state.grainCanalHealth ?? 70) < 50 ? -4 : 4
+
+  // Eunuch supervisor trade-off: prevents betrayal & trims suspicion, but causes -11 command friction!
+  const eunuchFriction = options.eunuchSupervised ? -11 : 0
+
+  // Tactic deterministic modifier + slight campaign swing
+  const tacticMod =
+    options.tactic === 'fortify' ? 5 : options.tactic === 'encircle' ? 7 : 12
+  const blitzRisk =
+    options.tactic === 'blitz' && (options.eunuchSupervised || canalSupplyMod < 0) ? -14 : 0
+
+  const mingPower = clamp(
+    Math.round(
+      baseForce +
+        cmdBonus +
+        firearmsBonus +
+        koreaBonus +
+        canalSupplyMod +
+        eunuchFriction +
+        tacticMod +
+        blitzRisk,
+    ),
+    18,
+    160,
+  )
+  const enemyPower = battle.enemyStrength
+  const margin = mingPower - enemyPower
+
+  let victoryTier: BattleOutcome['victoryTier']
+  if (margin >= 16) {
+    victoryTier = 'decisive_victory'
+  } else if (margin >= 2) {
+    victoryTier = 'marginal_victory'
+  } else if (margin >= -12) {
+    victoryTier = 'stalemate'
+  } else {
+    victoryTier = 'defeat'
+  }
+
+  return {
+    commander,
+    commanderName,
+    directGarrison,
+    fallbackReserve,
+    baseForce,
+    cmdBonus,
+    firearmsBonus,
+    koreaBonus,
+    canalSupplyMod,
+    eunuchFriction,
+    tacticMod,
+    blitzRisk,
+    mingPower,
+    enemyPower,
+    margin,
+    victoryTier,
+  }
+}
+
+/**
+ * Pure pre-battle tactical sandbox preview whose numbers match resolveDecisiveBattle 100%.
+ */
+export function previewDecisiveBattle(
+  state: GameState,
+  battle: ActiveBattle,
+  options: { commanderId: string | null; tactic: BattleTactic; eunuchSupervised: boolean },
+): BattlePowerPreview {
+  const calc = computeBattleCombatPower(state, battle, options)
+
+  const items: BattlePowerBreakdownItem[] = [
+    {
+      label: '本区驻军战力',
+      value: calc.directGarrison,
+      tone: calc.directGarrison > 0 ? 'positive' : 'negative',
+    },
+  ]
+
+  if (calc.fallbackReserve > 0) {
+    items.push({
+      label: '邻区援军增援',
+      value: calc.fallbackReserve,
+      tone: 'positive',
+    })
+  }
+
+  const baseFloorBonus = calc.baseForce - (calc.directGarrison + calc.fallbackReserve)
+  if (baseFloorBonus > 0) {
+    items.push({
+      label: '城防乡勇保底',
+      value: baseFloorBonus,
+      tone: 'neutral',
+    })
+  }
+
+  items.push({
+    label: `主将统御（${calc.commanderName}）`,
+    value: calc.cmdBonus,
+    tone: calc.cmdBonus > 0 ? 'positive' : calc.cmdBonus < 0 ? 'negative' : 'neutral',
+  })
+
+  items.push({
+    label: options.tactic === 'fortify' ? '红夷火器与澳门炮（×1.65）' : '红夷火器与澳门炮',
+    value: calc.firearmsBonus,
+    tone: calc.firearmsBonus > 0 ? 'positive' : 'neutral',
+  })
+
+  if (battle.enemyType === 'qing') {
+    items.push({
+      label: '皮岛朝鲜牵制',
+      value: calc.koreaBonus,
+      tone: calc.koreaBonus > 0 ? 'positive' : 'neutral',
+    })
+  }
+
+  items.push({
+    label: '大运河补给修正',
+    value: calc.canalSupplyMod,
+    tone: calc.canalSupplyMod > 0 ? 'positive' : calc.canalSupplyMod < 0 ? 'negative' : 'neutral',
+  })
+
+  if (options.eunuchSupervised) {
+    items.push({
+      label: '太监监军掣肘',
+      value: calc.eunuchFriction,
+      tone: 'negative',
+    })
+  }
+
+  const tacticLabel = TACTIC_METADATA[options.tactic].label
+  items.push({
+    label: `战法修正（${tacticLabel}）`,
+    value: calc.tacticMod,
+    tone: calc.tacticMod > 0 ? 'positive' : calc.tacticMod < 0 ? 'negative' : 'neutral',
+  })
+
+  if (calc.blitzRisk < 0) {
+    items.push({
+      label: '孤注突击补给/监军风险',
+      value: calc.blitzRisk,
+      tone: 'negative',
+    })
+  }
+
+  const warnings: string[] = []
+  const canalHealth = state.grainCanalHealth ?? 70
+  const stationedInTheater = getStationedArmies(state, battle.theater)
+
+  if (calc.directGarrison === 0) {
+    warnings.push(
+      `${REGION_LABELS[battle.theater]}当前无主力兵团驻防（或正在调防途中），仅靠乡勇与邻区援军勉力应战！`,
+    )
+  } else if (calc.directGarrison < 25) {
+    warnings.push(
+      `${REGION_LABELS[battle.theater]}驻军薄弱（有效战力仅 ${calc.directGarrison}），宜先整训募兵或调兵增援。`,
+    )
+  }
+
+  if (canalHealth < 35) {
+    warnings.push(`大运河漕运濒临断绝（${canalHealth}/100），前线断粮致使战力重挫（-10）！`)
+  } else if (canalHealth < 50) {
+    warnings.push(`大运河漕运吃紧（${canalHealth}/100），补给受阻（战力 -4）。`)
+  } else if (stationedInTheater.some((a) => a.supplyStatus === 'cut')) {
+    warnings.push('本区驻军补给断绝，单军有效战力折损 35%！')
+  }
+
+  if (stationedInTheater.some((a) => a.arrearsMonths >= 8)) {
+    warnings.push('本区驻军欠饷已逾 8 月，军心浮动折损驻防战力，宜先补发军饷。')
+  }
+
+  if (calc.blitzRisk < 0) {
+    if (options.eunuchSupervised && calc.canalSupplyMod < 0) {
+      warnings.push('孤注突击同时遭遇太监监军掣肘与漕运补给不足，极易折兵崩盘（额外 -14）！')
+    } else if (options.eunuchSupervised) {
+      warnings.push('太监监军下强行孤注突击将触发掣肘惩罚（额外 -14），建议撤去监军或改用稳守！')
+    } else {
+      warnings.push('漕运补给不足下强行孤注突击将触发断粮溃散惩罚（额外 -14），建议改用稳守或合围！')
+    }
+  }
+
+  if (!calc.commander) {
+    warnings.push('未钦点挂帅名将，临时督阵难以发挥精锐战力。')
+  }
+
+  return {
+    mingPower: calc.mingPower,
+    enemyPower: calc.enemyPower,
+    margin: calc.margin,
+    expectedTier: calc.victoryTier,
+    expectedLabel: EXPECTED_TIER_LABELS[calc.victoryTier],
+    items,
+    warnings,
+  }
+}
+
 function collectCandidateCommanders(state: GameState, tpl: BattleTemplate): string[] {
   const candidates: string[] = []
   const pushIfAlive = (id: string | null | undefined) => {
@@ -228,65 +506,14 @@ export function resolveDecisiveBattle(
   },
 ): { state: GameState; outcome: BattleOutcome } {
   const state = cloneGameState(baseState)
-  const commander: Minister | undefined = options.commanderId
-    ? state.ministers[options.commanderId]
-    : undefined
-  const commanderName = commander ? commander.name : '御前临时督阵诸将'
-
-  // 1. Compute Ming combat power in theater (plus adjacent reserve bonus if capital defense)
-  const directGarrison = computeRegionGarrisonPower(state, battle.theater)
-  const fallbackReserve =
-    battle.theater === 'jingji'
-      ? Math.round(computeRegionGarrisonPower(state, 'liaodong') * 0.22)
-      : Math.round(computeRegionGarrisonPower(state, 'jingji') * 0.18)
-  const baseForce = Math.max(24, directGarrison + fallbackReserve)
-
-  const cmdAbility = commander ? commander.ability : 55
-  const cmdLoyalty = commander ? commander.loyalty : 60
-  const cmdBonus = Math.round((cmdAbility - 50) * 0.45 + (cmdLoyalty - 50) * 0.15)
-
-  // Western firearms & Macau guns boost (doubled under fortify!)
-  const macauFactor = (state.externalPowers?.macauGuns ?? 20) * 0.12
-  const firearmsBase = state.westernTech * 0.22 + macauFactor
-  const firearmsBonus = Math.round(
-    options.tactic === 'fortify' ? firearmsBase * 1.65 : firearmsBase,
-  )
-
-  // External geopolitical support
-  const koreaBonus =
-    battle.enemyType === 'qing' ? Math.round((state.externalPowers?.koreaPidao ?? 30) * 0.12) : 0
-  const canalSupplyMod =
-    (state.grainCanalHealth ?? 70) < 35 ? -10 : (state.grainCanalHealth ?? 70) < 50 ? -4 : 4
-
-  // Eunuch supervisor trade-off: prevents betrayal & trims suspicion, but causes -12% command friction!
-  const eunuchFriction = options.eunuchSupervised ? -11 : 0
-
-  // Tactic deterministic modifier + slight campaign swing
-  const tacticMod =
-    options.tactic === 'fortify' ? 5 : options.tactic === 'encircle' ? 7 : 12
-  const blitzRisk =
-    options.tactic === 'blitz' && (options.eunuchSupervised || canalSupplyMod < 0) ? -14 : 0
-
-  const mingPower = clamp(
-    Math.round(
-      baseForce + cmdBonus + firearmsBonus + koreaBonus + canalSupplyMod + eunuchFriction + tacticMod + blitzRisk,
-    ),
-    18,
-    160,
-  )
-  const enemyPower = battle.enemyStrength
-  const margin = mingPower - enemyPower
-
-  let victoryTier: BattleOutcome['victoryTier']
-  if (margin >= 16) {
-    victoryTier = 'decisive_victory'
-  } else if (margin >= 2) {
-    victoryTier = 'marginal_victory'
-  } else if (margin >= -12) {
-    victoryTier = 'stalemate'
-  } else {
-    victoryTier = 'defeat'
-  }
+  const {
+    commander,
+    commanderName,
+    firearmsBonus,
+    mingPower,
+    enemyPower,
+    victoryTier,
+  } = computeBattleCombatPower(state, battle, options)
 
   // 2. Build vivid 3-phase battle report
   const phases: string[] = [

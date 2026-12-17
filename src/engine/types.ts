@@ -137,6 +137,14 @@ export interface FactionState {
   satisfaction: number // 0-100
 }
 
+export type ReformCrisisMode = 'crackdown' | 'concede' | 'audit_escort'
+
+export interface ReformCrisis {
+  title: string
+  summary: string
+  triggeredTurn: number
+}
+
 export interface ReformState {
   id: ReformId
   name: string
@@ -148,6 +156,7 @@ export interface ReformState {
   quartersActive: number
   quarterlyCost: number
   opposingFaction: FactionId
+  pendingCrisis?: ReformCrisis | null
 }
 
 export interface RebelCampaignState {
@@ -345,6 +354,21 @@ export type WhitelistedAction =
   | {
       type: 'ADJUST_ZHANG_THREAT'
       delta: number
+    }
+  | {
+      type: 'RESOLVE_REFORM_CRISIS'
+      reform: ReformId
+      mode: ReformCrisisMode
+    }
+  | {
+      type: 'FORTIFY_REGION'
+      region: RegionId
+      tier: ActionTier
+    }
+  | {
+      type: 'DRILL_ARMY'
+      army: ArmyId
+      tier: ActionTier
     }
 
 export type DistortionType =

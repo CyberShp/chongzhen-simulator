@@ -1,17 +1,70 @@
-import { Coins, Scale } from 'lucide-react'
-import { countEnactedReforms, REFORM_IDS } from '../engine/reforms'
+import { AlertTriangle, Coins, Landmark, Scale, ScrollText } from 'lucide-react'
+import { useState } from 'react'
+import { formatImperialDate } from '../engine/dateUtils'
+import {
+  countEnactedReforms,
+  evaluateReformSponsor,
+  getEnactedReformLedger,
+  REFORM_IDS,
+} from '../engine/reforms'
 import { estimateQuarterlyFinance } from '../engine/turnResolver'
-import type { ReformId, ReformState } from '../engine/types'
+import type { ActionTier, ReformState } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
 
-const REFORM_ENACTED_BENEFITS: Record<ReformId, string> = {
-  maritime_trade: '永久生效：市舶关税每季稳入太仓，助推西学与漕运',
-  commercial_tax: '永久生效：江南士绅商税每季巨额入库，缓解三饷压力',
-  western_firearms: '永久生效：红夷炮局与甘薯农政常设，战力抗灾双升',
-  clan_stipend_cut: '永久生效：宗室自食其力，每季为国库常省 12 万两',
-  jingying_overhaul: '永久生效：京营战力大振、季饷降至 11 万两',
+type SelectableReformTier = Extract<ActionTier, 'small' | 'medium' | 'large'>
+
+interface ReformTierOption {
+  tier: SelectableReformTier
+  label: string
+  shortLabel: string
+  pushSilver: number
+  pushProgress: number
+  pushResistance: number
+  compromiseSilver: number
+  compromiseProgress: number
+  compromiseResistDrop: number
+  intensityDesc: string
 }
+
+const REFORM_TIER_OPTIONS: readonly ReformTierOption[] = [
+  {
+    tier: 'small',
+    label: '小步',
+    shortLabel: '小步·8万',
+    pushSilver: 8,
+    pushProgress: 16,
+    pushResistance: 14,
+    compromiseSilver: 4,
+    compromiseProgress: 7,
+    compromiseResistDrop: 16,
+    intensityDesc: '稳健试行、阻力较轻',
+  },
+  {
+    tier: 'medium',
+    label: '常规',
+    shortLabel: '常规·14万',
+    pushSilver: 14,
+    pushProgress: 24,
+    pushResistance: 22,
+    compromiseSilver: 8,
+    compromiseProgress: 11,
+    compromiseResistDrop: 25,
+    intensityDesc: '中道力行、稳中求进',
+  },
+  {
+    tier: 'large',
+    label: '倾力',
+    shortLabel: '倾力·22万',
+    pushSilver: 22,
+    pushProgress: 34,
+    pushResistance: 30,
+    compromiseSilver: 12,
+    compromiseProgress: 15,
+    compromiseResistDrop: 35,
+    intensityDesc: '重金强推、进度飞跃但阻力剧增',
+  },
+] as const
 
 function getReformStatusBadge(status: ReformState['status']): { label: string; className: string } {
   switch (status) {
@@ -29,18 +82,26 @@ function getReformStatusBadge(status: ReformState['status']): { label: string; c
 }
 
 export function ReformsWindow() {
+  const [selectedTier, setSelectedTier] = useState<SelectableReformTier>('medium')
+
   const game = useGameStore((s) => s.game)
   const executeImperialDecree = useGameStore((s) => s.executeImperialDecree)
 
   const forecast = estimateQuarterlyFinance(game)
   const enactedCount = countEnactedReforms(game)
   const canalHealth = game.grainCanalHealth ?? 70
+  const efficiency = Math.min(1.05, Math.max(0.45, game.executionEfficiency ?? 0.85))
+  const activeTier =
+    REFORM_TIER_OPTIONS.find((opt) => opt.tier === selectedTier) ?? REFORM_TIER_OPTIONS[1]
+  const activeCrisisCount = REFORM_IDS.filter(
+    (id) => game.reforms?.[id]?.status !== 'enacted' && Boolean(game.reforms?.[id]?.pendingCrisis),
+  ).length
 
   return (
     <GameWindow
       id="reforms"
       title="户部变法 · 四柱与新政"
-      subtitle={`已颁行 ${enactedCount}/${REFORM_IDS.length} 项中兴变法 · 预估盈亏 ${forecast.net >= 0 ? `+${forecast.net}` : forecast.net} 万两`}
+      subtitle={`已颁行 ${enactedCount}/${REFORM_IDS.length} 项中兴变法 · 预估盈亏 ${forecast.net >= 0 ? `+${forecast.net}` : forecast.net} 万两${activeCrisisCount > 0 ? ` · ${activeCrisisCount} 项变法危机待决` : ''}`}
       icon={<Scale size={16} />}
       badge={
         <span className={`gw-pill ${game.fiscal.taicang <= 25 ? 'crimson' : 'gold'}`}>
@@ -271,11 +332,28 @@ export function ReformsWindow() {
 
         {/* Right Column: Five Multi-Stage Imperial Reforms Tug-of-War */}
         <div className="reforms-right-col">
-          <div className="section-subhead">
-            <span>五项中兴变法拉锯（进度满 100% 永久生效）</span>
+          <div className="section-subhead reform-section-header">
             <span>
-              已颁行 {enactedCount}/{REFORM_IDS.length}
+              五项中兴变法拉锯（{enactedCount}/{REFORM_IDS.length}）
             </span>
+            <div className="reform-tier-switcher" role="group" aria-label="变法推进力度">
+              {REFORM_TIER_OPTIONS.map((opt) => {
+                const isSelected = selectedTier === opt.tier
+                return (
+                  <button
+                    key={opt.tier}
+                    id={`btn-reform-tier-${opt.tier}`}
+                    type="button"
+                    className={`reform-tier-btn ${isSelected ? 'active' : ''}`}
+                    aria-pressed={isSelected}
+                    title={`${opt.label}推进（${opt.intensityDesc}）：强推约 ${opt.pushSilver} 万（基准进 +${opt.pushProgress}% / 阻 +${opt.pushResistance}），缓进妥协约 ${opt.compromiseSilver} 万（基准降阻 -${opt.compromiseResistDrop}）`}
+                    onClick={() => setSelectedTier(opt.tier)}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="reforms-list">
@@ -284,31 +362,149 @@ export function ReformsWindow() {
               if (!reform) return null
               const statusBadge = getReformStatusBadge(reform.status)
               const isEnacted = reform.status === 'enacted'
-              const highResistance = !isEnacted && reform.resistance >= 65
-              const opposingName = game.factions[reform.opposingFaction]?.shortName ?? '反对派'
+              const pendingCrisis = !isEnacted ? (reform.pendingCrisis ?? null) : null
+              const highResistance = !isEnacted && (reform.resistance >= 65 || Boolean(pendingCrisis))
+              const opposingFaction = game.factions[reform.opposingFaction]
+              const opposingName = opposingFaction?.shortName ?? '反对派'
+              const sponsor = evaluateReformSponsor(game, reform.id)
+              const enactedLedger = isEnacted ? getEnactedReformLedger(game, reform.id) : null
+
+              const taicang = Math.round(game.fiscal.taicang)
+              const neitang = Math.round(game.fiscal.neitang)
+              const canAffordAuditEscort = game.fiscal.neitang >= 8
+              const pushFundingRatio =
+                activeTier.pushSilver > 0
+                  ? Math.max(0.45, Math.min(activeTier.pushSilver, taicang) / activeTier.pushSilver)
+                  : 1
+              const estPushProgress = Math.max(
+                6,
+                Math.round(
+                  activeTier.pushProgress * pushFundingRatio * efficiency * sponsor.speedMultiplier,
+                ),
+              )
+              const estPushResistance = Math.max(
+                0,
+                activeTier.pushResistance +
+                  ((opposingFaction?.influence ?? 0) >= 60 ? 6 : 0) +
+                  sponsor.resistanceDelta,
+              )
+              const estCompromiseProgress = Math.max(
+                4,
+                Math.round(activeTier.compromiseProgress * efficiency * sponsor.speedMultiplier),
+              )
+              const consolidateDisabled = game.actionPoints < 1 || reform.resistance <= 5
 
               return (
                 <div
                   key={reform.id}
                   id={`reform-card-${reform.id}`}
-                  className={`reform-row ${isEnacted ? 'enacted' : highResistance ? 'high-risk' : ''}`}
+                  className={`reform-row ${isEnacted ? 'enacted' : highResistance ? 'high-risk' : ''}${pendingCrisis ? ' has-crisis' : ''}`}
                 >
                   <div className="reform-row-head">
                     <div>
                       <strong className="reform-name">{reform.name}</strong>
                       <span className="reform-meta-sub">
-                        掣肘：{opposingName} · 季耗 {reform.quarterlyCost} 万
+                        掣肘：{opposingName} ·{' '}
+                        {isEnacted ? '成法行世（免推行费）' : `季耗 ${reform.quarterlyCost} 万`}
                       </span>
                     </div>
-                    <span className={statusBadge.className} style={{ fontSize: '0.67rem', padding: '1px 6px' }}>
+                    <span
+                      className={statusBadge.className}
+                      style={{ fontSize: '0.67rem', padding: '1px 6px' }}
+                    >
                       {statusBadge.label}
                     </span>
                   </div>
 
                   <div className="reform-desc">{reform.description}</div>
 
+                  {/* Sponsor Minister & Office Synergy Strip */}
+                  <div
+                    className="reform-sponsor-row"
+                    title={`主理官署：${sponsor.officeLabel}（${sponsor.ministerName}）· 推进倍率 ×${sponsor.speedMultiplier.toFixed(2)}，阻力修正 ${sponsor.resistanceDelta > 0 ? `+${sponsor.resistanceDelta}` : sponsor.resistanceDelta}。于【六部朝堂】任免相应官署大臣可改变协同效率。`}
+                  >
+                    <span className="reform-sponsor-main">
+                      <Landmark size={12} style={{ flexShrink: 0 }} />
+                      <span>主理：{sponsor.officeLabel}</span>
+                      <strong>{sponsor.ministerName}</strong>
+                    </span>
+                    <span className={`reform-sponsor-badge tone-${sponsor.tone}`}>
+                      {sponsor.bonusLabel}
+                    </span>
+                  </div>
+
                   {isEnacted ? (
-                    <div className="reform-enacted-note">{REFORM_ENACTED_BENEFITS[reform.id]}</div>
+                    <>
+                      <div className="reform-enacted-ledger">
+                        <ScrollText size={13} style={{ flexShrink: 0, marginTop: '2px' }} />
+                        <span>{enactedLedger}</span>
+                      </div>
+
+                      <div className="reform-enacted-actions">
+                        <button
+                          id={`btn-reform-consolidate-${reform.id}`}
+                          type="button"
+                          className="btn btn-sm btn-gold"
+                          disabled={consolidateDisabled}
+                          title={
+                            reform.resistance <= 5
+                              ? '残余阻力已降至 5 以下，成法稳固无虞'
+                              : `巩固成例（1 政令点）：重申御旨进一步消减残余阻力 -10（当前余阻 ${reform.resistance}）`
+                          }
+                          onClick={() =>
+                            executeImperialDecree(
+                              `巩固「${reform.shortName}」成例`,
+                              1,
+                              [
+                                {
+                                  type: 'ADVANCE_REFORM',
+                                  reform: reform.id,
+                                  stance: 'push',
+                                  tier: 'tiny',
+                                },
+                              ],
+                              `帝重申「${reform.name}」成例，严饬内外衙门一体恪遵，残余阻力大减。`,
+                              'reform',
+                            )
+                          }
+                        >
+                          巩固成例{reform.resistance <= 5 ? '（已固）' : ' (1点)'}
+                        </button>
+
+                        <button
+                          id={`btn-reform-repeal-${reform.id}`}
+                          type="button"
+                          className="btn-link-ink btn-link-crimson"
+                          disabled={game.actionPoints < 1}
+                          title={`紧急暂罢（1 政令点）：危局时权宜暂罢成法，立即安抚${opposingName}满意 +12、降阻 -30（威望 -6），保留 50% 进度以待东山再起`}
+                          onClick={() =>
+                            executeImperialDecree(
+                              `紧急暂罢「${reform.shortName}」`,
+                              1,
+                              [
+                                {
+                                  type: 'ADVANCE_REFORM',
+                                  reform: reform.id,
+                                  stance: 'suspend',
+                                  tier: 'medium',
+                                },
+                              ],
+                              `因时局危迫，帝权宜敕令暂罢「${reform.name}」以安抚${opposingName}，保留半数规制以待东山再起。`,
+                              'reform',
+                            )
+                          }
+                        >
+                          紧急暂罢 (1点)
+                        </button>
+
+                        <span
+                          className="reform-enacted-res"
+                          title="成法后残余阻力每季自动递减，亦可通过「巩固成例」主动消弭"
+                        >
+                          残余阻力 {reform.resistance}
+                        </span>
+                      </div>
+                    </>
                   ) : (
                     <>
                       <div className="reform-dual-bars">
@@ -328,7 +524,11 @@ export function ReformsWindow() {
                         <div className="reform-meters">
                           <div className="reform-meter-meta">
                             <span>派系阻力</span>
-                            <strong style={{ color: highResistance ? 'var(--vermilion)' : 'var(--ochre)' }}>
+                            <strong
+                              style={{
+                                color: highResistance ? 'var(--vermilion)' : 'var(--ochre)',
+                              }}
+                            >
                               {reform.resistance}
                               {highResistance ? ' · 高危' : ''}
                             </strong>
@@ -342,31 +542,141 @@ export function ReformsWindow() {
                         </div>
                       </div>
 
+                      {pendingCrisis && (
+                        <div
+                          id={`reform-crisis-${reform.id}`}
+                          className="reform-crisis-box"
+                          role="alert"
+                        >
+                          <div className="reform-crisis-head">
+                            <span className="reform-crisis-title">
+                              <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                              <strong>{pendingCrisis.title}</strong>
+                            </span>
+                            <span className="reform-crisis-turn">
+                              {formatImperialDate(pendingCrisis.triggeredTurn)} · 危机待决
+                            </span>
+                          </div>
+                          <div className="reform-crisis-summary">{pendingCrisis.summary}</div>
+                          <div className="reform-crisis-actions">
+                            <button
+                              id={`btn-reform-crisis-crackdown-${reform.id}`}
+                              type="button"
+                              className="btn btn-sm btn-vermilion reform-crisis-btn"
+                              disabled={game.actionPoints < 1}
+                              title="严办阻挠（1 政令点）：破除停滞，进 +12%、阻 -14、威望 +3，但反对派满意 -10、朝堂寒心 +6"
+                              onClick={() =>
+                                executeImperialDecree(
+                                  `严办「${reform.shortName}」阻挠`,
+                                  1,
+                                  [
+                                    {
+                                      type: 'RESOLVE_REFORM_CRISIS',
+                                      reform: reform.id,
+                                      mode: 'crackdown',
+                                    },
+                                  ],
+                                  `帝震怒严办「${reform.name}」阻挠之徒，法司拿问首恶，变法强行续推。`,
+                                  'reform',
+                                )
+                              }
+                            >
+                              <span className="reform-crisis-btn-label">严办阻挠 (1点)</span>
+                              <span className="reform-crisis-btn-meta">
+                                进+12% 阻-14 · 寒心+6 威望+3
+                              </span>
+                            </button>
+
+                            <button
+                              id={`btn-reform-crisis-concede-${reform.id}`}
+                              type="button"
+                              className="btn btn-sm reform-crisis-btn"
+                              disabled={game.actionPoints < 1}
+                              title={`让利疏通（1 政令点）：拨太仓 10 万两安抚${opposingName}（满意 +8），大幅降阻 -26、进 +5%${taicang < 10 ? '（当前太仓不足 10 万，成效将按比例折减）' : ''}`}
+                              onClick={() =>
+                                executeImperialDecree(
+                                  `让利疏通「${reform.shortName}」`,
+                                  1,
+                                  [
+                                    {
+                                      type: 'RESOLVE_REFORM_CRISIS',
+                                      reform: reform.id,
+                                      mode: 'concede',
+                                    },
+                                  ],
+                                  `帝拨太仓银十万两让利安抚${opposingName}，化解「${reform.name}」受阻风波。`,
+                                  'reform',
+                                )
+                              }
+                            >
+                              <span className="reform-crisis-btn-label">让利疏通 (1点)</span>
+                              <span className="reform-crisis-btn-meta">
+                                太仓10万 阻-26 · 进+5% 安抚反对派
+                              </span>
+                            </button>
+
+                            <button
+                              id={`btn-reform-crisis-escort-${reform.id}`}
+                              type="button"
+                              className="btn btn-sm btn-gold reform-crisis-btn"
+                              disabled={game.actionPoints < 1 || !canAffordAuditEscort}
+                              title={
+                                canAffordAuditEscort
+                                  ? '厂卫督办（1 政令点）：拨内帑 8 万两遣缇骑督办，进 +14%、阻 -18，但猜忌 +5、宦官势力 +4、东林满意 -6'
+                                  : `内帑不足 8 万两（现存 ${neitang} 万），无法启用厂卫督办`
+                              }
+                              onClick={() =>
+                                executeImperialDecree(
+                                  `厂卫督办「${reform.shortName}」`,
+                                  1,
+                                  [
+                                    {
+                                      type: 'RESOLVE_REFORM_CRISIS',
+                                      reform: reform.id,
+                                      mode: 'audit_escort',
+                                    },
+                                  ],
+                                  `帝自内帑拨银八万两遣厂卫督办「${reform.name}」，强破官场掣肘。`,
+                                  'reform',
+                                )
+                              }
+                            >
+                              <span className="reform-crisis-btn-label">厂卫督办 (1点)</span>
+                              <span className="reform-crisis-btn-meta">
+                                {canAffordAuditEscort
+                                  ? '内帑8万 进+14% · 阻-18 猜忌+5'
+                                  : `内帑不足8万（现${neitang}万）`}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="reform-actions">
                         <button
                           id={`btn-reform-push-${reform.id}`}
                           type="button"
                           className="btn btn-sm btn-vermilion"
                           disabled={game.actionPoints < 1}
-                          title="强推硬闯：进度大增，耗太仓约 14 万两，但反对派阻力激增"
+                          title={`强推硬闯（${activeTier.label}·${activeTier.intensityDesc}，1 政令点）：耗太仓约 ${activeTier.pushSilver} 万两，预估进 +${estPushProgress}%、阻 +${estPushResistance}${taicang < activeTier.pushSilver ? '（当前太仓银不足，推进成效将折减）' : ''}`}
                           onClick={() =>
                             executeImperialDecree(
-                              `强推「${reform.shortName}」`,
+                              `${activeTier.label}强推「${reform.shortName}」`,
                               1,
                               [
                                 {
                                   type: 'ADVANCE_REFORM',
                                   reform: reform.id,
                                   stance: 'push',
-                                  tier: 'medium',
+                                  tier: selectedTier,
                                 },
                               ],
-                              `帝力排众议，下旨强推「${reform.name}」变法。`,
+                              `帝力排众议，以「${activeTier.label}」力度下旨强推「${reform.name}」变法。`,
                               'reform',
                             )
                           }
                         >
-                          强推 (1点)
+                          强推·{activeTier.label} {activeTier.pushSilver}万 (1点)
                         </button>
 
                         <button
@@ -374,25 +684,25 @@ export function ReformsWindow() {
                           type="button"
                           className="btn btn-sm"
                           disabled={game.actionPoints < 1}
-                          title="缓进妥协：大幅化解朝野阻力并小幅推进进度"
+                          title={`缓进妥协（${activeTier.label}，1 政令点）：耗太仓约 ${activeTier.compromiseSilver} 万两，预估降阻 -${activeTier.compromiseResistDrop}、缓进 +${estCompromiseProgress}%${selectedTier !== 'small' ? '（威望 -2）' : ''}${pendingCrisis ? '，并一并化解受阻危机' : ''}`}
                           onClick={() =>
                             executeImperialDecree(
-                              `妥协疏通「${reform.shortName}」`,
+                              `${activeTier.label}妥协疏通「${reform.shortName}」`,
                               1,
                               [
                                 {
                                   type: 'ADVANCE_REFORM',
                                   reform: reform.id,
                                   stance: 'compromise',
-                                  tier: 'medium',
+                                  tier: selectedTier,
                                 },
                               ],
-                              `帝略作让步疏通${opposingName}，缓进「${reform.name}」以消弭阻力。`,
+                              `帝以「${activeTier.label}」尺度略作让步疏通${opposingName}，缓进「${reform.name}」以消弭阻力。`,
                               'reform',
                             )
                           }
                         >
-                          缓进妥协 (1点)
+                          缓进妥协 {activeTier.compromiseSilver}万 (1点)
                         </button>
 
                         <button
@@ -403,7 +713,7 @@ export function ReformsWindow() {
                             (reform.status === 'idle' && reform.progress === 0) ||
                             reform.status === 'aborted'
                           }
-                          title="暂缓变法：不耗政令点，立即大幅降阻并安抚反对派（进度略退）"
+                          title="暂缓变法：不耗政令点，立即大幅降阻 -30 并安抚反对派（进度略退 -10%，清危机）"
                           onClick={() =>
                             executeImperialDecree(
                               `暂缓「${reform.shortName}」`,

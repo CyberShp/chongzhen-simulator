@@ -1,5 +1,5 @@
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
-import { advanceReform, applyLegacyPolicyToggleToReform } from './reforms'
+import { advanceReform, applyLegacyPolicyToggleToReform, resolveReformCrisis } from './reforms'
 import type {
   ActionTier,
   ExecutionReport,
@@ -904,6 +904,84 @@ export function executeActions(
         state.zhangXianzhongThreat = clamp((state.zhangXianzhongThreat ?? 12) + delta, 0, 100)
         effectSummaries.push(
           `张献忠湖广游击势头 ${delta >= 0 ? '+' : ''}${delta}（现 ${state.zhangXianzhongThreat}）`,
+        )
+        break
+      }
+
+      case 'RESOLVE_REFORM_CRISIS': {
+        const res = resolveReformCrisis(state, action.reform, action.mode)
+        effectSummaries.push(...res.effectSummaries)
+        warnings.push(...res.warnings)
+        break
+      }
+
+      case 'FORTIFY_REGION': {
+        const region = state.regions[action.region]
+        const costMap: Record<ActionTier, number> = { tiny: 10, small: 18, medium: 30, large: 48 }
+        const gainMap: Record<ActionTier, number> = { tiny: 6, small: 10, medium: 15, large: 20 }
+        const cost = costMap[action.tier]
+        const paid = Math.min(cost, Math.round(state.fiscal.taicang))
+        const ratio = cost > 0 ? Math.max(0.35, paid / cost) : 1
+        state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+        const effFactor = hasSabotage ? Math.max(0.65, initialEfficiency) : 1
+        const ctrlGain = Math.max(3, Math.round(gainMap[action.tier] * ratio * effFactor))
+        region.control = clamp(region.control + ctrlGain, 0, 100)
+
+        let extraNote = ''
+        if (action.region === 'jingji') {
+          state.armies.jingying.morale = clamp(state.armies.jingying.morale + 6, 0, 100)
+          if (state.rebelCampaign?.currentNode === 'beijing_gate') {
+            pushBackRebelCampaign(state, 14)
+          }
+          extraNote = '，京营守备士气 +6、九门城防加固'
+        } else if (action.region === 'nanjing') {
+          state.southernPrep = clamp(state.southernPrep + 8, 0, 100)
+          extraNote = '，留都南迁筹备 +8%'
+        } else if (action.region === 'jiangnan') {
+          state.grainCanalHealth = clamp((state.grainCanalHealth ?? 70) + 8, 0, 100)
+          extraNote = '，大运河漕运 +8'
+        } else if (action.region === 'liaodong') {
+          state.qingPressure = clamp(state.qingPressure - 5, 0, 100)
+          extraNote = '，后金压迫 -5'
+        } else if (action.region === 'central') {
+          region.rebelPresence = clamp(region.rebelPresence - 8, 0, 100)
+          state.rebelStrength = clamp(state.rebelStrength - 4, 0, 100)
+          extraNote = '，中原贼势 -4'
+        }
+
+        if (paid < cost) {
+          warnings.push(`太仓不足 ${cost} 万两，${region.shortName}城防工程未能足额拨付`)
+        }
+        effectSummaries.push(
+          `${region.shortName}修筑防务（拨银 ${paid} 万两）：掌控 +${ctrlGain}${extraNote}`,
+        )
+        break
+      }
+
+      case 'DRILL_ARMY': {
+        const army = state.armies[action.army]
+        const costMap: Record<ActionTier, number> = { tiny: 10, small: 18, medium: 28, large: 42 }
+        const strMap: Record<ActionTier, number> = { tiny: 6, small: 11, medium: 16, large: 22 }
+        const cost = costMap[action.tier]
+        const paid = Math.min(cost, Math.round(state.fiscal.taicang))
+        const ratio = cost > 0 ? Math.max(0.35, paid / cost) : 1
+        state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+        const effFactor = hasSabotage ? Math.max(0.7, initialEfficiency) : 1
+        const techBonus = state.westernTech >= 45 ? 1.15 : 1.0
+        const overhaulBonus =
+          action.army === 'jingying' && state.fiscal.jingyingOverhaulActive ? 1.2 : 1.0
+        const strGain = Math.max(
+          3,
+          Math.round(strMap[action.tier] * ratio * effFactor * techBonus * overhaulBonus),
+        )
+        const moraleGain = Math.max(3, Math.round(strGain * 0.7))
+        army.strength = clamp(army.strength + strGain, 0, 100)
+        army.morale = clamp(army.morale + moraleGain, 0, 100)
+        if (paid < cost) {
+          warnings.push(`太仓银不足，${army.shortName}整训募兵军械略显拮据`)
+        }
+        effectSummaries.push(
+          `整训扩募${army.shortName}（拨银 ${paid} 万两）：战力 +${strGain}（达 ${army.strength}）、士气 +${moraleGain}`,
         )
         break
       }

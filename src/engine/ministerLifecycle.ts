@@ -223,7 +223,7 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
     const m = state.ministers[elder.id]
     if (!m || m.status === 'dead' || m.status === 'executed') continue
     const extendedTurn = m.loyalty >= 85 && state.chillingEffect <= 35 ? elder.turn + 8 : elder.turn
-    if (state.turn === extendedTurn) {
+    if (state.turn >= extendedTurn) {
       m.status = 'dead'
       m.office = null
       vacateOfficeOfMinister(state, m.id)

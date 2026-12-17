@@ -539,6 +539,15 @@ export function applyRemonstranceOutcome(
   }
 
   // mode === 'revise'
+  const reviseKey = `remonstrance_revised_${pending.memorialId}`
+  if (state.flags[reviseKey]) {
+    state.emperor.prestige = clamp(state.emperor.prestige - 1, 0, 100)
+    return {
+      shouldExecuteChoice: false,
+      summary: '同折屡次发还改票，言官只觉圣意摇摆，不再另加嘉誉（威望 -1）',
+    }
+  }
+  state.flags[reviseKey] = true
   state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction + 5, 0, 100)
   state.emperor.prestige = clamp(state.emperor.prestige - 2, 0, 100)
   state.chillingEffect = clamp(state.chillingEffect - 3, 0, 100)

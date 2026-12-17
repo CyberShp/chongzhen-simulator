@@ -737,37 +737,48 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     }),
   },
 
-  // 5. 崇祯二年冬（Turn 10）：己巳之变 · 皇太极兵临北京城下
+  // 5. 崇祯二年冬（Turn 10）：己巳之变 · 皇太极绕道蒙古入塞
   {
     id: 'evt_jisi_crisis',
     minTurn: 10,
     maxTurn: 12,
-    build: (s) => ({
-      id: `hist_jisi_${s.turn}`,
-      turn: s.turn,
-      title: '【八百里加急】己巳之变！建奴破遵化兵临京师城下',
-      senderId: 'yuan_chonghuan',
-      senderName: '兵部与京师戒严司',
-      senderTitle: '紧急军情',
-      senderFaction: 'pragmatists',
-      category: 'historical',
-      urgency: 'crisis',
-      isHistorical: true,
-      isAiGenerated: false,
-      content:
-        '陛下急览！皇太极亲率八旗精锐绕道蒙古、突破大安口与遵化，京师骤响警钟！督师袁崇焕已昼夜狂奔二百里驰援至广渠门外血战却敌。然城内忽起沸天流言，传称建奴乃袁崇焕暗中引来“胁迫城下之盟”，更有被俘逃回太监泣称亲耳听见金营密语“此乃袁督师密约”！满城士绅哭嚎请斩袁崇焕以安人心！',
-      groundTruth: {
-        distortion: 'partisan_slander',
-        summary: '所谓“袁崇焕通敌”实乃皇太极所施低劣反间计！袁崇焕星夜驰援血战广渠门、忠心可鉴，只是其此前擅杀毛文龙且性情孤傲，得罪了满朝阉党余孽与东林政敌，众人借机落井下石。',
-        involvedMinisterId: 'yuan_chonghuan',
-        region: 'jingji',
-        army: 'guanning',
-        severity: 'large',
-        recommendedActionHint: '识破反间计力保袁崇焕可保关宁铁骑忠心；若盛怒诛杀，辽东精锐将彻底寒心！',
-      },
-      audited: false,
-      auditReport:
-        '【东厂密查实情】那逃回之杨太监，实乃皇太极故意放纵脱逃！金营帐外二人唱双簧之语漏洞百出。袁崇焕昨日于广渠门外身中数箭仍死战不退，断无通敌之理；然若陛下杀之，祖大寿与关宁铁骑必当夜溃逃关外！',
+    build: (s) => {
+      const preFortified = Boolean(s.flags.dongjiang_stabilized)
+      const yuanAlive =
+        s.ministers.yuan_chonghuan &&
+        s.ministers.yuan_chonghuan.status !== 'executed' &&
+        s.ministers.yuan_chonghuan.status !== 'dead'
+      return {
+        id: `hist_jisi_${s.turn}`,
+        turn: s.turn,
+        title: preFortified
+          ? '【己巳阻击战】皇太极绕道蒙古强叩喜峰大安口！蓟辽预备军死战，城内忽起反间妖言'
+          : '【八百里加急】己巳之变！建奴破遵化兵临京师城下',
+        senderId: 'yuan_chonghuan',
+        senderName: '兵部与京师戒严司',
+        senderTitle: '紧急军情',
+        senderFaction: 'pragmatists',
+        category: 'historical',
+        urgency: 'crisis',
+        isHistorical: true,
+        isAiGenerated: false,
+        content: preFortified
+          ? `陛下急览！果如前季东厂密报所料，皇太极正面难撼关宁，竟亲率八旗主力绕道喀喇沁蒙古猛扑喜峰口与大安口！幸赖陛下提前增戍蓟镇，边墙守军拼死阻击令建奴攻势受挫、未能长驱直破京畿；${yuanAlive ? '督师袁崇焕亦已星夜率关宁铁骑驰援夹击。' : '诸镇援军亦正星夜合围。'}然京城内忽起沸天流言，竟有被俘逃回太监哭喊“建奴绕道乃袁督师暗通密约欲胁迫城下之盟”！朝中政敌借题发难，请拿问袁崇焕以平众怒！`
+          : '陛下急览！皇太极亲率八旗精锐绕道蒙古、突破大安口与遵化，京师骤响警钟！督师袁崇焕已昼夜狂奔二百里驰援至广渠门外血战却敌。然城内忽起沸天流言，传称建奴乃袁崇焕暗中引来“胁迫城下之盟”，更有被俘逃回太监泣称亲耳听见金营密语“此乃袁督师密约”！满城士绅哭嚎请斩袁崇焕以安人心！',
+        groundTruth: {
+          distortion: 'partisan_slander',
+          summary: preFortified
+            ? '前季提前稳东江、固喜峰口之谋已大挫皇太极锐气！然八旗绕道之大势难避，皇太极见强攻不成遂急施反间计离间君臣。此刻稳住袁崇焕与关宁铁骑，即可反将入塞八旗打得大败而归！'
+            : '所谓“袁崇焕通敌”实乃皇太极所施低劣反间计！袁崇焕星夜驰援血战广渠门、忠心可鉴，只是其此前擅杀毛文龙且性情孤傲，得罪了满朝阉党余孽与东林政敌，众人借机落井下石。',
+          involvedMinisterId: 'yuan_chonghuan',
+          region: 'jingji',
+          army: 'guanning',
+          severity: 'large',
+          recommendedActionHint: '识破反间计力保袁崇焕可保关宁铁骑忠心；若盛怒诛杀，辽东精锐将彻底寒心！',
+        },
+        audited: false,
+        auditReport:
+          '【东厂密查实情】那逃回之杨太监，实乃皇太极故意放纵脱逃！金营帐外二人唱双簧之语漏洞百出。袁崇焕昨日于城外身中数箭仍死战不退，断无通敌之理；然若陛下杀之，祖大寿与关宁铁骑必当夜溃逃关外！',
       audienceSeed: {
         topic: '己巳之变御前廷议：袁崇焕是忠臣驰援，还是通敌卖国？',
         context: '皇太极兵临北京城下，京师人心惶惶。反间计流言传遍紫禁城，温体仁与勋贵力主下狱问斩，袁崇焕血甲未卸跪候殿外，孙承宗与徐光启焦急进言。',
@@ -906,7 +917,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
       ],
       resolved: false,
-    }),
+    }
+    },
   },
 
   // 5b. 崇祯三年春（Turn 11）：孙承宗收复永平遵化四城
@@ -1654,32 +1666,43 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_xuanda_raid',
     minTurn: 29,
     maxTurn: 30,
-    build: (s) => ({
-      id: `hist_xuanda_raid_${s.turn}`,
-      turn: s.turn,
-      title: '【宣大八百里急报】皇太极西征林丹汗顺势南下，八旗铁骑突破宣府大同边墙！',
-      senderId: s.offices.war ?? 'lu_xiangsheng',
-      senderName: '宣大总督与兵部塘报',
-      senderTitle: '宣大急奏',
-      senderFaction: 'pragmatists',
-      category: 'historical',
-      urgency: 'crisis',
-      isHistorical: true,
-      isAiGenerated: false,
-      content:
-        '陛下急览！皇太极收服察哈尔蒙古余部后，竟不攻山海关正面，改由张家口、杀虎口分四路突入宣府、大同与山西朔州！大同边墙年久失修、守军欠饷累月，总兵曹文诏虽拼死血战仍寡不敌众！兵部急请圣断：是将关宁铁骑抽调入关驰援宣大（恐辽东空虚），还是急调秦军北上堵截（恐中原流寇趁虚坐大），抑或令京营出关迎敌？',
-      groundTruth: {
-        distortion: 'honest',
-        summary:
-          '这正是大明双线死结的真实写照——拆东墙补西墙！皇太极此行意在劫掠晋北财物并试探宣大防线虚实，并未打算久攻坚城。若仓促抽空辽东主力易被后金声东击西，若调空秦军则中原流寇立刻复燃；最稳妥者是以银饷励宣大本土边将坚壁清野、择机截击，或权衡双线态势精准调兵！',
-        region: 'jingji',
-        army: 'guanning',
-        severity: 'large',
-        recommendedActionHint: '视辽东与中原哪一线更稳健决定是否调兵，或用东厂密报截杀清军后勤重车！',
-      },
-      audited: false,
-      auditReport:
-        '【东厂宣大斥候密报】皇太极主力实已劫掠累累、辎重沉重，且山西晋商中有内奸正暗中给八旗指路卖粮！若严查宣大通敌豪商并派轻骑袭其归途辎重，无需抽空辽东即可迫其匆匆出塞！',
+    build: (s) => {
+      const cannonsSaved = Boolean(s.flags.wuqiao_cannons_saved)
+      const qingHasCannons = Boolean(s.flags.qing_got_red_cannons)
+      const yuanHeld = Boolean(s.flags.yuan_spared)
+      return {
+        id: `hist_xuanda_raid_${s.turn}`,
+        turn: s.turn,
+        title: cannonsSaved
+          ? '【宣大急报】皇太极绕道察哈尔轻骑入塞劫掠，因缺红夷重炮难破大同坚城！'
+          : '【宣大八百里急报】皇太极西征林丹汗顺势南下，八旗铁骑突破宣府大同边墙！',
+        senderId: s.offices.war ?? 'lu_xiangsheng',
+        senderName: '宣大总督与兵部塘报',
+        senderTitle: '宣大急奏',
+        senderFaction: 'pragmatists',
+        category: 'historical',
+        urgency: 'crisis',
+        isHistorical: true,
+        isAiGenerated: false,
+        content: `陛下急览！皇太极收服察哈尔蒙古余部后，${yuanHeld ? '忌惮关宁坚城与袁督师严防，遂不敢攻山海关正面，' : '见山海关正面不易强克，'}改由张家口、杀虎口分四路突入宣府、大同与山西朔州！${
+          qingHasCannons
+            ? '更兼孔有德叛军携红夷重炮随行轰塌多座墩台，边墙险象环生！'
+            : cannonsSaved
+              ? '幸昔年吴桥平叛保住了大明红夷巨炮，清军此番全系轻骑奔袭、难以久攻砖城，然游骑四出劫掠乡野，宣大仍大震！'
+              : '大同边墙年久失修、守军欠饷累月，总兵曹文诏虽拼死血战仍寡不敌众！'
+        }兵部急请圣断：是将关宁铁骑抽调入关驰援宣大（恐辽东空虚），还是急调秦军北上堵截（恐中原流寇趁虚坐大），抑或令宣大诸镇坚壁死守？`,
+        groundTruth: {
+          distortion: 'honest',
+          summary:
+            '这正是大明双线死结与敌酋韧性的真实写照——即便正面辽东打赢，皇太极仍必然征服蒙古绕道放血！若仓促抽空辽东主力易被声东击西，若调空秦军则中原流寇立刻复炽；最稳妥者是以银饷励宣大本土边将坚壁清野、择机截击，或权衡双线态势精准调兵！',
+          region: 'jingji',
+          army: 'guanning',
+          severity: 'large',
+          recommendedActionHint: '视辽东与中原哪一线更稳健决定是否调兵，或用东厂密报截杀清军后勤重车！',
+        },
+        audited: false,
+        auditReport:
+          '【东厂宣大斥候密报】皇太极主力实已劫掠累累、辎重沉重，且山西晋商中有内奸正暗中给八旗指路卖粮！若严查宣大通敌豪商并派轻骑袭其归途辎重，无需抽空辽东即可迫其匆匆出塞！',
       choices: [
         {
           id: 'xuanda_redeploy_guanning',
@@ -1727,7 +1750,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
       ],
       resolved: false,
-    }),
+    }
+    },
   },
 
   // 8c. 崇祯八年春（Turn 31）：凤阳皇陵遭流寇焚毁 · 帝素服下罪己诏（附 audienceSeed）
@@ -2119,33 +2143,43 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_yang_sichang_net',
     minTurn: 40,
     maxTurn: 42,
-    build: (s) => ({
-      id: `hist_yang_net_${s.turn}`,
-      turn: s.turn,
-      title: '兵部尚书杨嗣昌进呈《四正六隅·十面张网剿寇总图》暨请加派剿饷疏',
-      senderId: 'yang_sichang',
-      senderName: '杨嗣昌',
-      senderTitle: '兵部尚书（夺情起复）',
-      senderFaction: 'pragmatists',
-      category: 'historical',
-      urgency: 'urgent',
-      isHistorical: true,
-      isAiGenerated: false,
-      content:
-        '臣杨嗣昌谨呈宏图：流寇之所以屡剿不绝，乃因贼众流窜四方、各省官军画地自守！臣献“四正六隅、十面张网”之策：以陕西、河南、湖广、凤阳为四正，专设巡抚分防围堵，以六隅总督督率大军随贼所向合围聚歼，百日可平中原！然此举须募精兵十二万，急需岁加“剿饷”二百八十万两！唯清流言官骂臣“夺情不孝、横征暴敛”，臣愿独担骂名，伏乞圣断！',
-      groundTruth: {
-        distortion: 'honest',
-        summary:
-          '明末战略与财政的经典悖论！杨嗣昌“四正六隅”在军事部署上确系高明之极（历史上一度把李自成打得只剩十八骑躲进商洛山！），但为此强加“剿饷”却把更多活不下去的中原农民硬生生逼成了新的流寇！若国库能另辟财源（如开海、商税、内帑）供其合围而不加剿饷，将是扭转乾坤的神来之笔！',
-        involvedMinisterId: 'yang_sichang',
-        region: 'central',
-        army: 'qinjun',
-        severity: 'large',
-        recommendedActionHint: '战略可行，加派极毒！若太仓或内帑挤得出钱，千万别用“加征剿饷”饮鸩止渴！',
-      },
-      audited: false,
-      auditReport:
-        '【户部与东厂密核】杨嗣昌的“十面张网”确能打断流寇流窜链条，陕西洪承畴、孙传庭亦暗赞其兵法精当；然若再加剿饷，河南、山东今年蝗灾颗粒无收之州县必即刻遍地生变，堪称“前门打死十万贼，后门逼出二十万民”！',
+    build: (s) => {
+      const rebelsSuppressed = s.rebelStrength <= 25
+      const soil = Math.round(s.rebelSoil ?? 45)
+      const chuangLeader = s.rivals?.chuangLeader ?? '李自成'
+      return {
+        id: `hist_yang_net_${s.turn}`,
+        turn: s.turn,
+        title: rebelsSuppressed
+          ? soil >= 42
+            ? '兵部尚书杨嗣昌密奏：贼首虽蛰伏商洛、然灾荒未消恐死灰复燃，请留剿饷设网防复炽疏'
+            : '兵部尚书杨嗣昌奏陈：中原贼锋暂敛，请议设防安民抑或筹饷备辽疏'
+          : '兵部尚书杨嗣昌进呈《四正六隅·十面张网剿寇总图》暨请加派剿饷疏',
+        senderId: 'yang_sichang',
+        senderName: '杨嗣昌',
+        senderTitle: '兵部尚书（夺情起复）',
+        senderFaction: 'pragmatists',
+        category: 'historical',
+        urgency: 'urgent',
+        isHistorical: true,
+        isAiGenerated: false,
+        content: rebelsSuppressed
+          ? `臣杨嗣昌谨呈：赖陛下神武，中原大股流寇近来锋芒暂敛，${chuangLeader}与张献忠余部或遁商洛、或佯乞受抚！然臣深忧小冰河奇荒未退、陕豫造反土壤犹高（土壤 ${soil}/100），若因表面平靖便撤防裁饷，一遇旱蝗必瞬间死灰复燃！臣请仍行“四正六隅”分区驻防之网以绝后患——唯需岁加“剿饷”二百八十万两养兵，清流必骂臣苛敛，伏乞圣断！`
+          : '臣杨嗣昌谨呈宏图：流寇之所以屡剿不绝，乃因贼众流窜四方、各省官军画地自守！臣献“四正六隅、十面张网”之策：以陕西、河南、湖广、凤阳为四正，专设巡抚分防围堵，以六隅总督督率大军随贼所向合围聚歼，百日可平中原！然此举须募精兵十二万，急需岁加“剿饷”二百八十万两！唯清流言官骂臣“夺情不孝、横征暴敛”，臣愿独担骂名，伏乞圣断！',
+        groundTruth: {
+          distortion: 'honest',
+          summary: rebelsSuppressed
+            ? `精准戳中「火苗与土壤」的死结！军事胜利虽把${chuangLeader}打入山林蛰伏，但若为防复叛而强加“剿饷”，反会把本已安分的陕豫灾民再次逼上绝路；唯有不动三饷、以存银/内帑兼顾防务与赈济，方能真正拔除造反土壤！`
+            : '明末战略与财政的经典悖论！杨嗣昌“四正六隅”在军事部署上确系高明之极（历史上一度把李自成打得只剩十八骑躲进商洛山！），但为此强加“剿饷”却把更多活不下去的中原农民硬生生逼成了新的流寇！若国库能另辟财源（如开海、商税、内帑）供其合围而不加剿饷，将是扭转乾坤的神来之笔！',
+          involvedMinisterId: 'yang_sichang',
+          region: 'central',
+          army: 'qinjun',
+          severity: 'large',
+          recommendedActionHint: '战略可行，加派极毒！若太仓或内帑挤得出钱，千万别用“加征剿饷”饮鸩止渴！',
+        },
+        audited: false,
+        auditReport:
+          '【户部与东厂密核】杨嗣昌的“十面张网”确能锁死流寇流窜链条；然若再加剿饷，河南、山东今年蝗灾颗粒无收之州县必即刻遍地生变，堪称“前门压住残贼，后门逼出十万新民”！',
       choices: [
         {
           id: 'yang_net_add_tax',
@@ -2218,7 +2252,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
       ],
       resolved: false,
-    }),
+    }
+    },
   },
 
   // 9c. 崇祯十一年春（Turn 43）：宋应星呈《天工开物》请革新火药冶铁工坊（联动 western_firearms）
@@ -2775,32 +2810,42 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 56,
     maxTurn: 59,
     condition: (s) => !s.secretPeaceActive,
-    build: (s) => ({
-      id: `hist_songjin_${s.turn}`,
-      turn: s.turn,
-      title: '【辽东十万火急】松锦大战！洪承畴率十三万精锐赴援锦州，催战还是稳守？',
-      senderId: 'hong_chengchou',
-      senderName: '洪承畴与兵部急奏',
-      senderTitle: '蓟辽督师',
-      senderFaction: 'pragmatists',
-      category: 'historical',
-      urgency: 'crisis',
-      isHistorical: true,
-      isAiGenerated: false,
-      content:
-        '陛下圣鉴！大清围困锦州祖大寿甚急，臣洪承畴统率吴三桂等八总兵、明朝最后十三万精锐云集宁远松山！臣拟“步步为营、携半年粮草稳扎稳打”，然兵部以“太仓无力久供十三万大军粮饷”为由，屡下严旨催臣三日内浪战速决！若轻进遭皇太极截断粮道，大明关外精锐恐全军覆没！',
-      groundTruth: {
-        distortion: 'honest',
-        summary: '松锦之战乃大明辽东国运最后一搏！洪承畴步步为营之策完全正确；历史悲剧正是崇祯因急躁心疼军费、强令速战导致十三万关宁精锐灰飞烟灭、洪承畴被俘降清！',
-        region: 'liaodong',
-        army: 'guanning',
-        involvedMinisterId: 'hong_chengchou',
-        severity: 'large',
-        recommendedActionHint: '宁可砸锅卖铁掏内帑供粮，也绝不可强催洪承畴浪战！',
-      },
-      audited: false,
-      auditReport:
-        '【东厂辽东密报】皇太极正患鼻衄卧病，却仍亲驰松山布下口袋阵，专等明军贪功冒进截断笔架山粮草！唯有稳守粮道、以重炮耗之，清军粮尽自退！',
+    build: (s) => {
+      const cannonsSaved = Boolean(s.flags.wuqiao_cannons_saved)
+      const qingHasCannons = Boolean(s.flags.qing_got_red_cannons)
+      const foundryBuilt = Boolean(s.flags.tiangong_foundry_built)
+      const artilleryNote = foundryBuilt
+        ? '幸赖天工格物工坊新铸精良火炮源源北运，我军火力隐隐压过八旗一头！'
+        : cannonsSaved
+          ? '幸昔年吴桥未失红夷巨炮，清军攻城重炮短缺，利于我军步步筑垒耗敌！'
+          : qingHasCannons
+            ? '更棘手者，清军挟昔年吴桥叛军带去之乌真超哈红夷重炮狂轰锦州外堡，守军伤亡惨重！'
+            : ''
+      return {
+        id: `hist_songjin_${s.turn}`,
+        turn: s.turn,
+        title: '【辽东十万火急】松锦大战！洪承畴率十三万精锐赴援锦州，催战还是稳守？',
+        senderId: 'hong_chengchou',
+        senderName: '洪承畴与兵部急奏',
+        senderTitle: '蓟辽督师',
+        senderFaction: 'pragmatists',
+        category: 'historical',
+        urgency: 'crisis',
+        isHistorical: true,
+        isAiGenerated: false,
+        content: `陛下圣鉴！大清围困锦州祖大寿甚急，臣洪承畴统率吴三桂等八总兵、明朝关外主力云集宁远松山！${artilleryNote}臣拟“步步为营、携半年粮草稳扎稳打”，然兵部以“太仓无力久供十三万大军粮饷”为由，屡下严旨催臣三日内浪战速决！若轻进遭皇太极截断粮道，大明关外精锐恐全军覆没！`,
+        groundTruth: {
+          distortion: 'honest',
+          summary: '松锦之战乃大明辽东国运最后一搏！洪承畴步步为营之策完全正确；历史悲剧正是崇祯因急躁心疼军费、强令速战导致十三万关宁精锐灰飞烟灭、洪承畴被俘降清！',
+          region: 'liaodong',
+          army: 'guanning',
+          involvedMinisterId: 'hong_chengchou',
+          severity: 'large',
+          recommendedActionHint: '宁可砸锅卖铁掏内帑供粮，也绝不可强催洪承畴浪战！',
+        },
+        audited: false,
+        auditReport:
+          '【东厂辽东密报】皇太极正患鼻衄卧病，却仍亲驰松山布下口袋阵，专等明军贪功冒进截断笔架山粮草！唯有稳守粮道、以重炮耗之，清军粮尽自退！',
       audienceSeed: {
         topic: '松锦决战御前廷议：掏空内帑供其稳打，还是严旨催战速决？',
         context: '大明最后十三万关宁精锐集结松山，太仓银库见底。兵部催战省钱，洪承畴密奏稳守方能必胜，众臣唇枪舌剑。',
@@ -2891,7 +2936,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
       ],
       resolved: false,
-    }),
+    }
+    },
   },
 
   // 12b. 崇祯十五年春（Turn 58）：陈新甲秘密议和泄露案！（明末第一背锅名场面，附 audienceSeed）
@@ -3174,33 +3220,39 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       s.ministers.sun_chuanting &&
       s.ministers.sun_chuanting.status !== 'executed' &&
       s.ministers.sun_chuanting.status !== 'dead',
-    build: (s) => ({
-      id: `hist_sun_tongguan_${s.turn}`,
-      turn: s.turn,
-      title: '【大明最后脊梁】督师孙传庭泣请宽限练兵筹粮，秦中士绅与兵部却联名催战出潼关！',
-      senderId: 'sun_chuanting',
-      senderName: '孙传庭',
-      senderTitle: '兵部尚书兼督师七省（秦军主帅）',
-      senderFaction: 'pragmatists',
-      category: 'historical',
-      urgency: 'crisis',
-      isHistorical: true,
-      isAiGenerated: false,
-      content:
-        '臣孙传庭顿首泣血：今大明关外已残，唯一能与李自成数十万闯军正面抗衡者，唯臣在关中含辛茹苦练成之十万秦军新兵与三万辆火炮战车！然新兵成军未及半载、马匹枪械犹欠三成、关中连阴大雨泥泞难行！奈何陕西乡绅不愿养兵，竟勾结朝中科道日日弹劾臣“拥兵自重、糜费钱粮”，兵部更连发七道金牌催臣即刻出潼关与闯贼决战！陛下明鉴：此军一溃，秦中不可复守，大明便再无一旅可战之师矣！',
-      groundTruth: {
-        distortion: 'honest',
-        summary:
-          '“传庭死而明亡矣！”大明帝国最后一次战略生死抉择！历史中崇祯听信陕西乡绅催战与太仓无银之焦虑，硬逼粮草未足、遇上连日暴雨的孙传庭仓促出潼关浪战，导致明朝最后十万机动精锐全军覆没、潼关西安一夜易主！只要扛住催战压力、发内帑保孙传庭再练兵备粮，秦军必能成为粉碎闯军的铁拳！',
-        involvedMinisterId: 'sun_chuanting',
-        region: 'central',
-        army: 'qinjun',
-        severity: 'large',
-        recommendedActionHint: '绝不要重演“瞎催战逼死孙传庭”的历史悲剧！给足时间与粮饷，大明脊梁就不会断！',
-      },
-      audited: false,
-      auditReport:
-        '【王承恩密奏】皇爷万不可轻催！关中已连下二十日秋雨，粮车陷泥、新兵火绳全湿！而李自成正把二十万大军埋伏在郏县、汝州以逸待劳，就等朝廷发疯把孙传庭逼出潼关往口袋里钻！',
+    build: (s) => {
+      const rebelsLow = s.rebelStrength <= 24
+      const soil = Math.round(s.rebelSoil ?? 40)
+      return {
+        id: `hist_sun_tongguan_${s.turn}`,
+        turn: s.turn,
+        title: rebelsLow
+          ? '【关中屯防之争】督师孙传庭泣请留守潼关屯田防流民复炽，乡绅与兵部却催裁秦军出关！'
+          : '【大明最后脊梁】督师孙传庭泣请宽限练兵筹粮，秦中士绅与兵部却联名催战出潼关！',
+        senderId: 'sun_chuanting',
+        senderName: '孙传庭',
+        senderTitle: '兵部尚书兼督师七省（秦军主帅）',
+        senderFaction: 'pragmatists',
+        category: 'historical',
+        urgency: 'crisis',
+        isHistorical: true,
+        isAiGenerated: false,
+        content: rebelsLow
+          ? `臣孙传庭顿首泣陈：今虽大股流寇暂遁深山、锋芒稍敛，然关中连年旱蝗、陕豫造反土壤犹达 ${soil}/100！李自成残部与大西余党正潜伏山野静候官军空虚！奈何陕西乡绅不愿再担养兵之费，竟勾结科道弹劾臣“无贼拥兵、糜费钱粮”，兵部更连发七道金牌催臣即刻冒雨出潼关清剿搜山或裁撤秦军！陛下明鉴：此军一散，关中政令再断，三秦大地必立时复燃！`
+          : '臣孙传庭顿首泣血：今大明关外已残，唯一能与李自成数十万闯军正面抗衡者，唯臣在关中含辛茹苦练成之十万秦军新兵与三万辆火炮战车！然新兵成军未及半载、马匹枪械犹欠三成、关中连阴大雨泥泞难行！奈何陕西乡绅不愿养兵，竟勾结朝中科道日日弹劾臣“拥兵自重、糜费钱粮”，兵部更连发七道金牌催臣即刻出潼关与闯贼决战！陛下明鉴：此军一溃，秦中不可复守，大明便再无一旅可战之师矣！',
+        groundTruth: {
+          distortion: 'honest',
+          summary:
+            '“传庭死而明亡矣！”大明帝国最后一次战略生死抉择！不论闯军是在明处还是蛰伏商洛，一旦听信陕西乡绅催战逼粮令孙传庭仓促冒雨浪战，最后十万秦军精锐必将折损殆尽、关中立刻复燃！给足粮饷与时间稳守潼关，方能保住大明脊梁！',
+          involvedMinisterId: 'sun_chuanting',
+          region: 'central',
+          army: 'qinjun',
+          severity: 'large',
+          recommendedActionHint: '绝不要重演“瞎催战逼死孙传庭”的历史悲剧！给足时间与粮饷，大明脊梁就不会断！',
+        },
+        audited: false,
+        auditReport:
+          '【王承恩密奏】皇爷万不可轻催！关中已连下二十日秋雨，粮车陷泥、新兵火绳全湿！而闯营探马正紧盯潼关动静，就等朝廷发疯把孙传庭逼出关门往泥潭口袋里钻！',
       audienceSeed: {
         topic: '潼关出战大议：咬牙供粮让孙传庭稳练成军，还是限期出关一战定乾坤？',
         context: '乾清宫烛火摇曳，兵部与关中乡绅出身的御史齐声催促秦军立刻出关解河南之围，户部哭穷称供不起大军坐食；孙传庭托倪元璐带回血书，死谏切莫浪战！',
@@ -3325,7 +3377,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
       ],
       resolved: false,
-    }),
+    }
+    },
   },
 
   // 12e. 崇祯十六年春（Turn 62）：皇太极暴崩 · 多尔衮摄政关外内乱
@@ -3696,109 +3749,118 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_jiashen_south_move',
     minTurn: 66,
     maxTurn: 67,
-    build: (s) => ({
-      id: `hist_jiashen_south_${s.turn}`,
-      turn: s.turn,
-      title: '【崇祯十七年惊变】左中允李明睿密奏南迁金陵疏',
-      senderId: s.offices.grand_secretary ?? 'fan_jingwen',
-      senderName: '李明睿与内阁密奏',
-      senderTitle: '乾清宫密议',
-      senderFaction: 'donglin',
-      category: 'historical',
-      urgency: 'crisis',
-      isHistorical: true,
-      isAiGenerated: false,
-      content:
-        '陛下密览！今岁甲申，天下危局已至最后关头。臣李明睿泣血密奏：若北疆与中原危机难解，不如效唐玄宗幸蜀、宋高宗渡江故事，速奉圣驾与太子南迁南京留都，凭长江天险与江南财赋图谋中兴！然兵科给事中光时亨当廷大骂“奉太子往江南，诸臣意欲何为？莫非欲效灵武故事乎！”群臣顿时噤若寒蝉，无人敢替陛下担此骂名！',
-      groundTruth: {
-        distortion: 'honest',
-        summary: '甲申终极抉择！若局势已危且南京筹备充足，扛住骂名南迁可保大明半壁江山；若此时京师犹固、双线已稳，则无需南迁，直奔崇祯中兴！',
-        region: 'nanjing',
-        severity: 'large',
-        recommendedActionHint: '视当前京畿与双线局势而定：稳则死守迎中兴，危且留都已备则毅然南迁！',
-      },
-      audited: false,
-      auditReport:
-        '【王承恩密报】叫骂南迁最凶之光时亨，私下早已遣家眷携细软南逃，口称忠义实则怕替圣上担责罢了！此刻全看圣上自决。',
-      audienceSeed: {
-        topic: '甲申终极廷议：南迁南京留都，还是君王死社稷？',
-        context: '崇祯十七年，历史走到命运的十字路口。群臣互相推诿绝不肯主动担下“主张南迁”的黑锅，等待皇帝亲口定夺。',
-        participantIds: ['fan_jingwen', 'ni_yuanlu', 'zhou_yanru', 'wang_chengen'],
-        fallbackExchanges: [
+    build: (s) => {
+      const capitalSecure =
+        s.regions.jingji.control >= 62 && s.rebelStrength <= 38 && s.qingPressure <= 50
+      return {
+        id: `hist_jiashen_south_${s.turn}`,
+        turn: s.turn,
+        title: capitalSecure
+          ? '【甲申前夕密议】左中允李明睿奏请充实南京陪都备不虞、群臣力争稳守神京疏'
+          : '【崇祯十七年惊变】左中允李明睿密奏南迁金陵疏',
+        senderId: s.offices.grand_secretary ?? 'fan_jingwen',
+        senderName: '李明睿与内阁密奏',
+        senderTitle: '乾清宫密议',
+        senderFaction: 'donglin',
+        category: 'historical',
+        urgency: capitalSecure ? 'urgent' : 'crisis',
+        isHistorical: true,
+        isAiGenerated: false,
+        content: capitalSecure
+          ? '陛下密览！今岁甲申，虽赖陛下十六载焦劳、京畿与双线尚稳，然小冰河余威犹存、关外多尔衮与蛰伏流寇仍伺机而动！臣李明睿深谋远虑密奏：宜趁神京安堵之际，遣重臣暗中整备南京留都水师与漕运陪都以备万一之虞！然兵科给事中光时亨当廷怒斥“今日天威犹固，何出南幸不祥之言动摇军心”，群臣各执一词，静待圣裁！'
+          : '陛下密览！今岁甲申，天下危局已至最后关头。臣李明睿泣血密奏：若北疆与中原危机难解，不如效唐玄宗幸蜀、宋高宗渡江故事，速奉圣驾与太子南迁南京留都，凭长江天险与江南财赋图谋中兴！然兵科给事中光时亨当廷大骂“奉太子往江南，诸臣意欲何为？莫非欲效灵武故事乎！”群臣顿时噤若寒蝉，无人敢替陛下担此骂名！',
+        groundTruth: {
+          distortion: 'honest',
+          summary: capitalSecure
+            ? '如今神京稳固、双线受控，直抒“天子守国门”之志即可大幅提振威望迎战甲申大考；当然若想为南洋/留都留一手后路亦可相机筹备。'
+            : '甲申终极抉择！若局势已危且南京筹备充足，扛住骂名南迁可保大明半壁江山；若此时京师犹固、双线已稳，则无需南迁，直奔崇祯中兴！',
+          region: 'nanjing',
+          severity: 'large',
+          recommendedActionHint: '视当前京畿与双线局势而定：稳则死守迎中兴，危且留都已备则毅然南迁！',
+        },
+        audited: false,
+        auditReport:
+          '【王承恩密报】叫骂南迁最凶之光时亨，私下早已遣家眷携细软南逃，口称忠义实则怕替圣上担责罢了！此刻全看圣上自决。',
+        audienceSeed: {
+          topic: '甲申终极廷议：南迁南京留都，还是君王死社稷？',
+          context: '崇祯十七年，历史走到命运的十字路口。群臣互相推诿绝不肯主动担下“主张南迁”的黑锅，等待皇帝亲口定夺。',
+          participantIds: ['fan_jingwen', 'ni_yuanlu', 'zhou_yanru', 'wang_chengen'],
+          fallbackExchanges: [
+            {
+              speakerId: 'fan_jingwen',
+              speakerName: '范景文',
+              mood: '老泪纵横，磕头有声',
+              content: '陛下！若京师万一有失，至少当先遣太子南下金陵以存太祖宗庙血脉，骂名臣愿一肩担之！',
+            },
+            {
+              speakerId: 'zhou_yanru',
+              speakerName: '周延儒',
+              mood: '眼神闪躲，支吾其词',
+              content: '这个……南迁事关重大，清议汹汹，还是……还是请陛下圣裁，臣等不敢妄议祖陵大事啊。',
+            },
+            {
+              speakerId: 'wang_chengen',
+              speakerName: '王承恩',
+              mood: '神色凄然却无比坚定',
+              content: '皇爷，无论北守还是南幸，老奴这把老骨头，都跟定皇爷了。',
+            },
+          ],
+          fallbackDecrees: [
+            {
+              label: '朕自己背这骂名！即刻筹备南迁南京留都',
+              description: '大幅提升南迁筹备度，若京师失守将触发【偏安江左·南明续命】',
+              actions: [
+                { type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true },
+                { type: 'ADJUST_GLOBAL', stat: 'southernPrep', sign: 1, tier: 'large' },
+                { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -5 },
+              ],
+              outcomeText: '你拍案长叹：“既诸臣惜名，朕自担之！”漕船与禁卫连夜暗集通州，为大明留下一线火种。',
+            },
+            {
+              label: '天子守国门！绝不南迁，尽调关宁与京师决一死战',
+              description: '威望与守军士气大振，赌上国运迎战甲申大考！',
+              actions: [
+                { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
+                { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
+                { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
+              ],
+              outcomeText: '你正冠端坐乾清宫：“朕乃大明天子，岂有弃祖宗陵寝南逃之理！”京师军民闻之士气一振！',
+            },
+          ],
+        },
+        choices: [
           {
-            speakerId: 'fan_jingwen',
-            speakerName: '范景文',
-            mood: '老泪纵横，磕头有声',
-            content: '陛下！若京师万一有失，至少当先遣太子南下金陵以存太祖宗庙血脉，骂名臣愿一肩担之！',
-          },
-          {
-            speakerId: 'zhou_yanru',
-            speakerName: '周延儒',
-            mood: '眼神闪躲，支吾其词',
-            content: '这个……南迁事关重大，清议汹汹，还是……还是请陛下圣裁，臣等不敢妄议祖陵大事啊。',
-          },
-          {
-            speakerId: 'wang_chengen',
-            speakerName: '王承恩',
-            mood: '神色凄然却无比坚定',
-            content: '皇爷，无论北守还是南幸，老奴这把老骨头，都跟定皇爷了。',
-          },
-        ],
-        fallbackDecrees: [
-          {
-            label: '朕自己背这骂名！即刻筹备南迁南京留都',
-            description: '大幅提升南迁筹备度，若京师失守将触发【偏安江左·南明续命】',
-            actions: [
-              { type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true },
-              { type: 'ADJUST_GLOBAL', stat: 'southernPrep', sign: 1, tier: 'large' },
-              { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -5 },
-            ],
-            outcomeText: '你拍案长叹：“既诸臣惜名，朕自担之！”漕船与禁卫连夜暗集通州，为大明留下一线火种。',
-          },
-          {
-            label: '天子守国门！绝不南迁，尽调关宁与京师决一死战',
-            description: '威望与守军士气大振，赌上国运迎战甲申大考！',
+            id: 'jiashen_hold_capital',
+            label: '天子守国门！绝不南迁，决战甲申以定中兴！',
+            stampText: '祖宗社稷在此，朕与京师共存亡！',
+            description: '威望暴涨、鼓舞防线，若实力够硬将直通【崇祯中兴】或【君王死社稷】。',
+            tone: 'rational',
             actions: [
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
               { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
               { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
             ],
-            outcomeText: '你正冠端坐乾清宫：“朕乃大明天子，岂有弃祖宗陵寝南逃之理！”京师军民闻之士气一振！',
+            responseText: '誓守国门之诏晓谕天下，九门守军齐呼万岁。大明是重演煤山悲歌，还是逆天中兴，尽在此一役！',
+            chronicleText: '甲申之春，帝斥南迁议，宣示与社稷共存亡。',
+          },
+          {
+            id: 'jiashen_move_south',
+            label: '朕独担骂名！火速整备漕船护驾南迁留都！',
+            stampText: '诸臣皆惜清名，骂名朕自担之！速备南幸！',
+            description: '大幅提升南迁筹备度，一旦北方倾覆立刻转入南明划江而治。',
+            tone: 'compromise',
+            actions: [
+              { type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true },
+              { type: 'ADJUST_GLOBAL', stat: 'southernPrep', sign: 1, tier: 'large' },
+              { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -6 },
+            ],
+            responseText: '你挥笔签发密诏，不再等那帮嘴炮言官表态！南京留都水师与粮草迅速接应北上。',
+            chronicleText: '甲申危迫，帝独决南迁大计，敕留都备驾以存正朔。',
           },
         ],
-      },
-      choices: [
-        {
-          id: 'jiashen_hold_capital',
-          label: '天子守国门！绝不南迁，决战甲申以定中兴！',
-          stampText: '祖宗社稷在此，朕与京师共存亡！',
-          description: '威望暴涨、鼓舞防线，若实力够硬将直通【崇祯中兴】或【君王死社稷】。',
-          tone: 'rational',
-          actions: [
-            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
-            { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
-            { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
-          ],
-          responseText: '誓守国门之诏晓谕天下，九门守军齐呼万岁。大明是重演煤山悲歌，还是逆天中兴，尽在此一役！',
-          chronicleText: '甲申之春，帝斥南迁议，宣示与社稷共存亡。',
-        },
-        {
-          id: 'jiashen_move_south',
-          label: '朕独担骂名！火速整备漕船护驾南迁留都！',
-          stampText: '诸臣皆惜清名，骂名朕自担之！速备南幸！',
-          description: '大幅提升南迁筹备度，一旦北方倾覆立刻转入南明划江而治。',
-          tone: 'compromise',
-          actions: [
-            { type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true },
-            { type: 'ADJUST_GLOBAL', stat: 'southernPrep', sign: 1, tier: 'large' },
-            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -6 },
-          ],
-          responseText: '你挥笔签发密诏，不再等那帮嘴炮言官表态！南京留都水师与粮草迅速接应北上。',
-          chronicleText: '甲申危迫，帝独决南迁大计，敕留都备驾以存正朔。',
-        },
-      ],
-      resolved: false,
-    }),
+        resolved: false,
+      }
+    },
   },
 
   // 15. 崇祯十七年春（Turn 67）：煤山前夜 · 百官装病不上朝 / 甲申大考 · 中兴在望

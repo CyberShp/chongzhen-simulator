@@ -2,8 +2,12 @@ import { clamp, formatImperialDate } from './dateUtils'
 import type {
   ArmyId,
   ArmyState,
+  ChuangRivalStatus,
+  DaxiRivalStatus,
   Difficulty,
+  FatedRivalsState,
   GameState,
+  QingRivalStatus,
   RebelCampaignState,
   RebelNodeId,
   RegionId,
@@ -45,6 +49,27 @@ export const REGION_LABELS: Record<RegionId, string> = {
   nanjing: '南京留都',
 }
 
+export const CHUANG_STATUS_LABELS: Record<ChuangRivalStatus, string> = {
+  active: '流窜征战',
+  hiding: '遁入商洛蛰伏',
+  resurgent: '死灰复炽',
+  routed: '暂受遏制',
+}
+
+export const DAXI_STATUS_LABELS: Record<DaxiRivalStatus, string> = {
+  active: '江淮湖广流击',
+  feigned_truce: '谷城诈降受抚',
+  mutinied: '撕约复叛',
+  routed: '退避川鄂',
+}
+
+export const QING_STATUS_LABELS: Record<QingRivalStatus, string> = {
+  frontal: '正面压境辽西',
+  flanking_mongol: '抚蒙绕道叩塞',
+  regrouping: '收兵盛京整训',
+  succession_crisis: '大汗暴崩争位',
+}
+
 export function getRebelNodeIndex(node: RebelNodeId): number {
   return REBEL_ROUTE_ORDER.indexOf(node)
 }
@@ -57,6 +82,54 @@ export function createInitialRebelCampaign(difficulty: Difficulty): RebelCampaig
     nodesFallen: [],
     momentum: isHell ? 30 : 20,
   }
+}
+
+export function createInitialRivals(turn = 1): FatedRivalsState {
+  return {
+    chuangLeader: turn >= 34 ? '李自成' : '高迎祥',
+    chuangStatus: 'active',
+    chuangDormantTurns: 0,
+    daxiLeader: '张献忠',
+    daxiStatus: 'active',
+    daxiTruceTurns: 0,
+    qingLeader: turn >= 62 ? '多尔衮' : '皇太极',
+    qingStatus: turn >= 62 ? 'succession_crisis' : 'frontal',
+  }
+}
+
+/**
+ * Computes structural peasant-rebellion soil (0-100):
+ * Even when armies smash active rebel bands ("火苗"), unresolved famine in Shaanxi/Henan,
+ * heavy Sanxiang surtaxes, administrative paralysis ("政令难达陕西"), and corruption
+ * keep the rebellion soil fertile for inevitable resurgence.
+ */
+export function computeRebelSoil(state: GameState): number {
+  const disasterFactor = Math.max(0, state.regions.central.disaster - 18) * 0.56
+  const sanxiangFactor = state.fiscal.sanxiangLevel * 12
+  const efficiency = state.executionEfficiency ?? 0.85
+  const adminBreakdown = Math.max(0, (0.86 - efficiency) * 68)
+  const corruptionDrag = Math.max(0, (state.fiscal.corruptionRate - 0.16) * 52)
+  const moraleDrag = Math.max(0, (56 - state.peopleMorale) * 0.42)
+  const controlDrag = Math.max(0, (70 - state.regions.central.control) * 0.22)
+
+  let flagMod = 0
+  if (state.flags.shaanxi_saved_early) flagMod -= 6
+  if (state.flags.li_zicheng_unemployed) flagMod += 6
+  if (state.fiscal.westernFirearmsActive) flagMod -= 5
+
+  return clamp(
+    Math.round(
+      disasterFactor +
+        sanxiangFactor +
+        adminBreakdown +
+        corruptionDrag +
+        moraleDrag +
+        controlDrag +
+        flagMod,
+    ),
+    0,
+    100,
+  )
 }
 
 /**
@@ -309,21 +382,67 @@ export function resolveWarfareAndLogistics(
   const centralPower = computeRegionGarrisonPower(state, 'central')
   const jingjiPower = computeRegionGarrisonPower(state, 'jingji')
 
-  // 4. Liaodong & Qing / Jurchen front
+  // Ensure V5.0 fated rivals & rebellion soil state exist
+  if (!state.rivals) {
+    state.rivals = createInitialRivals(state.turn)
+  }
+  const rivals = state.rivals
+  const soilTarget = computeRebelSoil(state)
+  state.rebelSoil = clamp(
+    Math.round((state.rebelSoil ?? soilTarget) * 0.55 + soilTarget * 0.45),
+    0,
+    100,
+  )
+
+  // 4. Liaodong & Qing / Jurchen front (with historical flag effects & Hong Taiji flanking adaptation)
   const liaodongCmdId = state.offices.liaodong_commander
   const liaodongCmdBonus =
     liaodongCmdId && state.ministers[liaodongCmdId]
       ? (state.ministers[liaodongCmdId].ability - 50) * 0.07
       : -2.5
   const westernDefBonus =
-    state.westernTech * 0.035 + ((state.externalPowers?.macauGuns ?? 22) >= 55 ? 0.8 : 0)
-  const koreaFlankBonus = ((state.externalPowers?.koreaPidao ?? 42) - 40) * 0.045
+    state.westernTech * 0.035 +
+    ((state.externalPowers?.macauGuns ?? 22) >= 55 ? 0.8 : 0) +
+    (state.flags.tiangong_foundry_built ? 1.1 : 0) +
+    (state.flags.four_cities_recovered ? 0.6 : 0)
+  const koreaFlankBonus =
+    ((state.externalPowers?.koreaPidao ?? 42) - 40) * 0.045 +
+    (state.flags.dongjiang_stabilized ? 0.8 : 0)
+  const cannonFlagMod = state.flags.qing_got_red_cannons
+    ? 1.5
+    : state.flags.wuqiao_cannons_saved
+      ? -1.0
+      : 0
+
+  // Hong Taiji -> Dorgon succession window around Turn 62
+  if (state.turn >= 62 && rivals.qingLeader === '皇太极') {
+    rivals.qingLeader = '多尔衮'
+    rivals.qingStatus = 'succession_crisis'
+  } else if (state.turn >= 65 && rivals.qingStatus === 'succession_crisis') {
+    rivals.qingStatus = 'flanking_mongol'
+  }
+
+  // Frontal stalemate forces Hong Taiji to adapt via Mongol bypass flanking rather than dying
+  if (
+    rivals.qingStatus === 'frontal' &&
+    liaodongPower >= 66 &&
+    state.qingPressure >= 40 &&
+    state.turn >= 10 &&
+    state.turn < 62
+  ) {
+    rivals.qingStatus = 'flanking_mongol'
+    events.push(
+      '【八旗变阵】关宁坚城难撼，皇太极收锋不与硬拼，转行抚蒙绕道之策，伺机从喜峰、宣大边墙入塞放血！',
+    )
+  }
+
+  const successionOffset = rivals.qingStatus === 'succession_crisis' ? -2.5 : 0
   const peaceOffset = state.secretPeaceActive ? -4 : 0
   const autumnSurge = season === 'autumn' ? 5 : 2
 
   if (liaodongPower < 20) {
     // Liaodong is undefended! Huge Qing surge and control collapse
-    const emptySurge = Math.round(((season === 'autumn' ? 11 : 7) + peaceOffset) * diffMult)
+    const emptySurge = Math.round(((season === 'autumn' ? 11 : 7) + peaceOffset + cannonFlagMod) * diffMult)
     state.qingPressure = clamp(state.qingPressure + Math.max(2, emptySurge), 0, 100)
     state.regions.liaodong.control = clamp(
       state.regions.liaodong.control - Math.round(9 * diffMult),
@@ -334,29 +453,53 @@ export function resolveWarfareAndLogistics(
   } else {
     const garrisonDefense = (liaodongPower - 52) * 0.075 + westernDefBonus + koreaFlankBonus
     const qingDelta = Math.round(
-      (autumnSurge + peaceOffset - liaodongCmdBonus - garrisonDefense) * diffMult,
+      (autumnSurge + peaceOffset + cannonFlagMod + successionOffset - liaodongCmdBonus - garrisonDefense) *
+        diffMult,
     )
-    state.qingPressure = clamp(state.qingPressure + qingDelta, 0, 100)
+    const nextQing = clamp(state.qingPressure + qingDelta, 0, 100)
+    // Secret peace truce holds Qing at a standoff floor (~22) rather than destroying the Qing army
+    state.qingPressure =
+      state.secretPeaceActive && qingDelta < 0 && state.qingPressure >= 22
+        ? Math.max(22, nextQing)
+        : nextQing
   }
 
   state.regions.liaodong.qingThreat = state.qingPressure
 
+  const flankingRaidTrigger =
+    rivals.qingStatus === 'flanking_mongol' &&
+    season === 'autumn' &&
+    state.qingPressure >= 60 &&
+    jingjiPower < 52
+
   const vulnerableForAutumnRaid =
     !state.secretPeaceActive &&
     ((season === 'autumn' && state.qingPressure >= 68 && liaodongPower < 58) ||
-      (liaodongPower < 15 && state.qingPressure >= 58))
+      (liaodongPower < 15 && state.qingPressure >= 58) ||
+      flankingRaidTrigger)
 
   if (vulnerableForAutumnRaid) {
     const jingjiShield = Math.min(0.45, jingjiPower * 0.005)
+    const cannonRaidExtra = state.flags.qing_got_red_cannons
+      ? 4
+      : state.flags.wuqiao_cannons_saved
+        ? -2
+        : 0
     const raidDamage = Math.max(
       4,
-      Math.round((state.qingPressure - 50) * 0.36 * (1 - jingjiShield) * diffMult),
+      Math.round(
+        ((state.qingPressure - 50) * 0.36 + cannonRaidExtra) * (1 - jingjiShield) * diffMult,
+      ),
     )
     state.regions.jingji.control = clamp(state.regions.jingji.control - raidDamage, 0, 100)
     state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - 18))
     state.emperor.prestige = clamp(state.emperor.prestige - 6, 0, 100)
     state.emperor.suspicion = clamp(state.emperor.suspicion + 6, 0, 100)
-    events.push(`建奴破长城口入寇京畿！京郊惨遭劫掠，京畿掌控骤降 ${raidDamage} 点！`)
+    events.push(
+      flankingRaidTrigger
+        ? `${rivals.qingLeader}避开关宁正面、绕道蒙古破宣大喜峰边墙入塞劫掠！京畿掌控骤降 ${raidDamage} 点！`
+        : `建奴破长城口入寇京畿！京郊惨遭劫掠，京畿掌控骤降 ${raidDamage} 点！`,
+    )
   } else if (state.qingPressure >= 75) {
     state.regions.liaodong.control = clamp(
       state.regions.liaodong.control - Math.round(5 * diffMult),
@@ -365,9 +508,27 @@ export function resolveWarfareAndLogistics(
     )
   }
 
-  // 5. Central China & 6-City Rebel Campaign
+  // 5. Central China & 6-City Rebel Campaign (Spark vs Rebellion Soil + Chuang Resilience)
+  // Leader succession: Gao Yingxiang -> Li Zicheng (historical 黑水峪 / defeat triggers sharper successor)
+  if (
+    rivals.chuangLeader === '高迎祥' &&
+    (state.turn >= 34 || (state.turn >= 24 && state.rebelStrength <= 22))
+  ) {
+    rivals.chuangLeader = '李自成'
+    events.push(
+      '【闯王易帜】高迎祥折损退败，部将李自成收拢陕豫流众接掌「闯王」大旗，贼营纪律与韧性骤增！',
+    )
+  }
+
   const sanxiangAgitation = state.fiscal.sanxiangLevel * 2.2
   const famineConversion = Math.max(0, (state.regions.central.disaster - 38) * 0.14)
+  // Administrative paralysis ("政令难达陕西") & fertile rebellion soil feed organic resurgence
+  const soilFeed =
+    state.rebelSoil >= 50
+      ? (state.rebelSoil - 46) * 0.11
+      : state.rebelSoil <= 24
+        ? -2.2
+        : 0
   const rebelCmdId = state.offices.rebel_commander
   const rebelCmdBonus =
     rebelCmdId && state.ministers[rebelCmdId]
@@ -380,9 +541,16 @@ export function resolveWarfareAndLogistics(
     state.armies.guanning.strength >= 40
 
   const centralGarrisonDrag = Number(clamp((centralPower - 36) * 0.09, -4.2, 6.5).toFixed(2))
+  const foundryRebelBonus = state.flags.tiangong_foundry_built ? 0.8 : 0
 
   let rebelDelta = Math.round(
-    (sanxiangAgitation + famineConversion - rebelCmdBonus - centralGarrisonDrag) * diffMult,
+    (sanxiangAgitation +
+      famineConversion +
+      soilFeed -
+      rebelCmdBonus -
+      centralGarrisonDrag -
+      foundryRebelBonus) *
+      diffMult,
   )
 
   if (guanningInCentral) {
@@ -394,19 +562,67 @@ export function resolveWarfareAndLogistics(
     events.push('【中原防空】陕豫中原无主力官军坐镇，流寇借机焚掠州县、势头暴涨！')
   }
 
-  state.rebelStrength = clamp(state.rebelStrength + rebelDelta, 0, 100)
-  if (rebelDelta > 0) {
-    state.regions.central.rebelPresence = clamp(
-      state.regions.central.rebelPresence + rebelDelta,
-      0,
-      100,
-    )
+  // Fated rival resilience: Chuang camp hides in Shangluo mountains instead of permanently vanishing
+  if (rivals.chuangStatus === 'hiding') {
+    rivals.chuangDormantTurns += 1
+    const canResurge =
+      rivals.chuangDormantTurns >= 2 &&
+      (state.rebelSoil >= 54 ||
+        (state.rebelSoil >= 40 &&
+          (centralPower < 28 ||
+            state.climateSeverity >= 4 ||
+            (state.executionEfficiency ?? 0.85) < 0.72)))
+    if (canResurge) {
+      rivals.chuangStatus = 'resurgent'
+      rivals.chuangDormantTurns = 0
+      const surge = clamp(Math.round(12 + (state.rebelSoil - 36) * 0.35), 12, 26)
+      state.rebelStrength = clamp(Math.max(26, state.rebelStrength + surge), 0, 100)
+      state.regions.central.rebelPresence = clamp(
+        state.regions.central.rebelPresence + Math.round(surge * 0.8),
+        0,
+        100,
+      )
+      events.push(
+        `【商洛复炽】陕豫灾荒未消、三饷与政令梗阻逼民从贼（造反土壤 ${state.rebelSoil}）！遁伏山林的${rivals.chuangLeader}揭竿再起，饥民响应如潮，流寇声势暴涨 +${surge}！`,
+      )
+    } else {
+      // Quietly simmer while hiding
+      state.rebelStrength = clamp(state.rebelStrength + Math.min(2, Math.max(-2, rebelDelta)), 0, 100)
+      if (state.rebelSoil < 25 && state.rebelStrength <= 10 && centralPower >= 35) {
+        rivals.chuangStatus = 'routed'
+      }
+    }
   } else {
-    state.regions.central.rebelPresence = clamp(
-      state.regions.central.rebelPresence + Math.round(rebelDelta * 0.7),
-      0,
-      100,
-    )
+    state.rebelStrength = clamp(state.rebelStrength + rebelDelta, 0, 100)
+    if (rebelDelta > 0) {
+      state.regions.central.rebelPresence = clamp(
+        state.regions.central.rebelPresence + rebelDelta,
+        0,
+        100,
+      )
+    } else {
+      state.regions.central.rebelPresence = clamp(
+        state.regions.central.rebelPresence + Math.round(rebelDelta * 0.7),
+        0,
+        100,
+      )
+    }
+
+    // Military defeat drives Chuang into Shangluo hiding rather than instant permanent death
+    if (
+      state.turn >= 12 &&
+      state.rebelStrength <= 16 &&
+      state.rebelSoil >= 34 &&
+      (rivals.chuangStatus === 'active' || rivals.chuangStatus === 'resurgent')
+    ) {
+      rivals.chuangStatus = 'hiding'
+      rivals.chuangDormantTurns = 0
+      events.push(
+        `【遁入商洛】官军虽暂挫贼锋，然${rivals.chuangLeader}率残部遁入商洛深山蛰伏——陕豫造反土壤仍达 ${state.rebelSoil}，若不减赋施仁、疏通政令，他日必将死灰复燃！`,
+      )
+    } else if (state.rebelStrength >= 34 && rivals.chuangStatus === 'routed') {
+      rivals.chuangStatus = 'active'
+    }
   }
 
   // 6. Advance or repel the 6-city rebel route
@@ -532,23 +748,66 @@ export function resolveWarfareAndLogistics(
     }
   }
 
-  // 7. V3.0 Secondary Rebel Front: Zhang Xianzhong in Huguang / Sichuan (flanks Nanjing & Canal)
+  // 7. V3.0/V5.0 Secondary Rebel Front: Daxi Army (Zhang Xianzhong -> Li Dingguo) with Gucheng Feigned Truce
   const nanjingPower = computeRegionGarrisonPower(state, 'nanjing')
   const curZhang = state.zhangXianzhongThreat ?? 12
-  const zhangGrowth =
-    state.turn >= 14
-      ? Math.round(
-          ((state.rebelStrength - 28) * 0.08 + state.fiscal.sanxiangLevel * 0.9 - nanjingPower * 0.045) *
-            diffMult,
-        )
-      : 0
-  state.zhangXianzhongThreat = clamp(curZhang + zhangGrowth, 0, 100)
 
-  if (state.zhangXianzhongThreat >= 68) {
+  if (state.turn >= 14) {
+    if (rivals.daxiStatus === 'feigned_truce') {
+      rivals.daxiTruceTurns += 1
+      // Feigned surrender quietly drains local appeasement silver
+      if (state.fiscal.taicang >= 4) {
+        state.fiscal.taicang = Math.round(state.fiscal.taicang - 4)
+      }
+      const betraysNow =
+        rivals.daxiTruceTurns >= 3 &&
+        (state.rebelSoil >= 44 || state.fiscal.corruptionRate >= 0.27 || nanjingPower < 18)
+      if (betraysNow) {
+        rivals.daxiStatus = 'mutinied'
+        rivals.daxiTruceTurns = 0
+        state.zhangXianzhongThreat = clamp(curZhang + 22, 28, 100)
+        events.push(
+          `【谷城复叛】阳奉受抚的${rivals.daxiLeader}见朝廷吏治贪腐、江淮空虚，骤然撕毁抚约突袭襄阳，大西军声势骤涨！`,
+        )
+      } else if (rivals.daxiTruceTurns >= 4 && state.rebelSoil < 30 && state.peopleMorale >= 58) {
+        rivals.daxiStatus = 'routed'
+        rivals.daxiTruceTurns = 0
+        state.zhangXianzhongThreat = clamp(curZhang - 8, 0, 100)
+        events.push('江淮仁政渐显、官军戒备森严，受抚大西余众无隙可乘，遂散归川鄂山野。')
+      }
+    } else {
+      const zhangGrowth = Math.round(
+        ((state.rebelStrength - 28) * 0.08 +
+          state.fiscal.sanxiangLevel * 0.9 +
+          Math.max(0, (state.rebelSoil - 45) * 0.06) -
+          nanjingPower * 0.045) *
+          diffMult,
+      )
+      const nextZhang = clamp(curZhang + zhangGrowth, 0, 100)
+      state.zhangXianzhongThreat = nextZhang
+
+      // When pressed down after Turn 32, Zhang Xianzhong feigns surrender at Gucheng instead of dying
+      if (
+        state.turn >= 32 &&
+        curZhang >= 28 &&
+        nextZhang < 26 &&
+        state.rebelSoil >= 35 &&
+        rivals.daxiStatus === 'active'
+      ) {
+        rivals.daxiStatus = 'feigned_truce'
+        rivals.daxiTruceTurns = 0
+        events.push(
+          '【谷城诈降】八大王张献忠屡战受挫，遣使递表乞降受抚驻扎谷城！实则暗索粮饷、伺朝廷虚实待机再叛！',
+        )
+      }
+    }
+  }
+
+  if ((state.zhangXianzhongThreat ?? 0) >= 68 && rivals.daxiStatus !== 'feigned_truce') {
     state.regions.nanjing.control = clamp(state.regions.nanjing.control - 4, 0, 100)
     state.regions.central.control = clamp(state.regions.central.control - 2, 0, 100)
     events.push(
-      `【张献忠扰江淮】八大王张献忠部流窜湖广襄阳，频袭长江上游与留都侧翼（势头 ${state.zhangXianzhongThreat}）！`,
+      `【大西扰江淮】${rivals.daxiLeader}部流窜湖广襄阳，频袭长江上游与留都侧翼（势头 ${state.zhangXianzhongThreat}）！`,
     )
   }
 }

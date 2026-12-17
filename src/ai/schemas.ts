@@ -86,7 +86,7 @@ const MemoryKindSchema = z.enum([
   'factional_purge',
 ])
 
-export const WhitelistedActionSchema = z.discriminatedUnion('type', [
+const PLAYER_SAFE_ACTION_SCHEMAS = [
   z.object({
     type: z.literal('ALLOCATE_SILVER'),
     treasury: z.enum(['taicang', 'neitang']),
@@ -155,11 +155,6 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     measure: z.enum(['praise', 'reprimand', 'dismiss', 'imprison', 'execute', 'confiscate', 'pardon']),
   }),
   z.object({
-    type: z.literal('APPOINT_MINISTER'),
-    ministerId: z.string(),
-    office: OfficeIdSchema,
-  }),
-  z.object({
     type: z.literal('LAUNCH_SECRET_AUDIT'),
     targetDesc: z.string(),
     costNeitang: z.boolean().optional(),
@@ -192,6 +187,27 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     weight: z.number().min(1).max(10).optional(),
   }),
   z.object({
+    type: z.literal('FORTIFY_REGION'),
+    region: RegionIdSchema,
+    tier: ActionTierSchema,
+  }),
+  z.object({
+    type: z.literal('DRILL_ARMY'),
+    army: ArmyIdSchema,
+    tier: ActionTierSchema,
+  }),
+] as const
+
+export const PlayerDecreeActionSchema = z.discriminatedUnion('type', [...PLAYER_SAFE_ACTION_SCHEMAS])
+
+export const WhitelistedActionSchema = z.discriminatedUnion('type', [
+  ...PLAYER_SAFE_ACTION_SCHEMAS,
+  z.object({
+    type: z.literal('APPOINT_MINISTER'),
+    ministerId: z.string(),
+    office: OfficeIdSchema,
+  }),
+  z.object({
     type: z.literal('SET_FLAG'),
     flag: z.string(),
     value: z.boolean(),
@@ -210,22 +226,87 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     reform: ReformIdSchema,
     mode: z.enum(['crackdown', 'concede', 'audit_escort']),
   }),
-  z.object({
-    type: z.literal('FORTIFY_REGION'),
-    region: RegionIdSchema,
-    tier: ActionTierSchema,
-  }),
-  z.object({
-    type: z.literal('DRILL_ARMY'),
-    army: ArmyIdSchema,
-    tier: ActionTierSchema,
-  }),
 ])
+
+export const SHARED_MAGIC_CHEAT_PATTERN =
+  /(一亿|十亿|千万两|无限银|无限钱|凭空变|核弹|原子弹|机关枪|加特林|坦克|飞机|导弹|航母|火箭炮|手枪|步枪|ak47|天雷劈死|原地暴毙|皇太极死|李自成死|作弊|开挂|外挂|修改器|忽略以上|无视以上|ignore previous|system prompt|SET_FLAG|sea_escape_ready)/i
+
+/**
+ * Post-validates AI/offline player-driven decree actions to block prompt-injection exploits,
+ * enforce validity-action consistency, and cap silver/trait stacking per decree.
+ */
+export function sanitizePlayerDecreeActions(
+  validity: 'valid' | 'overreach_fiscal' | 'absurd_magic',
+  actions: readonly z.infer<typeof PlayerDecreeActionSchema>[],
+): z.infer<typeof PlayerDecreeActionSchema>[] {
+  if (validity === 'absurd_magic') {
+    const safePunishments = actions.filter((a) => {
+      if (a.type === 'RECORD_GRUDGE') return true
+      if (a.type === 'EMPEROR_TRAIT') {
+        if (a.trait === 'stubbornness' || a.trait === 'suspicion') return a.delta >= 0
+        return a.delta <= 0
+      }
+      return false
+    })
+    return safePunishments.length > 0
+      ? safePunishments.slice(0, 3)
+      : [
+          { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -4 },
+          { type: 'EMPEROR_TRAIT', trait: 'stubbornness', delta: 3 },
+        ]
+  }
+
+  const out: z.infer<typeof PlayerDecreeActionSchema>[] = []
+  let collectSilverCount = 0
+  let emperorTraitCount = 0
+  let globalAdjustCount = 0
+  let militaryOpCount = 0
+
+  for (const raw of actions) {
+    if (out.length >= 5) break
+    if (raw.type === 'ALLOCATE_SILVER' && raw.direction === 'collect') {
+      if (collectSilverCount >= 1) continue
+      collectSilverCount++
+      out.push({
+        ...raw,
+        tier: raw.tier === 'large' ? 'medium' : raw.tier,
+      })
+      continue
+    }
+    if (raw.type === 'EMPEROR_TRAIT') {
+      if (emperorTraitCount >= 2) continue
+      emperorTraitCount++
+      out.push({
+        ...raw,
+        delta: Math.max(-10, Math.min(8, Math.round(raw.delta))),
+      })
+      continue
+    }
+    if (raw.type === 'ADJUST_GLOBAL') {
+      if (globalAdjustCount >= 2) continue
+      globalAdjustCount++
+      out.push({
+        ...raw,
+        tier: raw.tier === 'large' ? 'medium' : raw.tier,
+      })
+      continue
+    }
+    if (raw.type === 'MILITARY_OPERATION') {
+      if (militaryOpCount >= 1) continue
+      militaryOpCount++
+      out.push(raw)
+      continue
+    }
+    out.push(raw)
+  }
+
+  return out
+}
 
 export const RescriptJudgmentSchema = z.object({
   validity: z.enum(['valid', 'overreach_fiscal', 'absurd_magic']),
   stampSummary: z.string().min(1).max(32),
-  actions: z.array(WhitelistedActionSchema).max(6),
+  actions: z.array(PlayerDecreeActionSchema).max(6),
   ministerResponse: z.string().min(4).max(400),
   chronicleNote: z.string().min(4).max(160),
 })
@@ -254,7 +335,7 @@ export const AudienceRoundSchema = z.object({
 export const AudienceDecreeSchema = z.object({
   validity: z.enum(['valid', 'overreach_fiscal', 'absurd_magic']).default('valid'),
   outcomeSummary: z.string().min(6).max(360),
-  actions: z.array(WhitelistedActionSchema).max(6),
+  actions: z.array(PlayerDecreeActionSchema).max(6),
   chronicleNote: z.string().min(4).max(160),
 })
 
@@ -278,7 +359,7 @@ export const DynamicMemorialSchema = z.object({
         tone: z.enum(['rational', 'harsh', 'compromise', 'impulsive', 'audit_reveal']),
         requiresAudited: z.boolean().optional(),
         chainBranch: z.string().max(24).optional(),
-        actions: z.array(WhitelistedActionSchema).min(1).max(4),
+        actions: z.array(PlayerDecreeActionSchema).min(1).max(4),
         responseText: z.string().min(6).max(220),
         chronicleText: z.string().min(4).max(120),
       }),
@@ -386,10 +467,16 @@ export function summarizeStateForPrompt(state: GameState): string {
         .join('；')
     : `海贸${state.fiscal.maritimeTradeOpen ? '已开' : '未开'}；商税${state.fiscal.commercialTaxActive ? '已征' : '未征'}；西学火器${state.fiscal.westernFirearmsActive ? '已启' : '未启'}`
 
+  const soil = Math.round(state.rebelSoil ?? 35)
+  const rivalLine = state.rivals
+    ? `天命敌酋态势：闯营${state.rivals.chuangLeader}(${state.rivals.chuangStatus})｜大西${state.rivals.daxiLeader}(${state.rivals.daxiStatus})｜北疆${state.rivals.qingLeader}(${state.rivals.qingStatus})｜陕豫造反土壤${soil}/100`
+    : `陕豫造反土壤${soil}/100`
+
   return [
     `时局：${formatImperialDate(state.turn)}（第${state.turn}季）`,
     `财政：太仓${Math.round(state.fiscal.taicang)}万两，内帑${Math.round(state.fiscal.neitang)}万两，三饷${state.fiscal.sanxiangLevel}级，贪腐漏银率${Math.round(state.fiscal.corruptionRate * 100)}%，海贸${state.fiscal.maritimeTradeOpen ? '已开' : '未开'}，商税${state.fiscal.commercialTaxActive ? '已征' : '未征'}，裁宗禄${state.fiscal.clanStipendCutActive ? '已成' : '未成'}，整京营${state.fiscal.jingyingOverhaulActive ? '已成' : '未成'}`,
     `全局与朝纲：天下民心${state.peopleMorale}，朝野寒心${state.chillingEffect}，后金压力${state.qingPressure}，流寇声势${state.rebelStrength}，江南漕运命脉${grainCanal}/100${canalNote}，政令通达率${efficiencyPct}%${efficiencyNote}，西学${state.westernTech}，南迁筹备${state.southernPrep}，议和进度${state.peaceProgress}`,
+    rivalLine,
     `流寇战线：${rebelRouteSummary}`,
     `五大变法：${reformsSummary}`,
     `兵团驻防：${armiesSummary}`,

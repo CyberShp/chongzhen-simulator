@@ -10,7 +10,7 @@ import {
   ScrollText,
   Swords,
 } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
 import { getActiveRivalConflicts } from '../engine/actions'
 import { countEnactedReforms } from '../engine/reforms'
@@ -22,9 +22,11 @@ export function SystemDock() {
   const game = useGameStore((s) => s.game)
   const advanceQuarter = useGameStore((s) => s.advanceQuarter)
   const summonCustomAudience = useGameStore((s) => s.summonCustomAudience)
+  const isRescriptPending = useGameStore((s) => s.isRescriptPending)
   const isPregeneratingMemorial = useGameStore((s) => s.isPregeneratingMemorial)
   const setShowChronicle = useGameStore((s) => s.setShowChronicle)
   const pushToast = useGameStore((s) => s.pushToast)
+  const [confirmEndPending, setConfirmEndPending] = useState(false)
 
   const windows = useWindowStore((s) => s.windows)
   const toggleWindow = useWindowStore((s) => s.toggleWindow)
@@ -57,6 +59,23 @@ export function SystemDock() {
   const hasMilitaryAlert =
     Object.values(game.armies).some((a) => a.arrearsMonths >= 6 || a.supplyStatus === 'cut') ||
     (game.grainCanalHealth ?? 80) < 45
+
+  useEffect(() => {
+    if (!confirmEndPending) return
+    const timer = window.setTimeout(() => setConfirmEndPending(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [confirmEndPending])
+
+  const handleEndQuarterClick = () => {
+    if (isRescriptPending) return
+    if (unresolvedMemorials > 0 && !confirmEndPending) {
+      setConfirmEndPending(true)
+      pushToast('warn', `尚有 ${unresolvedMemorials} 本奏折未批！4 秒内再次点击「结束本季」确认强行休朝。`)
+      return
+    }
+    setConfirmEndPending(false)
+    advanceQuarter()
+  }
 
   // Global Steam-game keyboard shortcuts (1-5 toggle windows, M hides all to view map, ESC closes top window)
   useEffect(() => {
@@ -244,11 +263,18 @@ export function SystemDock() {
           id="btn-advance-quarter"
           type="button"
           className={`end-turn-btn ${allResolved ? 'ready' : ''}`}
-          onClick={advanceQuarter}
-          title={allResolved ? '本季奏折已悉数批红，点击结算并步入下季' : '尚有未批奏折，强行休朝将微损勤政与威望'}
+          disabled={isRescriptPending}
+          onClick={handleEndQuarterClick}
+          title={
+            isRescriptPending
+              ? '司礼监正在誊录御批，请稍候'
+              : allResolved
+                ? '本季奏折已悉数批红，点击结算并步入下季'
+                : '尚有未批奏折，强行休朝将微损勤政与威望'
+          }
         >
-          <span>结束本季</span>
-          <small>户部结算</small>
+          <span>{confirmEndPending ? '确认休朝' : '结束本季'}</span>
+          <small>{confirmEndPending ? '再点强制结算' : '户部结算'}</small>
           <ArrowRight size={17} className="end-turn-arrow" />
         </button>
       </div>

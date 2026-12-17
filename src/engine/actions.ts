@@ -314,11 +314,13 @@ export function executeActions(
           const wasActive = state.secretPeaceActive
           state.secretPeaceActive = action.value
           if (action.value) {
-            state.peaceProgress = clamp(state.peaceProgress + 16, 0, 100)
-            state.qingPressure = clamp(state.qingPressure - 6, 0, 100)
-            state.emperor.prestige = clamp(state.emperor.prestige - 6, 0, 100)
-            effectSummaries.push('密遣使臣赴关外试探议和（若走漏风声，清议必沸）')
-            if (!wasActive) {
+            if (wasActive) {
+              warnings.push('关外秘密议和本就在暗中推进，无须重复遣使')
+            } else {
+              state.peaceProgress = clamp(state.peaceProgress + 16, 0, 100)
+              state.qingPressure = clamp(state.qingPressure - 6, 0, 100)
+              state.emperor.prestige = clamp(state.emperor.prestige - 6, 0, 100)
+              effectSummaries.push('密遣使臣赴关外试探议和（若走漏风声，清议必沸）')
               const involved: string[] = ['donglin']
               if (state.offices.war) involved.push(state.offices.war)
               if (state.offices.grand_secretary) involved.push(state.offices.grand_secretary)
@@ -330,16 +332,21 @@ export function executeActions(
               })
             }
           } else {
-            effectSummaries.push('断绝关外秘密和议，重申誓不与建奴两立')
-            if (wasActive && state.peaceProgress >= 25) {
-              const involved: string[] = ['pragmatists']
-              if (state.offices.war) involved.push(state.offices.war)
-              appendCourtMemory(state, {
-                kind: 'broken_promise',
-                involvedIds: involved,
-                summary: '陛下中途骤然叫停关外秘议，经办密使与兵部重臣顿感君心难测。',
-                weight: 7,
-              })
+            if (wasActive) {
+              state.peaceProgress = clamp(state.peaceProgress - 18, 0, 100)
+              effectSummaries.push('断绝关外秘密和议，前番密约进度受损（议和 -18）')
+              if (state.peaceProgress >= 10) {
+                const involved: string[] = ['pragmatists']
+                if (state.offices.war) involved.push(state.offices.war)
+                appendCourtMemory(state, {
+                  kind: 'broken_promise',
+                  involvedIds: involved,
+                  summary: '陛下中途骤然叫停关外秘议，经办密使与兵部重臣顿感君心难测。',
+                  weight: 7,
+                })
+              }
+            } else {
+              effectSummaries.push('重申誓不与建奴两立，严拒关外和议')
             }
           }
         } else if (action.policy === 'southern_prep') {
@@ -681,17 +688,32 @@ export function executeActions(
             })
           }
         } else if (action.measure === 'confiscate') {
+          const alreadyConfiscated = Boolean(
+            minister.confiscated || state.flags[`confiscated_${minister.id}`],
+          )
           // Seize corrupt wealth: more silver if low integrity, +25% with Dongchang evidence!
-          const seized = hasEvidence
-            ? clamp(Math.round((105 - minister.integrity) * 1.1 * 1.25), 20, 140)
-            : clamp(Math.round((105 - minister.integrity) * 1.1), 15, 110)
-          state.fiscal.neitang = Math.round(state.fiscal.neitang + seized)
+          // Each minister's estate can only be confiscated once to prevent prison-reappoint farming.
+          const seized = alreadyConfiscated
+            ? 0
+            : hasEvidence
+              ? clamp(Math.round((105 - minister.integrity) * 1.1 * 1.25), 20, 140)
+              : clamp(Math.round((105 - minister.integrity) * 1.1), 15, 110)
+          if (seized > 0) {
+            state.fiscal.neitang = Math.round(state.fiscal.neitang + seized)
+          }
+          minister.confiscated = true
+          state.flags[`confiscated_${minister.id}`] = true
           if (minister.office) {
             state.offices[minister.office] = null
             minister.office = null
           }
           minister.status = 'imprisoned'
-          if (hasEvidence) {
+          if (alreadyConfiscated) {
+            faction.satisfaction = clamp(faction.satisfaction - 10, 0, 100)
+            state.chillingEffect = clamp(state.chillingEffect + 8, 0, 100)
+            warnings.push(`${minister.name}府邸早年已被抄没一空，复抄竟无余财可追（徒增寒心 +8）`)
+            effectSummaries.push(`复抄${minister.name}家产未得寸银，复押诏狱（寒心 +8）`)
+          } else if (hasEvidence) {
             faction.satisfaction = clamp(faction.satisfaction - 6, 0, 100)
             state.chillingEffect = clamp(state.chillingEffect + 4, 0, 100)
             state.emperor.prestige = clamp(state.emperor.prestige + 3, 0, 100)
@@ -812,11 +834,18 @@ export function executeActions(
         state.emperor.suspicion = clamp(state.emperor.suspicion + 5, 0, 100)
         state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 6, 0, 100)
         const weiStillActive = state.ministers.wei_zhongxian?.status === 'active'
-        const eunuchInc = weiStillActive ? 4 : 2
-        const eunuchCap = weiStillActive ? 100 : 82
-        state.factions.eunuch.influence = Math.min(
-          eunuchCap,
-          clamp(state.factions.eunuch.influence + eunuchInc, 0, 100),
+        const ceremonialId = state.offices.director_ceremonial
+        const ambitiousEunuchInCharge = Boolean(
+          ceremonialId &&
+            ceremonialId !== 'wang_chengen' &&
+            state.ministers[ceremonialId]?.faction === 'eunuch',
+        )
+        const eunuchInc = weiStillActive || ambitiousEunuchInCharge ? 4 : 2
+        const eunuchCap = weiStillActive || ambitiousEunuchInCharge ? 100 : 86
+        const curInfluence = state.factions.eunuch.influence
+        state.factions.eunuch.influence = Math.max(
+          curInfluence,
+          Math.min(eunuchCap, clamp(curInfluence + eunuchInc, 0, 100)),
         )
         effectSummaries.push(`敕令东厂锦衣卫密查「${action.targetDesc}」（猜忌 +5，东林不满）`)
         break

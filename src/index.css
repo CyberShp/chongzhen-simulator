@@ -6896,3 +6896,121 @@ select {
     width: auto;
   }
 }
+
+/* ===== V5.0 Causal Feedback: Directional Choice Tags, Quarter Deltas & Rival Strip ===== */
+.choice-direction-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.dir-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(90, 68, 42, 0.22);
+  background: rgba(255, 250, 240, 0.75);
+  color: var(--ink-secondary);
+}
+
+.dir-tag.tone-good {
+  color: #1d6b4b;
+  background: rgba(45, 138, 102, 0.12);
+  border-color: rgba(45, 138, 102, 0.32);
+}
+
+.dir-tag.tone-bad {
+  color: #9e2d24;
+  background: rgba(184, 59, 45, 0.1);
+  border-color: rgba(184, 59, 45, 0.28);
+}
+
+.dir-tag.tone-neutral {
+  color: #7c5821;
+  background: rgba(196, 150, 64, 0.12);
+  border-color: rgba(196, 150, 64, 0.3);
+}
+
+.quarter-delta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.quarter-delta-cell {
+  background: rgba(255, 251, 242, 0.78);
+  border: 1px solid var(--border-paper);
+  border-radius: 4px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quarter-delta-label {
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+
+.quarter-delta-valrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.84rem;
+}
+
+.quarter-delta-badge {
+  font-size: 0.71rem;
+  font-weight: 700;
+}
+
+.quarter-delta-badge.good {
+  color: #1f7450;
+}
+
+.quarter-delta-badge.bad {
+  color: #b43227;
+}
+
+.quarter-delta-badge.flat {
+  color: var(--ink-muted);
+}
+
+.quarter-rivals-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 7px 10px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+  background: rgba(42, 29, 20, 0.06);
+  border: 1px dashed rgba(110, 79, 44, 0.35);
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+.metric-delta {
+  margin-left: 3px;
+  font-size: 0.65rem;
+  vertical-align: middle;
+}
+
+.metric-delta.good {
+  color: #6ce0a8;
+}
+
+.metric-delta.bad {
+  color: #ff7c70;
+}
+
+@media (max-width: 640px) {
+  .quarter-delta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -165,6 +165,9 @@ interface BattleCombatCalculation {
   eunuchFriction: number
   tacticMod: number
   blitzRisk: number
+  historicalMod: number
+  historicalModLabel: string | null
+  enemyMod: number
   mingPower: number
   enemyPower: number
   margin: number
@@ -219,6 +222,29 @@ function computeBattleCombatPower(
   const blitzRisk =
     options.tactic === 'blitz' && (options.eunuchSupervised || canalSupplyMod < 0) ? -14 : 0
 
+  // V5.0 Historical causal flags impact battlefield parity
+  let historicalMod = 0
+  const histTags: string[] = []
+  if (state.flags.tiangong_foundry_built) {
+    historicalMod += 5
+    histTags.push('天工炮局+5')
+  }
+  if (battle.enemyType === 'rebels' && state.flags.sun_chuanting_saved && commander?.id === 'sun_chuanting') {
+    historicalMod += 5
+    histTags.push('孙督师蓄锐+5')
+  }
+  let enemyMod = 0
+  if (battle.enemyType === 'qing') {
+    if (state.flags.wuqiao_cannons_saved) {
+      enemyMod -= 5
+      histTags.push('敌缺红夷炮')
+    } else if (state.flags.qing_got_red_cannons) {
+      enemyMod += 6
+      histTags.push('敌携乌真重炮')
+    }
+  }
+  const historicalModLabel = histTags.length > 0 ? histTags.join(' · ') : null
+
   const mingPower = clamp(
     Math.round(
       baseForce +
@@ -228,12 +254,13 @@ function computeBattleCombatPower(
         canalSupplyMod +
         eunuchFriction +
         tacticMod +
-        blitzRisk,
+        blitzRisk +
+        historicalMod,
     ),
     18,
     160,
   )
-  const enemyPower = battle.enemyStrength
+  const enemyPower = clamp(battle.enemyStrength + enemyMod, 40, 125)
   const margin = mingPower - enemyPower
 
   let victoryTier: BattleOutcome['victoryTier']
@@ -260,6 +287,9 @@ function computeBattleCombatPower(
     eunuchFriction,
     tacticMod,
     blitzRisk,
+    historicalMod,
+    historicalModLabel,
+    enemyMod,
     mingPower,
     enemyPower,
     margin,
@@ -342,6 +372,14 @@ export function previewDecisiveBattle(
     value: calc.tacticMod,
     tone: calc.tacticMod > 0 ? 'positive' : calc.tacticMod < 0 ? 'negative' : 'neutral',
   })
+
+  if (calc.historicalMod !== 0 && calc.historicalModLabel) {
+    items.push({
+      label: `史实因果修正（${calc.historicalModLabel}）`,
+      value: calc.historicalMod,
+      tone: calc.historicalMod > 0 ? 'positive' : 'negative',
+    })
+  }
 
   if (calc.blitzRisk < 0) {
     items.push({
@@ -550,19 +588,34 @@ export function resolveDecisiveBattle(
   const lossScale = options.tactic === 'fortify' ? 0.6 : options.tactic === 'blitz' ? 1.35 : 1.0
 
   if (victoryTier === 'decisive_victory') {
-    phases.push(
-      `【鸣金大捷】明军一举击溃${battle.enemyName}中军，斩获旗鼓无算，捷报八百里加急驰入乾清宫！`,
-    )
     state.emperor.prestige = clamp(state.emperor.prestige + 10, 0, 100)
     state.peopleMorale = clamp(state.peopleMorale + 8, 0, 100)
     state.regions[battle.theater].control = clamp(state.regions[battle.theater].control + 10, 0, 100)
     if (battle.enemyType === 'qing') {
       state.qingPressure = clamp(state.qingPressure - 20, 0, 100)
-      effectSummaries.push('大捷！后金压力 -20、威望 +10、民心 +8')
+      if (state.rivals && state.turn < 62) {
+        state.rivals.qingStatus = 'flanking_mongol'
+      }
+      phases.push(
+        `【鸣金大捷】明军一举击溃${battle.enemyName}前锋，斩获旗鼓无算！然敌酋见坚城红夷难撼，仍收拢八旗主力退保盛京，暗图抚蒙绕道再寻大明虚隙！`,
+      )
+      effectSummaries.push('大捷！后金压力 -20、威望 +10、民心 +8（八旗收兵退保盛京、转图绕道）')
     } else {
       state.rebelStrength = clamp(state.rebelStrength - 20, 0, 100)
       const pushed = pushBackRebelCampaign(state, 48)
-      effectSummaries.push(pushed ?? '大捷！流寇声势 -20、贼锋大幅受挫、威望 +10')
+      const leaderName = state.rivals?.chuangLeader ?? '李自成'
+      if (state.rivals && (state.rebelSoil ?? 40) >= 26) {
+        state.rivals.chuangStatus = 'hiding'
+        state.rivals.chuangDormantTurns = 0
+      }
+      phases.push(
+        `【鸣金大捷】官军大破${battle.enemyName}，俘斩甚众！唯${leaderName}携十余亲信残骑突围遁入深山——若后续不施仁政减赋、疏通政令，陕豫流民随时仍可能死灰复燃！`,
+      )
+      effectSummaries.push(
+        pushed
+          ? `${pushed}（贼首遁山蛰伏，仍须仁政拔根）`
+          : '大捷！流寇声势 -20、贼锋大幅受挫、威望 +10（贼首遁山待变）',
+      )
     }
     for (const a of theaterArmies) {
       a.morale = clamp(a.morale + 10, 0, 100)

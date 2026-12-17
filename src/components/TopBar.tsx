@@ -63,6 +63,20 @@ export function TopBar() {
   const warfareTip = buildWarfareBreakdown(game)
   const emperorTip = buildEmperorBreakdown(game)
 
+  const history = game.turnHistory ?? []
+  const prevSnap = history.length >= 2 ? history[history.length - 2] : null
+  const renderDelta = (curr: number, prev: number | undefined, goodWhenUp: boolean) => {
+    if (prev === undefined) return null
+    const diff = Math.round(curr) - Math.round(prev)
+    if (diff === 0) return null
+    const good = (diff > 0) === goodWhenUp
+    return (
+      <span className={`metric-delta ${good ? 'good' : 'bad'}`}>
+        {diff > 0 ? '▲' : '▼'}
+      </span>
+    )
+  }
+
   return (
     <header className="top-bar">
       <TelemetryTooltip breakdown={corruptionTip} align="left">
@@ -102,7 +116,10 @@ export function TopBar() {
             <Coins size={14} color="#e5bc69" />
             <div>
               <div className="metric-chip-label">太仓银</div>
-              <div className="metric-chip-value">{Math.round(game.fiscal.taicang)} 万</div>
+              <div className="metric-chip-value">
+                {Math.round(game.fiscal.taicang)} 万
+                {renderDelta(game.fiscal.taicang, prevSnap?.taicang, true)}
+              </div>
             </div>
           </button>
         </TelemetryTooltip>
@@ -130,7 +147,10 @@ export function TopBar() {
           <Heart size={14} color="#ea7d73" />
           <div>
             <div className="metric-chip-label">民心</div>
-            <div className="metric-chip-value">{game.peopleMorale}</div>
+            <div className="metric-chip-value">
+              {game.peopleMorale}
+              {renderDelta(game.peopleMorale, prevSnap?.peopleMorale, true)}
+            </div>
           </div>
         </button>
 
@@ -143,7 +163,10 @@ export function TopBar() {
             <Crown size={14} color="#f0ca78" />
             <div>
               <div className="metric-chip-label">威望</div>
-              <div className="metric-chip-value">{game.emperor.prestige}</div>
+              <div className="metric-chip-value">
+                {game.emperor.prestige}
+                {renderDelta(game.emperor.prestige, prevSnap?.prestige, true)}
+              </div>
             </div>
           </button>
         </TelemetryTooltip>
@@ -172,7 +195,10 @@ export function TopBar() {
             <div>
               <div className="metric-chip-label">清 / 寇</div>
               <div className="metric-chip-value">
-                {game.qingPressure} / {game.rebelStrength}
+                {game.qingPressure}
+                {renderDelta(game.qingPressure, prevSnap?.qingPressure, false)} /{' '}
+                {game.rebelStrength}
+                {renderDelta(game.rebelStrength, prevSnap?.rebelStrength, false)}
               </div>
             </div>
           </button>
@@ -188,7 +214,10 @@ export function TopBar() {
             <Waves size={14} color={canalHealth < 45 ? '#f06e63' : '#66d1c6'} />
             <div>
               <div className="metric-chip-label">漕运</div>
-              <div className="metric-chip-value">{canalHealth}</div>
+              <div className="metric-chip-value">
+                {canalHealth}
+                {renderDelta(canalHealth, prevSnap?.grainCanalHealth, true)}
+              </div>
             </div>
           </button>
         </TelemetryTooltip>

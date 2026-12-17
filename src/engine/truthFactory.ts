@@ -140,7 +140,11 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     rival =
       pool.find((m) => m.id !== sender.id && sender.rivals?.includes(m.id)) ??
       pool.find((m) => m.id !== sender.id && m.faction !== sender.faction) ??
-      pool[0]
+      pool.find((m) => m.id !== sender.id) ??
+      Object.values(state.ministers).find(
+        (m) => m.id !== sender.id && (m.status === 'active' || m.status === 'idle'),
+      ) ??
+      sender
   }
 
   // Calculate dishonesty probability: low integrity + high stubbornness + high chillingEffect => MORE LIES!

@@ -4,7 +4,9 @@ import {
   executeActions,
   getActiveRivalConflicts,
 } from '../src/engine/actions'
+import { previewDecisiveBattle, resolveDecisiveBattle } from '../src/engine/battles'
 import { evaluateEndings } from '../src/engine/endings'
+import { advanceEventChainAfterResolution } from '../src/engine/eventChains'
 import { createInitialGameState } from '../src/engine/initialState'
 import { countEnactedReforms, REFORM_IDS } from '../src/engine/reforms'
 import { estimateQuarterlyFinance, resolveQuarter } from '../src/engine/turnResolver'
@@ -1093,13 +1095,16 @@ function classifyCollapseCause(state: GameState): CollapseCause {
     (state.rebelCampaign?.nodeProgress ?? 0) >= 95 &&
     state.regions.jingji.control <= 35
   if (rebelGateBreached) return 'rebel_gate_breach'
-  if (state.rebelStrength >= 94 && state.regions.central.control <= 18) {
+  if (
+    state.rebelStrength >= 96 &&
+    state.regions.central.control <= 10 &&
+    state.regions.jingji.control <= 35
+  ) {
     return 'central_rebel_collapse'
   }
   if (state.qingPressure >= 95 && state.regions.liaodong.control <= 12) {
     return 'liaodong_qing_collapse'
   }
-  if (state.regions.jingji.control <= 12) return 'jingji_fell'
   return 'jingji_fell'
 }
 
@@ -1143,6 +1148,11 @@ export function simulateSingleRun(
       const report = executeActions(state, choice.actions)
       state = report.state
       state.memorials[i] = { ...state.memorials[i], resolved: true, chosenLabel: choice.stampText }
+      advanceEventChainAfterResolution(state, mem, {
+        decisionLabel: choice.label,
+        outcomeSummary: choice.responseText,
+        branchTag: choice.chainBranch,
+      })
 
       const midEnding = evaluateEndings(state)
       if (midEnding) {
@@ -1160,6 +1170,38 @@ export function simulateSingleRun(
     // 3. Resolve Quarter
     state = resolveQuarter(state)
 
+    // 3b. Resolve any triggered decisive battle cleanly instead of leaving it blocked
+    if (!state.ending && state.activeBattle && !state.activeBattle.resolved) {
+      const battle = state.activeBattle
+      const commanderId = battle.defaultCommanderId
+      const eunuchSupervised = strategy === 'iron_hongwu' && state.emperor.suspicion >= 72
+      const tactics = ['fortify', 'encircle', 'blitz'] as const
+      let bestTactic: (typeof tactics)[number] = 'encircle'
+      let bestMargin = -999
+      for (const tactic of tactics) {
+        const prev = previewDecisiveBattle(state, battle, {
+          commanderId,
+          tactic,
+          eunuchSupervised,
+        })
+        if (prev.margin > bestMargin) {
+          bestMargin = prev.margin
+          bestTactic = tactic
+        }
+      }
+      const res = resolveDecisiveBattle(state, battle, {
+        commanderId,
+        tactic: bestTactic,
+        eunuchSupervised,
+      })
+      state = res.state
+      state.activeBattle = null
+      const battleEnding = evaluateEndings(state)
+      if (battleEnding) {
+        state.ending = battleEnding
+      }
+    }
+
     taicangSum += state.fiscal.taicang
     neitangSum += state.fiscal.neitang
     sampleCount++
@@ -1172,7 +1214,7 @@ export function simulateSingleRun(
 
     if (state.ending) break
 
-    // 4. Assemble next turn memorials (syncing both historical and side IDs)
+    // 4. Assemble next turn memorials (syncing historical, side IDs, and spawned event chains)
     const assembled = assembleTurnMemorials(state)
     state.memorials = assembled.memorials
     state.triggeredEventIds = [...state.triggeredEventIds, ...assembled.newlyTriggeredEventIds]
@@ -1180,6 +1222,12 @@ export function simulateSingleRun(
       ...state.triggeredSideMemorialIds,
       ...assembled.newlyTriggeredSideMemorialIds,
     ]
+    if (assembled.newlySpawnedChains.length > 0) {
+      state.activeEventChains = [
+        ...(state.activeEventChains ?? []),
+        ...assembled.newlySpawnedChains,
+      ]
+    }
   }
 
   const finalEnding = state.ending ?? evaluateEndings(state)

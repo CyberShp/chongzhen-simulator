@@ -160,6 +160,7 @@ function syncCodexAndNotify(
 
 interface GameStore {
   screen: 'title' | 'playing'
+  runId: number
   hasSavedGame: boolean
   game: GameState
   aiConfig: AIConfig
@@ -268,6 +269,7 @@ const initialGame = initialSaved ?? createInitialGameState('standard')
 
 export const useGameStore = create<GameStore>((set, get) => ({
   screen: 'title',
+  runId: 1,
   hasSavedGame: Boolean(initialSaved),
   game: initialGame,
   aiConfig: loadSavedAIConfig(),
@@ -324,8 +326,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     clearPreviousQuarterSnapshot()
     useCodexStore.getState().recordRunStarted(fresh)
     soundEngine.play('decree')
+    const nextRunId = get().runId + 1
     set({
       screen: 'playing',
+      runId: nextRunId,
       hasSavedGame: true,
       game: fresh,
       selectedMemorialId: fresh.memorials[0]?.id ?? null,
@@ -356,17 +360,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({ isPregeneratingMemorial: true })
       void generateAIDynamicMemorial(aiConfig, fresh, fresh.turn + 1)
         .then((mem) => {
-          if (mem) {
-            set((s) => ({
+          set((s) => {
+            if (s.runId !== nextRunId || s.game.turn !== fresh.turn) {
+              return { isPregeneratingMemorial: false }
+            }
+            if (!mem) return { isPregeneratingMemorial: false }
+            return {
               isPregeneratingMemorial: false,
               game: {
                 ...s.game,
                 pregeneratedMemorials: [...s.game.pregeneratedMemorials, mem].slice(0, 2),
               },
-            }))
-          } else {
-            set({ isPregeneratingMemorial: false })
-          }
+            }
+          })
         })
         .catch(() => set({ isPregeneratingMemorial: false }))
     }
@@ -434,44 +440,56 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return
     }
     soundEngine.play('paper')
-    set({
+    set((s) => ({
       screen: 'playing',
+      runId: s.runId + 1,
       game: saved,
       selectedMemorialId:
         saved.memorials.find((m) => !m.resolved)?.id ?? saved.memorials[0]?.id ?? null,
       activeAudience: null,
       showSaveManager: false,
       showOnboarding: false,
-    })
+    }))
   },
 
   returnToTitle: () =>
-    set({
+    set((s) => ({
       screen: 'title',
+      runId: s.runId + 1,
       activeAudience: null,
       showQuarterModal: false,
       showOnboarding: false,
-    }),
+    })),
 
   exportSaveJson: () => JSON.stringify(get().game, null, 2),
 
   importSaveJson: (jsonText) => {
+    const { screen, game } = get()
+    if (screen === 'playing' && game.ironman) {
+      get().pushToast('warn', '铁人鉴证模式运行中禁止导入外部存档覆盖进度！')
+      return false
+    }
     try {
       const parsed = JSON.parse(jsonText) as GameState
       if (!parsed || typeof parsed.turn !== 'number' || !parsed.fiscal || !parsed.emperor) {
         return false
       }
       const migrated = migrateGameState(parsed)
+      // Imported external JSON cannot forge Ironman verification status
+      if (migrated.ironman) {
+        migrated.ironman = false
+      }
       persistGame(migrated)
-      set({
+      set((s) => ({
         screen: 'playing',
+        runId: s.runId + 1,
         hasSavedGame: true,
         game: migrated,
         selectedMemorialId:
           migrated.memorials.find((m) => !m.resolved)?.id ?? migrated.memorials[0]?.id ?? null,
         activeAudience: null,
         showQuarterModal: false,
-      })
+      }))
       get().pushToast('success', `已导入存档：${formatImperialDate(migrated.turn)}`)
       return true
     } catch {
@@ -507,8 +525,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return false
     }
     persistGame(loaded)
-    set({
+    set((s) => ({
       screen: 'playing',
+      runId: s.runId + 1,
       hasSavedGame: true,
       game: loaded,
       selectedMemorialId:
@@ -516,7 +535,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       activeAudience: null,
       showQuarterModal: false,
       showOnboarding: false,
-    })
+    }))
     get().pushToast('success', `已展阅御档：${formatImperialDate(loaded.turn)}（第 ${loaded.turn} 季）`)
     return true
   },
@@ -885,11 +904,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   submitCustomRescript: async (memorialId, text) => {
-    const clean = text.trim()
+    const clean = text.trim().slice(0, 180)
     if (!clean) return
-    const { game, aiConfig } = get()
+    const { game, aiConfig, runId: startRunId } = get()
+    if (game.ending) return
     const target = game.memorials.find((m) => m.id === memorialId)
     if (!target || target.resolved) return
+    if (game.actionPoints < 1) {
+      get().pushToast('warn', '亲笔中旨直发需消耗 1 点政令，本季政令点已耗尽（仍可批阅内阁票拟签条）')
+      return
+    }
+    const startTurn = game.turn
 
     set({ isRescriptPending: true, pendingRemonstrance: null })
     try {
@@ -899,11 +924,34 @@ export const useGameStore = create<GameStore>((set, get) => ({
         target,
         clean,
       )
-      const currentGame = get().game
-      const draftAdvice = evaluateCabinetDraft(currentGame, target)
+      const latest = get()
+      const currentGame = latest.game
+      const liveTarget = currentGame.memorials.find((m) => m.id === memorialId)
+      if (
+        latest.runId !== startRunId ||
+        currentGame.turn !== startTurn ||
+        currentGame.ending ||
+        !liveTarget ||
+        liveTarget.resolved
+      ) {
+        set({ isRescriptPending: false })
+        return
+      }
+      const draftAdvice = evaluateCabinetDraft(currentGame, liveTarget)
       const prevEnacted = countEnactedReforms(currentGame)
       const report = executeActions(currentGame, judgment.actions)
       const nextState = report.state
+
+      // 1B: Direct Imperial Rescript ("中旨直发") privilege: bypasses Six-Office remonstrance
+      // at the cost of 1 Action Point plus political backlash from bypassing cabinet drafts.
+      nextState.actionPoints = Math.max(0, nextState.actionPoints - 1)
+      nextState.emperor.stubbornness = Math.min(100, nextState.emperor.stubbornness + 3)
+      nextState.chillingEffect = Math.min(100, nextState.chillingEffect + 4)
+      nextState.factions.donglin.satisfaction = Math.max(
+        0,
+        nextState.factions.donglin.satisfaction - 4,
+      )
+
       const cabinetFeedback =
         judgment.validity !== 'absurd_magic'
           ? applyCustomRescriptCabinetReaction(nextState, draftAdvice, clean, judgment.actions)
@@ -919,6 +967,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
               resolutionResponse: judgment.ministerResponse,
               resolutionEffects: [
                 usedAI ? '【AI 司礼监亲译】' : '【本地司礼监规则解析】',
+                '【中旨直发·越过票拟】政令点 -1、刚愎 +3、寒心 +4、东林不满 -4',
                 ...report.effectSummaries,
                 ...(cabinetFeedback ? [cabinetFeedback] : []),
                 ...report.warnings,
@@ -1348,7 +1397,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   concludeAudiencePreset: (decreeIdx) => {
     const { activeAudience, game } = get()
-    if (!activeAudience) return
+    if (!activeAudience || activeAudience.concluded || game.ending) return
     const decree = activeAudience.fallbackDecrees[decreeIdx]
     if (!decree) return
 
@@ -1614,8 +1663,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
   closeAudience: () => set({ activeAudience: null }),
 
   advanceQuarter: () => {
-    const { game, aiConfig } = get()
+    const { game, aiConfig, isRescriptPending, activeAudience, runId: currentRunId } = get()
     if (game.ending) return
+    if (isRescriptPending || activeAudience?.isThinking) {
+      get().pushToast('warn', '司礼监正在誊录御批或廷议尚未落笔，请稍候片刻再结束本季')
+      return
+    }
 
     // Preserve previous-quarter rollback snapshot before settling (unless Ironman mode is active)
     let nextRollbackMeta = get().previousQuarterMeta
@@ -1669,7 +1722,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       playEndingSound(resolvedState.ending)
     } else if (
       quarterEvents.some((e) =>
-        /(陷落|沦陷|破长城|断绝|哗变|逼京)/.test(e),
+        /(陷落|沦陷|破长城|断绝|哗变|逼京|复炽|复叛)/.test(e),
       )
     ) {
       soundEngine.play('drum')
@@ -1700,12 +1753,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return
     }
 
+    const settledTurn = resolvedState.turn
+
     // Async Layer 4a: Generate fresh AI Jingbao / Dibao rumors without blocking!
     if (isAIConfigured(aiConfig) && aiConfig.layers.historian) {
       const summaryEvents = resolvedState.lastQuarterSummary?.events ?? []
       void generateAIGazette(aiConfig, resolvedState, summaryEvents).then((aiItems) => {
         if (!aiItems) return
         set((s) => {
+          if (s.runId !== currentRunId || s.game.turn !== settledTurn) return s
           const updated = {
             ...s.game,
             gazette: aiItems,
@@ -1729,6 +1785,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       void generateAIDynamicMemorial(aiConfig, resolvedState, resolvedState.turn + 1)
         .then((mem) => {
           set((s) => {
+            if (s.runId !== currentRunId || s.game.turn !== settledTurn) {
+              return { isPregeneratingMemorial: false }
+            }
             if (!mem) return { isPregeneratingMemorial: false }
             const emergent = extractEmergentChain(mem)
             const cleanMem: Memorial = { ...mem }
@@ -1751,7 +1810,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   regenerateBiography: async () => {
-    const { game, aiConfig } = get()
+    const { game, aiConfig, runId: startRunId } = get()
     if (!game.ending) return
     set({
       isStreamingBiography: true,
@@ -1759,13 +1818,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
     })
 
     let acc = ''
-    await streamMingBiography(aiConfig, game, (chunk) => {
-      acc += chunk
-      set((s) => ({
-        game: { ...s.game, aiBiography: acc },
-      }))
-    })
+    await streamMingBiography(
+      aiConfig,
+      game,
+      (chunk) => {
+        if (get().runId !== startRunId) return
+        acc += chunk
+        set((s) => ({
+          game: { ...s.game, aiBiography: acc },
+        }))
+      },
+      () => {
+        acc = ''
+      },
+    )
 
+    if (get().runId !== startRunId) {
+      set({ isStreamingBiography: false })
+      return
+    }
     const finalState = { ...get().game, aiBiography: acc }
     persistGame(finalState)
     set({ game: finalState, isStreamingBiography: false })

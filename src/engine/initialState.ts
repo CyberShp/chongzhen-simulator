@@ -8,7 +8,12 @@ import { createInitialReforms } from './reforms'
 import { applyScenarioPreset } from './scenarios'
 import { buildTurnSnapshot, calculateActionPoints } from './turnResolver'
 import type { Difficulty, GameState, ImperialMandateId, ScenarioId } from './types'
-import { computeGrainCanalHealth, createInitialRebelCampaign } from './warfare'
+import {
+  computeGrainCanalHealth,
+  computeRebelSoil,
+  createInitialRebelCampaign,
+  createInitialRivals,
+} from './warfare'
 
 export function createInitialGameState(
   difficulty: Difficulty = 'standard',
@@ -296,6 +301,8 @@ export function createInitialGameState(
   // Compute derived rates and action points after mandate & scenario adjustments
   baseState.fiscal.corruptionRate = computeCorruptionRate(baseState)
   baseState.executionEfficiency = computeExecutionEfficiency(baseState)
+  baseState.rivals = createInitialRivals(baseState.turn)
+  baseState.rebelSoil = computeRebelSoil(baseState)
   baseState.maxActionPoints = calculateActionPoints(baseState.emperor.diligence, baseState.emperor.health)
   baseState.actionPoints = baseState.maxActionPoints
   baseState.turnHistory = [buildTurnSnapshot(baseState)]

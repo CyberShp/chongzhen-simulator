@@ -126,6 +126,7 @@ export interface Minister {
   allies?: string[]
   historicalQuote?: string
   sabotageCount?: number
+  confiscated?: boolean
 }
 
 export interface FactionState {
@@ -566,6 +567,21 @@ export interface CustomRescriptRecord {
   validity: 'valid' | 'overreach_fiscal' | 'absurd_magic'
 }
 
+export type ChuangRivalStatus = 'active' | 'hiding' | 'resurgent' | 'routed'
+export type DaxiRivalStatus = 'active' | 'feigned_truce' | 'mutinied' | 'routed'
+export type QingRivalStatus = 'frontal' | 'flanking_mongol' | 'regrouping' | 'succession_crisis'
+
+export interface FatedRivalsState {
+  chuangLeader: '高迎祥' | '李自成'
+  chuangStatus: ChuangRivalStatus
+  chuangDormantTurns: number
+  daxiLeader: '张献忠' | '李定国'
+  daxiStatus: DaxiRivalStatus
+  daxiTruceTurns: number
+  qingLeader: '皇太极' | '多尔衮'
+  qingStatus: QingRivalStatus
+}
+
 export interface TurnSnapshot {
   turn: number
   dateLabel: string
@@ -573,6 +589,7 @@ export interface TurnSnapshot {
   peopleMorale: number
   qingPressure: number
   rebelStrength: number
+  rebelSoil?: number
   chillingEffect: number
   prestige: number
   grainCanalHealth: number
@@ -597,6 +614,8 @@ export interface GameState {
   chillingEffect: number
   qingPressure: number
   rebelStrength: number
+  rebelSoil?: number // 0-100 陕豫造反土壤（灾荒/三饷/政令不通导致死灰复燃根基）
+  rivals?: FatedRivalsState // V5.0 天命枭雄韧性状态机
   westernTech: number
   southernPrep: number
   peaceProgress: number

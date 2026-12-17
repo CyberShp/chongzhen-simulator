@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { soundEngine } from '../audio/soundEngine'
 import { evaluateCabinetDraft, getAuditVerdict } from '../engine/cabinetDraft'
+import { summarizeChoiceDirectionTags } from '../engine/telemetry'
 import type { FactionId, MemorialChoice, RemonstranceResolutionMode } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
@@ -599,30 +600,53 @@ export function MemorialDesk() {
                               ? '【圣心多疑锁定】当前猜忌值 ≥ 75，你已难以相信此般宽容之策。'
                               : choice.description}
                           </span>
+                          {!lockedBySuspicion && (() => {
+                            const dirTags = summarizeChoiceDirectionTags(choice.actions)
+                            if (dirTags.length === 0) return null
+                            return (
+                              <div className="choice-direction-row" aria-label="预估影响方向">
+                                {dirTags.map((tag) => (
+                                  <span key={tag.key} className={`dir-tag tone-${tag.tone}`}>
+                                    {tag.label} {tag.symbol}
+                                  </span>
+                                ))}
+                              </div>
+                            )
+                          })()}
                         </button>
                       )
                     })}
                   </div>
 
-                  {/* Layer 1: Vermilion Inkwell Free-Form Rescript */}
+                  {/* Layer 1: Vermilion Inkwell Free-Form Rescript (1B: Direct Imperial Decree privilege) */}
                   <div className="custom-rescript-box">
                     <div className="custom-rescript-header">
                       <span className="custom-rescript-title">
                         <Feather size={15} />
-                        御笔亲批 · 自由朱砂敕旨
+                        御笔亲批 · 中旨直发（越过票拟封驳）
                       </span>
-                      <span className="seal-stamp seal-stamp-muted" style={{ fontSize: '0.69rem' }}>
-                        {aiRescriptOn ? 'AI 司礼监实时转译' : '本地规则解析 · 配 AI 更自由'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span
+                          className="seal-stamp"
+                          style={{ fontSize: '0.69rem' }}
+                          title="中旨直发可越过内阁票拟与六科封驳，但每次消耗 1 点政令，并令刚愎 +3、寒心 +4、东林满意 -4"
+                        >
+                          耗 1 政令 · 刚愎▲ 寒心▲
+                        </span>
+                        <span className="seal-stamp seal-stamp-muted" style={{ fontSize: '0.69rem' }}>
+                          {aiRescriptOn ? 'AI 司礼监实时转译' : '本地规则解析 · 配 AI 更自由'}
+                        </span>
+                      </div>
                     </div>
 
                     <textarea
                       id="input-custom-rescript"
                       className="rescript-textarea"
+                      maxLength={180}
                       value={rescriptInput}
                       onChange={(e) => setRescriptInput(e.target.value)}
-                      placeholder="提朱笔亲批任意圣旨……例如：「准减半拨饷，另着锦衣卫暗查辽饷去向；再谕户部催逼江南富绅捐输！」（严禁凭空生银或现代外挂）"
-                      disabled={isRescriptPending}
+                      placeholder="提朱笔亲批任意中旨……例如：「准减半拨饷，另着锦衣卫暗查辽饷去向；再谕户部催逼江南富绅捐输！」（最多 180 字，严禁凭空生银或现代外挂）"
+                      disabled={isRescriptPending || game.actionPoints < 1}
                     />
 
                     <div className="rescript-footer">
@@ -633,7 +657,7 @@ export function MemorialDesk() {
                             type="button"
                             className="rescript-hint-chip"
                             onClick={() => setRescriptInput(hint)}
-                            disabled={isRescriptPending}
+                            disabled={isRescriptPending || game.actionPoints < 1}
                           >
                             示例：{hint.slice(0, 14)}…
                           </button>
@@ -644,7 +668,7 @@ export function MemorialDesk() {
                         id="btn-submit-rescript"
                         type="button"
                         className="btn btn-vermilion"
-                        disabled={!rescriptInput.trim() || isRescriptPending}
+                        disabled={!rescriptInput.trim() || isRescriptPending || game.actionPoints < 1}
                         onClick={handleCustomSubmit}
                       >
                         {isRescriptPending ? (
@@ -652,10 +676,15 @@ export function MemorialDesk() {
                             <Loader2 size={15} className="spin" />
                             司礼监誊录中…
                           </>
+                        ) : game.actionPoints < 1 ? (
+                          <>
+                            <Lock size={14} />
+                            政令点不足（需 1 点）
+                          </>
                         ) : (
                           <>
                             <Sparkles size={15} />
-                            御印落批
+                            中旨落批（-1 政令）
                           </>
                         )}
                       </button>

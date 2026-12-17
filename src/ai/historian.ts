@@ -361,9 +361,11 @@ export async function streamMingBiography(
   config: AIConfig,
   state: GameState,
   onDelta: (chunk: string) => void,
+  onReset?: () => void,
 ): Promise<{ text: string; usedAI: boolean }> {
   if (!isAIConfigured(config) || !config.layers.historian) {
     const fallback = buildFallbackMingBiography(state)
+    onReset?.()
     onDelta(fallback)
     return { text: fallback, usedAI: false }
   }
@@ -451,6 +453,7 @@ ${keyChronicles}
     return { text: full, usedAI: true }
   } catch {
     const fallback = buildFallbackMingBiography(state)
+    onReset?.()
     onDelta(fallback)
     return { text: fallback, usedAI: false }
   }

@@ -9,8 +9,12 @@ import { getActiveReformQuarterlyCost } from './reforms'
 import { calculateActionPoints, estimateQuarterlyFinance } from './turnResolver'
 import type { ArmyId, GameState, OfficeId, RegionId } from './types'
 import {
+  CHUANG_STATUS_LABELS,
   computeGrainCanalHealth,
+  computeRebelSoil,
   computeRegionGarrisonPower,
+  DAXI_STATUS_LABELS,
+  QING_STATUS_LABELS,
   REBEL_NODE_LABELS,
 } from './warfare'
 
@@ -400,6 +404,18 @@ export function buildWarfareBreakdown(state: GameState): TelemetryBreakdown {
     ? `${REBEL_NODE_LABELS[state.rebelCampaign.currentNode]} (${state.rebelCampaign.nodeProgress}%)`
     : '陕北'
 
+  const rebelSoil = state.rebelSoil ?? computeRebelSoil(state)
+  const rivals = state.rivals
+  const chuangNote = rivals
+    ? `${rivals.chuangLeader}（${CHUANG_STATUS_LABELS[rivals.chuangStatus]}）`
+    : '闯营流窜'
+  const qingNote = rivals
+    ? `${rivals.qingLeader}（${QING_STATUS_LABELS[rivals.qingStatus]}）`
+    : '皇太极压境'
+  const daxiNote = rivals
+    ? `${rivals.daxiLeader}（${DAXI_STATUS_LABELS[rivals.daxiStatus]}）`
+    : '张献忠流击'
+
   const lines: BreakdownLine[] = [
     {
       label: `辽东实驻战力（督师：${liaodongCmd ? `${liaodongCmd.name}·能${liaodongCmd.ability}` : '悬缺'}）`,
@@ -417,22 +433,27 @@ export function buildWarfareBreakdown(state: GameState): TelemetryBreakdown {
       tone: jingjiPower >= 35 ? 'neutral' : 'negative',
     },
     {
-      label: `辽东压力修正（${season === 'autumn' ? '秋高马肥+5' : '常态+2'} / 西学防+${(state.westernTech * 0.035).toFixed(1)}）`,
-      value: state.secretPeaceActive ? '秘和减压 -4' : '无议和',
+      label: `北疆敌酋态势（${season === 'autumn' ? '秋高马肥+5' : '常态+2'} / 西学+${(state.westernTech * 0.035).toFixed(1)}）`,
+      value: state.secretPeaceActive ? `${qingNote} · 秘和` : qingNote,
       tone: state.secretPeaceActive ? 'positive' : 'neutral',
     },
     {
-      label: `中原流寇主锋与推力（三饷+${(state.fiscal.sanxiangLevel * 2.2).toFixed(1)} / 灾荒转换）`,
-      value: nodeLabel,
+      label: `中原闯营与造反土壤（灾荒/三饷/政令不通）`,
+      value: `土壤 ${rebelSoil} · ${chuangNote}`,
+      tone: rebelSoil >= 50 ? 'negative' : rebelSoil <= 28 ? 'positive' : 'neutral',
+    },
+    {
+      label: `流寇主锋节点 / 大西军态势`,
+      value: `${nodeLabel} · ${daxiNote}`,
       tone: state.rebelStrength >= 60 ? 'negative' : 'neutral',
     },
   ]
 
   return {
-    title: '双线战局与驻防实力拆解',
-    headline: `后金压力 ${state.qingPressure} / 流寇声势 ${state.rebelStrength}`,
+    title: '双线战局与天命枭雄态势拆解',
+    headline: `后金 ${state.qingPressure} / 流寇 ${state.rebelStrength}（造反土壤 ${rebelSoil}）`,
     lines,
-    tip: '跨区调兵在途期间（1 季）原战区防力清零；若辽东实驻战力 < 20 建奴将暴走，中原 < 18 流寇将狂飙。',
+    tip: '军事胜仗仅挫贼锋「火苗」：若造反土壤 ≥ 40（灾荒、三饷或政令不通陕西），蛰伏商洛的闯王与谷城诈降的张献忠随时会死灰复燃！',
   }
 }
 
@@ -482,4 +503,182 @@ export function buildEmperorBreakdown(state: GameState): TelemetryBreakdown {
     lines,
     tip: '勤政 ≥ 82 可得 4 政令点但每季损耗 4 点龙体；龙体 ≤ 30 行动点减 1，归零则焦劳崩逝。',
   }
+}
+
+export interface ChoiceDirectionTag {
+  key: string
+  label: string
+  symbol: '▲' | '▼' | '⇄'
+  tone: 'good' | 'bad' | 'neutral'
+}
+
+/**
+ * Translates structured memorial choice actions into vague directional tags ("模糊方向")
+ * such as "太仓 ▼" / "民心 ▲" / "寒心 ▲" without revealing exact hidden numbers.
+ */
+export function summarizeChoiceDirectionTags(
+  actions: readonly import('./types').WhitelistedAction[],
+): ChoiceDirectionTag[] {
+  const map = new Map<string, ChoiceDirectionTag>()
+  const put = (
+    key: string,
+    label: string,
+    symbol: ChoiceDirectionTag['symbol'],
+    tone: ChoiceDirectionTag['tone'],
+  ) => {
+    if (!map.has(key)) {
+      map.set(key, { key, label, symbol, tone })
+    }
+  }
+
+  const factionLabels: Record<import('./types').FactionId, string> = {
+    donglin: '东林',
+    eunuch: '厂卫',
+    nobles: '勋贵',
+    pragmatists: '实干',
+  }
+
+  for (const a of actions) {
+    switch (a.type) {
+      case 'ALLOCATE_SILVER':
+        put(
+          a.treasury,
+          a.treasury === 'taicang' ? '太仓' : '内帑',
+          a.direction === 'collect' ? '▲' : '▼',
+          a.direction === 'collect' ? 'good' : 'bad',
+        )
+        break
+      case 'TRANSFER_NEITANG_TO_TAICANG':
+        put('neitang', '内帑', '▼', 'bad')
+        put('taicang', '太仓', '▲', 'good')
+        break
+      case 'ADJUST_SANXIANG':
+        put('sanxiang', '三饷', a.delta > 0 ? '▲' : '▼', a.delta > 0 ? 'bad' : 'good')
+        break
+      case 'RELIEF_DISASTER':
+        put('taicang', '太仓', '▼', 'bad')
+        put('disaster', '灾情', '▼', 'good')
+        put('peopleMorale', '民心', '▲', 'good')
+        break
+      case 'FUND_ARMY':
+        put('taicang', '太仓', '▼', 'bad')
+        put('army', '军心', '▲', 'good')
+        break
+      case 'DRILL_ARMY':
+        put('taicang', '太仓', '▼', 'bad')
+        put('army', '军力', '▲', 'good')
+        break
+      case 'FORTIFY_REGION':
+        put('taicang', '太仓', '▼', 'bad')
+        put('control', '城防', '▲', 'good')
+        break
+      case 'REDEPLOY_ARMY':
+        put('redeploy', '调兵', '⇄', 'neutral')
+        break
+      case 'MILITARY_OPERATION':
+        put(
+          a.target === 'qing' ? 'qingPressure' : 'rebelStrength',
+          a.target === 'qing' ? '清压' : '寇势',
+          '▼',
+          'good',
+        )
+        break
+      case 'ADVANCE_REFORM':
+        put(
+          'reform',
+          '变法',
+          a.stance === 'suspend' ? '▼' : '▲',
+          a.stance === 'suspend' ? 'neutral' : 'good',
+        )
+        if (a.stance === 'push') {
+          put('resistance', '阻力', '▲', 'bad')
+        }
+        break
+      case 'POLICY_TOGGLE':
+        if (a.policy === 'secret_peace') {
+          put('peace', '秘和', a.value ? '▲' : '▼', 'neutral')
+        } else if (a.policy === 'southern_prep') {
+          put('south', '南迁', a.value ? '▲' : '▼', 'neutral')
+        } else if (a.policy === 'issue_paper_money') {
+          put('taicang', '太仓', '▲', 'good')
+          put('inflation', '通胀', '▲', 'bad')
+        } else {
+          put('reform', '新政', a.value ? '▲' : '▼', a.value ? 'good' : 'neutral')
+        }
+        break
+      case 'FACTION_SHIFT':
+        put(
+          `fac_${a.faction}`,
+          factionLabels[a.faction],
+          a.sign > 0 ? '▲' : '▼',
+          a.sign > 0 ? 'good' : 'bad',
+        )
+        break
+      case 'DISCIPLINE_MINISTER':
+        if (a.measure === 'execute' || a.measure === 'imprison' || a.measure === 'dismiss') {
+          put('chillingEffect', '寒心', '▲', 'bad')
+        } else if (a.measure === 'confiscate') {
+          put('neitang', '内帑', '▲', 'good')
+          put('chillingEffect', '寒心', '▲', 'bad')
+        } else if (a.measure === 'praise' || a.measure === 'pardon') {
+          put('chillingEffect', '寒心', '▼', 'good')
+        }
+        break
+      case 'LAUNCH_SECRET_AUDIT':
+        put('suspicion', '猜忌', '▲', 'bad')
+        break
+      case 'ADJUST_GLOBAL': {
+        const meta: Record<
+          typeof a.stat,
+          { label: string; goodWhenUp: boolean }
+        > = {
+          peopleMorale: { label: '民心', goodWhenUp: true },
+          chillingEffect: { label: '寒心', goodWhenUp: false },
+          qingPressure: { label: '清压', goodWhenUp: false },
+          rebelStrength: { label: '寇势', goodWhenUp: false },
+          westernTech: { label: '西学', goodWhenUp: true },
+          southernPrep: { label: '南迁', goodWhenUp: true },
+          peaceProgress: { label: '和议', goodWhenUp: true },
+          grainCanalHealth: { label: '漕运', goodWhenUp: true },
+        }
+        const m = meta[a.stat]
+        const isGood = (a.sign > 0) === m.goodWhenUp
+        put(a.stat, m.label, a.sign > 0 ? '▲' : '▼', isGood ? 'good' : 'bad')
+        break
+      }
+      case 'EMPEROR_TRAIT': {
+        if (a.delta === 0) break
+        const traitMeta: Record<
+          typeof a.trait,
+          { label: string; goodWhenUp: boolean }
+        > = {
+          diligence: { label: '勤政', goodWhenUp: true },
+          suspicion: { label: '猜忌', goodWhenUp: false },
+          stubbornness: { label: '刚愎', goodWhenUp: false },
+          prestige: { label: '威望', goodWhenUp: true },
+          health: { label: '龙体', goodWhenUp: true },
+        }
+        const m = traitMeta[a.trait]
+        const isGood = (a.delta > 0) === m.goodWhenUp
+        put(a.trait, m.label, a.delta > 0 ? '▲' : '▼', isGood ? 'good' : 'bad')
+        break
+      }
+      case 'ADJUST_EXTERNAL_POWER': {
+        const extLabels = {
+          koreaPidao: '皮岛',
+          zhengFleet: '海师',
+          macauGuns: '红夷炮',
+        } as const
+        put(a.target, extLabels[a.target], a.delta >= 0 ? '▲' : '▼', a.delta >= 0 ? 'good' : 'bad')
+        break
+      }
+      case 'ADJUST_ZHANG_THREAT':
+        put('zhang', '大西', a.delta > 0 ? '▲' : '▼', a.delta > 0 ? 'bad' : 'good')
+        break
+      default:
+        break
+    }
+  }
+
+  return Array.from(map.values()).slice(0, 5)
 }

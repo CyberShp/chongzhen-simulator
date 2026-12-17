@@ -159,7 +159,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
   // 4. Mid-game / Late-game Special Triumph: 大明议和·澶渊重演 (must actively pursue secret peace while Qing still threatens)
   if (
     state.secretPeaceActive &&
-    state.qingPressure >= 30 &&
+    state.qingPressure >= 18 &&
     state.peaceProgress >= 85 &&
     state.rebelStrength <= 22 &&
     state.turn >= 36 &&
@@ -207,33 +207,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
       })
     }
 
-    // 5b. Western Modernization: 西学东渐·火器维新 (requires dedicated Western tech mastery >= 88)
-    const dualWesternReforms =
-      state.reforms?.western_firearms?.status === 'enacted' &&
-      state.reforms?.maritime_trade?.status === 'enacted'
-    if (
-      (state.westernTech >= 88 &&
-        state.fiscal.maritimeTradeOpen &&
-        state.qingPressure <= 45 &&
-        state.rebelStrength <= 35) ||
-      (dualWesternReforms &&
-        state.westernTech >= 84 &&
-        state.qingPressure <= 48 &&
-        state.rebelStrength <= 38)
-    ) {
-      return makeEnding(state, {
-        id: 'western_modernization',
-        title: '西学东渐·火器维新',
-        subtitle: '红夷巨炮护山河，大明提前推开近代化之门',
-        templeName: '文宗 · 宪皇帝',
-        tier: 'triumph',
-        summary:
-          '你力排众议重用徐光启、宋应星一脉，冲破守旧阻力完成西学火器与开海通商变法。小冰河寒冬渐退之际，装备新式火器与近代税制的大明帝国傲然屹立于东方，改写了整个东亚历史。',
-        historicalEpitaph: '采泰西之长技，开海贸以富国。历十七年危局而不坠，反启中兴新运。',
-      })
-    }
-
-    // 5c. Grand Revival: 崇祯中兴·再造大明 (classic triumph OR multi-stage reform revival!)
+    // 5b. Evaluate Grand Revival vs dedicated Western Modernization so generalist reforms earn 崇祯中兴
     const classicRevival =
       state.qingPressure <= 35 &&
       state.rebelStrength <= 25 &&
@@ -248,6 +222,40 @@ export function evaluateEndings(state: GameState): EndingResult | null {
       (state.grainCanalHealth ?? 70) >= 50 &&
       !rebelsAtBeijingGate
 
+    const dualWesternReforms =
+      state.reforms?.western_firearms?.status === 'enacted' &&
+      state.reforms?.maritime_trade?.status === 'enacted'
+    const meetsWesternBase =
+      state.peopleMorale >= 40 &&
+      ((state.westernTech >= 88 &&
+        state.fiscal.maritimeTradeOpen &&
+        state.qingPressure <= 45 &&
+        state.rebelStrength <= 35) ||
+        (dualWesternReforms &&
+          state.westernTech >= 84 &&
+          state.qingPressure <= 48 &&
+          state.rebelStrength <= 38))
+    const dedicatedWesternPath =
+      state.mandate === 'western_enlightenment' ||
+      (Boolean(state.flags.tiangong_foundry_built) &&
+        (state.externalPowers?.macauGuns ?? 0) >= 60 &&
+        state.westernTech >= 92) ||
+      !classicRevival
+
+    if (meetsWesternBase && dedicatedWesternPath) {
+      return makeEnding(state, {
+        id: 'western_modernization',
+        title: '西学东渐·火器维新',
+        subtitle: '红夷巨炮护山河，大明提前推开近代化之门',
+        templeName: '文宗 · 宪皇帝',
+        tier: 'triumph',
+        summary:
+          '你力排众议重用徐光启、宋应星一脉，冲破守旧阻力完成西学火器与开海通商变法。小冰河寒冬渐退之际，装备新式火器与近代税制的大明帝国傲然屹立于东方，改写了整个东亚历史。',
+        historicalEpitaph: '采泰西之长技，开海贸以富国。历十七年危局而不坠，反启中兴新运。',
+      })
+    }
+
+    // 5c. Grand Revival: 崇祯中兴·再造大明 (classic triumph OR multi-stage reform revival!)
     if (classicRevival || reformRevival) {
       return makeEnding(state, {
         id: 'chongzhen_revival',

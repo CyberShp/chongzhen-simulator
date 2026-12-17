@@ -13,11 +13,13 @@ import type {
 } from './types'
 import {
   computeGrainCanalHealth,
+  computeRebelSoil,
   createInitialRebelCampaign,
+  createInitialRivals,
   REBEL_ROUTE_ORDER,
 } from './warfare'
 
-export const CURRENT_SAVE_VERSION = 2
+export const CURRENT_SAVE_VERSION = 3
 
 const VALID_MANDATES: ReadonlySet<string> = new Set<ImperialMandateId>([
   'canonical_crisis',
@@ -285,6 +287,22 @@ export function migrateGameState(raw: GameState): GameState {
     state.battleReports = []
   }
 
+  // Backfill V5.0 rebellion soil & fated rivals resilience state
+  if (typeof state.rebelSoil !== 'number' || Number.isNaN(state.rebelSoil)) {
+    state.rebelSoil = computeRebelSoil(state)
+  } else {
+    state.rebelSoil = clamp(Math.round(state.rebelSoil), 0, 100)
+  }
+  if (!state.rivals || typeof state.rivals !== 'object') {
+    state.rivals = createInitialRivals(state.turn)
+  } else {
+    const defRivals = createInitialRivals(state.turn)
+    state.rivals = {
+      ...defRivals,
+      ...state.rivals,
+    }
+  }
+
   // Backfill V4.0 historical empire trend snapshots
   if (!Array.isArray(state.turnHistory) || state.turnHistory.length === 0) {
     state.turnHistory = [
@@ -295,6 +313,7 @@ export function migrateGameState(raw: GameState): GameState {
         peopleMorale: Math.round(state.peopleMorale ?? 50),
         qingPressure: Math.round(state.qingPressure ?? 40),
         rebelStrength: Math.round(state.rebelStrength ?? 20),
+        rebelSoil: Math.round(state.rebelSoil ?? 30),
         chillingEffect: Math.round(state.chillingEffect ?? 20),
         prestige: Math.round(state.emperor?.prestige ?? 50),
         grainCanalHealth: Math.round(state.grainCanalHealth ?? 70),

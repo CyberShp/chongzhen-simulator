@@ -32,6 +32,8 @@ import {
   AudienceRoundSchema,
   REFORM_LABELS,
   REGION_LABELS,
+  sanitizePlayerDecreeActions,
+  SHARED_MAGIC_CHEAT_PATTERN,
   summarizeStateForPrompt,
 } from './schemas'
 
@@ -1508,6 +1510,11 @@ ${transcript}
 
 请输出裁决 JSON。`
 
+  const cleanFinal = finalDecreeText.trim().slice(0, 180)
+  if (SHARED_MAGIC_CHEAT_PATTERN.test(cleanFinal)) {
+    return buildOfflineAudienceDecree(state, audience, cleanFinal)
+  }
+
   try {
     const raw = await callChatCompletion(
       config,
@@ -1521,11 +1528,11 @@ ${transcript}
     return {
       validity: parsed.validity,
       outcomeSummary: parsed.outcomeSummary,
-      actions: parsed.actions,
+      actions: sanitizePlayerDecreeActions(parsed.validity, parsed.actions),
       chronicleNote: parsed.chronicleNote,
       usedAI: true,
     }
   } catch {
-    return buildOfflineAudienceDecree(state, audience, finalDecreeText)
+    return buildOfflineAudienceDecree(state, audience, cleanFinal)
   }
 }

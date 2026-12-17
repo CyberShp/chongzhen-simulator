@@ -2,6 +2,12 @@ import { Brain, Image as ImageIcon, Link2, ScrollText, X } from 'lucide-react'
 import { useState } from 'react'
 import { formatImperialDate, getClimateForTurn } from '../engine/dateUtils'
 import type { FactionId, MemoryRecord } from '../engine/types'
+import {
+  CHUANG_STATUS_LABELS,
+  computeRebelSoil,
+  DAXI_STATUS_LABELS,
+  QING_STATUS_LABELS,
+} from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
 
@@ -27,10 +33,76 @@ export function QuarterModal() {
   if (!showQuarterModal || !game.lastQuarterSummary) return null
   const q = game.lastQuarterSummary
   const newClimate = getClimateForTurn(game.turn)
+  const history = game.turnHistory ?? []
+  const currSnap = history.length >= 1 ? history[history.length - 1] : null
+  const prevSnap = history.length >= 2 ? history[history.length - 2] : null
+
+  const deltaMetrics: Array<{
+    label: string
+    value: string
+    delta: number
+    goodWhenUp: boolean
+  }> =
+    currSnap && prevSnap
+      ? [
+          {
+            label: '太仓银',
+            value: `${currSnap.taicang}万`,
+            delta: currSnap.taicang - prevSnap.taicang,
+            goodWhenUp: true,
+          },
+          {
+            label: '天下民心',
+            value: `${currSnap.peopleMorale}`,
+            delta: currSnap.peopleMorale - prevSnap.peopleMorale,
+            goodWhenUp: true,
+          },
+          {
+            label: '后金压力',
+            value: `${currSnap.qingPressure}`,
+            delta: currSnap.qingPressure - prevSnap.qingPressure,
+            goodWhenUp: false,
+          },
+          {
+            label: '流寇声势',
+            value: `${currSnap.rebelStrength}`,
+            delta: currSnap.rebelStrength - prevSnap.rebelStrength,
+            goodWhenUp: false,
+          },
+          {
+            label: '造反土壤',
+            value: `${currSnap.rebelSoil ?? Math.round(game.rebelSoil ?? computeRebelSoil(game))}`,
+            delta:
+              (currSnap.rebelSoil ?? Math.round(game.rebelSoil ?? computeRebelSoil(game))) -
+              (prevSnap.rebelSoil ?? currSnap.rebelSoil ?? Math.round(game.rebelSoil ?? 30)),
+            goodWhenUp: false,
+          },
+          {
+            label: '江南漕运',
+            value: `${currSnap.grainCanalHealth}`,
+            delta: currSnap.grainCanalHealth - prevSnap.grainCanalHealth,
+            goodWhenUp: true,
+          },
+          {
+            label: '天子威望',
+            value: `${currSnap.prestige}`,
+            delta: currSnap.prestige - prevSnap.prestige,
+            goodWhenUp: true,
+          },
+          {
+            label: '朝野寒心',
+            value: `${currSnap.chillingEffect}`,
+            delta: currSnap.chillingEffect - prevSnap.chillingEffect,
+            goodWhenUp: false,
+          },
+        ]
+      : []
+
+  const rivals = game.rivals
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="季度户部结算与京报">
-      <div className="modal-window" style={{ maxWidth: '640px' }}>
+      <div className="modal-window" style={{ maxWidth: '660px' }}>
         <div className="modal-header">
           <div>
             <h2 className="modal-title">{q.dateLabel} · 季度度支与军情总汇</h2>
@@ -42,6 +114,7 @@ export function QuarterModal() {
             id="btn-close-quarter-modal"
             type="button"
             className="btn btn-ghost-dark"
+            aria-label="关闭季度结算弹窗"
             onClick={() => setShowQuarterModal(false)}
           >
             <X size={16} />
@@ -68,6 +141,52 @@ export function QuarterModal() {
               </strong>
             </div>
           </div>
+
+          {deltaMetrics.length > 0 && (
+            <div style={{ marginBottom: '12px' }}>
+              <div
+                style={{
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  color: 'var(--ink-secondary)',
+                  marginBottom: '6px',
+                }}
+              >
+                本季国势涨跌总览（较上季结算）
+              </div>
+              <div className="quarter-delta-grid">
+                {deltaMetrics.map((m) => {
+                  const isGood = m.delta === 0 ? null : (m.delta > 0) === m.goodWhenUp
+                  const deltaClass =
+                    isGood === null ? 'flat' : isGood ? 'good' : 'bad'
+                  const arrow = m.delta > 0 ? `▲+${m.delta}` : m.delta < 0 ? `▼${m.delta}` : '—'
+                  return (
+                    <div key={m.label} className="quarter-delta-cell">
+                      <span className="quarter-delta-label">{m.label}</span>
+                      <div className="quarter-delta-valrow">
+                        <strong>{m.value}</strong>
+                        <span className={`quarter-delta-badge ${deltaClass}`}>{arrow}</span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {rivals && (
+            <div className="quarter-rivals-strip">
+              <span>
+                <strong>北疆</strong>：{rivals.qingLeader}（{QING_STATUS_LABELS[rivals.qingStatus]}）
+              </span>
+              <span>
+                <strong>闯营</strong>：{rivals.chuangLeader}（{CHUANG_STATUS_LABELS[rivals.chuangStatus]}）
+              </span>
+              <span>
+                <strong>大西</strong>：{rivals.daxiLeader}（{DAXI_STATUS_LABELS[rivals.daxiStatus]}）
+              </span>
+            </div>
+          )}
 
           {q.events.length > 0 && (
             <div style={{ marginBottom: '14px' }}>

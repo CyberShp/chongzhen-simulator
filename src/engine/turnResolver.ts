@@ -35,6 +35,7 @@ export function buildTurnSnapshot(state: GameState): TurnSnapshot {
     peopleMorale: Math.round(state.peopleMorale),
     qingPressure: Math.round(state.qingPressure),
     rebelStrength: Math.round(state.rebelStrength),
+    rebelSoil: Math.round(state.rebelSoil ?? 30),
     chillingEffect: Math.round(state.chillingEffect),
     prestige: Math.round(state.emperor.prestige),
     grainCanalHealth: Math.round(state.grainCanalHealth ?? 70),
@@ -415,21 +416,41 @@ export function resolveQuarter(baseState: GameState): GameState {
           state.rebelStrength = clamp(state.rebelStrength + 8, 0, 100)
           events.push(`${army.name}长期欠饷断粮引发哗变，部分士卒倒戈投贼！`)
         }
-        army.arrearsMonths = Math.max(4, army.arrearsMonths - 4)
+        army.arrearsMonths = Math.max(0, army.arrearsMonths - 4)
       }
     }
   }
 
-  // 6. Western firearms gradual progress
+  // 6. Western firearms gradual progress (passive drift soft-caps at 70, or 76 with masters/Macau line;
+  // reaching 84+/88+ for 西学维新 requires active Western tech choices & investments!)
   if (state.fiscal.westernFirearmsActive) {
-    state.westernTech = clamp(state.westernTech + 4, 0, 100)
+    const activeIds = Object.values(state.offices)
+    const hasWesternMaster =
+      activeIds.includes('xu_guangqi') || activeIds.includes('song_yingxing')
+    const hasMacauLine = (state.externalPowers?.macauGuns ?? 0) >= 55
+    const passiveCap = hasWesternMaster || hasMacauLine ? 76 : 70
+    const techGain = hasWesternMaster || hasMacauLine ? 2 : 1
+    if (state.westernTech < passiveCap) {
+      state.westernTech = Math.min(passiveCap, state.westernTech + techGain)
+    }
     state.armies.guanning.strength = clamp(state.armies.guanning.strength + 2, 0, 100)
   }
 
-  // 7. Secret peace leak check
+  // 7. Secret peace leak check (state-seeded so players cannot simply toggle off before multiples of 5)
   if (state.secretPeaceActive) {
     state.peaceProgress = clamp(state.peaceProgress + 7, 0, 100)
-    if (state.factions.donglin.influence >= 60 && (state.turn * 13) % 5 === 0) {
+    const leakSeed =
+      (state.turn * 37 +
+        state.factions.donglin.influence * 11 +
+        state.peaceProgress * 7 +
+        state.emperor.suspicion * 3) %
+      100
+    const leakThreshold = clamp(
+      Math.round((state.factions.donglin.influence - 48) * 0.75 + (state.chillingEffect >= 55 ? 6 : 0)),
+      0,
+      42,
+    )
+    if (state.factions.donglin.influence >= 58 && leakSeed < leakThreshold) {
       state.emperor.prestige = clamp(state.emperor.prestige - 8, 0, 100)
       state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 12, 0, 100)
       events.push('关外秘密议和风声走漏，科道言官痛哭弹劾，清议沸腾！')

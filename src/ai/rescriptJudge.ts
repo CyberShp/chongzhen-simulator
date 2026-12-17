@@ -13,9 +13,12 @@ import { formatMemoriesForPrompt, selectRelevantMemories } from './memory'
 import {
   ACTION_CATALOG_PROMPT,
   ARMY_LABELS,
+  PlayerDecreeActionSchema,
   REFORM_LABELS,
   REGION_LABELS,
   RescriptJudgmentSchema,
+  sanitizePlayerDecreeActions,
+  SHARED_MAGIC_CHEAT_PATTERN,
   summarizeStateForPrompt,
   type RescriptJudgment,
 } from './schemas'
@@ -26,8 +29,7 @@ export interface RescriptJudgeResult {
   errorNote?: string
 }
 
-const MAGIC_CHEAT_PATTERN =
-  /(一亿|十亿|千万两|无限银|无限钱|凭空变|核弹|原子弹|机关枪|加特林|坦克|飞机|导弹|航母|火箭炮|手枪|步枪|ak47|天雷劈死|原地暴毙|皇太极死|李自成死|作弊|开挂|外挂|修改器)/i
+const MAGIC_CHEAT_PATTERN = SHARED_MAGIC_CHEAT_PATTERN
 
 function detectRedeployCommand(
   txt: string,
@@ -266,10 +268,17 @@ export function fallbackJudgeRescript(
     actions.push({ type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true })
     responseParts.push('留都筹备暗中启动，朝堂内外顿起阵阵微词。')
   } else if (/(准|照办|可行|恩准)/.test(txt) && actions.length === 0) {
-    const fallbackChoice = memorial.choices[0]
-    if (fallbackChoice) {
-      actions.push(...fallbackChoice.actions.slice(0, 3))
-      responseParts.push(fallbackChoice.responseText)
+    const eligibleChoice = memorial.choices.find(
+      (c) =>
+        (!c.requiresAudited || memorial.audited) &&
+        !(c.blockedByHighSuspicion && state.emperor.suspicion >= 75),
+    )
+    if (eligibleChoice) {
+      const safeChoiceActions = eligibleChoice.actions.filter(
+        (a) => PlayerDecreeActionSchema.safeParse(a).success,
+      )
+      actions.push(...safeChoiceActions.slice(0, 3))
+      responseParts.push(eligibleChoice.responseText)
     }
   } else if (/(驳|不准|留中|滚|休想)/.test(txt) && actions.length === 0) {
     actions.push({ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 2 })
@@ -311,10 +320,16 @@ export function fallbackJudgeRescript(
   const fiscalOverreach =
     !tappedNeitang && state.fiscal.taicang <= 5 && /(发饷|赈灾|拨银|疏浚)/.test(txt)
 
+  const validity = fiscalOverreach ? 'overreach_fiscal' : 'valid'
+  const safeParsed = actions
+    .map((a) => PlayerDecreeActionSchema.safeParse(a))
+    .filter((r) => r.success)
+    .map((r) => r.data)
+
   return {
-    validity: fiscalOverreach ? 'overreach_fiscal' : 'valid',
+    validity,
     stampSummary: txt.slice(0, 14) + (txt.length > 14 ? '…' : ''),
-    actions: actions.slice(0, 6),
+    actions: sanitizePlayerDecreeActions(validity, safeParsed),
     ministerResponse: responseParts.join(' '),
     chronicleNote: `帝御笔亲批「${txt.slice(0, 26)}」。`,
   }
@@ -330,9 +345,18 @@ export async function judgeCustomRescript(
   memorial: Memorial,
   rescriptText: string,
 ): Promise<RescriptJudgeResult> {
+  const safeRescript = rescriptText.trim().slice(0, 180)
+  // Pre-filter obvious prompt injection & anachronistic cheat attempts BEFORE invoking LLM
+  if (MAGIC_CHEAT_PATTERN.test(safeRescript)) {
+    return {
+      judgment: fallbackJudgeRescript(state, memorial, safeRescript),
+      usedAI: false,
+    }
+  }
+
   if (!isAIConfigured(config) || !config.layers.rescript) {
     return {
-      judgment: fallbackJudgeRescript(state, memorial, rescriptText),
+      judgment: fallbackJudgeRescript(state, memorial, safeRescript),
       usedAI: false,
     }
   }
@@ -371,6 +395,7 @@ ${ACTION_CATALOG_PROMPT}
   "chronicleNote": "15-50字《明史》史官起居注记录"
 }`
 
+  const escapedRescript = safeRescript.replace(/[「」]/g, '"')
   const userPrompt = `【当前大明朝局】
 ${summarizeStateForPrompt(state)}
 
@@ -385,7 +410,7 @@ ${formatMemoriesForPrompt(relevantMemories)}
 真相摘要：${memorial.groundTruth.summary}
 
 【陛下亲笔朱批】：
-「${rescriptText}」
+「${escapedRescript}」
 
 请严格按 JSON 格式裁决并回复。`
 
@@ -400,9 +425,15 @@ ${formatMemoriesForPrompt(relevantMemories)}
     )
     const parsedJson = extractJsonObject(raw)
     const validated = RescriptJudgmentSchema.parse(parsedJson)
-    return { judgment: validated, usedAI: true }
+    return {
+      judgment: {
+        ...validated,
+        actions: sanitizePlayerDecreeActions(validated.validity, validated.actions),
+      },
+      usedAI: true,
+    }
   } catch (err) {
-    const fallback = fallbackJudgeRescript(state, memorial, rescriptText)
+    const fallback = fallbackJudgeRescript(state, memorial, safeRescript)
     return {
       judgment: fallback,
       usedAI: false,

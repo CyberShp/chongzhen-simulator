@@ -124,4 +124,39 @@ function devLlmProxyPlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), devLlmProxyPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 50,
+            },
+            {
+              name: 'vendor-ui',
+              test: /node_modules[\\/](lucide-react|zustand|zod)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'catalog-data',
+              test: /src[\\/]data[\\/](historicalEvents|sideMemorials|palaceEvents|codexCatalog)/,
+              priority: 35,
+            },
+            {
+              name: 'game-engine',
+              test: /src[\\/]engine[\\/]|src[\\/]data[\\/](fallbackMemorials|ministers|ministerPortraits)/,
+              priority: 25,
+            },
+            {
+              name: 'ai-orchestrator',
+              test: /src[\\/]ai[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
+  },
 })

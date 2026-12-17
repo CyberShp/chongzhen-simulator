@@ -6,7 +6,7 @@ import { applyMandateToState } from './mandates'
 import { CURRENT_SAVE_VERSION } from './migrate'
 import { createInitialReforms } from './reforms'
 import { applyScenarioPreset } from './scenarios'
-import { calculateActionPoints } from './turnResolver'
+import { buildTurnSnapshot, calculateActionPoints } from './turnResolver'
 import type { Difficulty, GameState, ImperialMandateId, ScenarioId } from './types'
 import { computeGrainCanalHealth, createInitialRebelCampaign } from './warfare'
 
@@ -298,6 +298,7 @@ export function createInitialGameState(
   baseState.executionEfficiency = computeExecutionEfficiency(baseState)
   baseState.maxActionPoints = calculateActionPoints(baseState.emperor.diligence, baseState.emperor.health)
   baseState.actionPoints = baseState.maxActionPoints
+  baseState.turnHistory = [buildTurnSnapshot(baseState)]
 
   const assembled = assembleTurnMemorials(baseState)
   baseState.memorials = assembled.memorials

@@ -23,8 +23,23 @@ import type {
   GazetteItem,
   QuarterSummary,
   RegionId,
+  TurnSnapshot,
 } from './types'
 import { REBEL_NODE_LABELS, resolveWarfareAndLogistics } from './warfare'
+
+export function buildTurnSnapshot(state: GameState): TurnSnapshot {
+  return {
+    turn: state.turn,
+    dateLabel: formatImperialDate(state.turn),
+    taicang: Math.round(state.fiscal.taicang),
+    peopleMorale: Math.round(state.peopleMorale),
+    qingPressure: Math.round(state.qingPressure),
+    rebelStrength: Math.round(state.rebelStrength),
+    chillingEffect: Math.round(state.chillingEffect),
+    prestige: Math.round(state.emperor.prestige),
+    grainCanalHealth: Math.round(state.grainCanalHealth ?? 70),
+  }
+}
 
 export function calculateActionPoints(diligence: number, health: number): number {
   let ap = 2
@@ -512,6 +527,12 @@ export function resolveQuarter(baseState: GameState): GameState {
   state.climateSeverity = getClimateForTurn(state.turn).severity
   state.maxActionPoints = calculateActionPoints(state.emperor.diligence, state.emperor.health)
   state.actionPoints = state.maxActionPoints
+
+  // Record quarterly trend snapshot for reign trajectory charts & scroll exports
+  const nextSnap = buildTurnSnapshot(state)
+  const prevHistory = Array.isArray(state.turnHistory) ? state.turnHistory : []
+  const filteredHistory = prevHistory.filter((s) => s.turn !== nextSnap.turn)
+  state.turnHistory = [...filteredHistory, nextSnap].slice(-80)
 
   // Unlock newly available historical ministers
   for (const minister of Object.values(state.ministers)) {

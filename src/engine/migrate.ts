@@ -285,5 +285,22 @@ export function migrateGameState(raw: GameState): GameState {
     state.battleReports = []
   }
 
+  // Backfill V4.0 historical empire trend snapshots
+  if (!Array.isArray(state.turnHistory) || state.turnHistory.length === 0) {
+    state.turnHistory = [
+      {
+        turn: state.turn,
+        dateLabel: formatImperialDate(state.turn),
+        taicang: Math.round(state.fiscal?.taicang ?? 45),
+        peopleMorale: Math.round(state.peopleMorale ?? 50),
+        qingPressure: Math.round(state.qingPressure ?? 40),
+        rebelStrength: Math.round(state.rebelStrength ?? 20),
+        chillingEffect: Math.round(state.chillingEffect ?? 20),
+        prestige: Math.round(state.emperor?.prestige ?? 50),
+        grainCanalHealth: Math.round(state.grainCanalHealth ?? 70),
+      },
+    ]
+  }
+
   return state
 }

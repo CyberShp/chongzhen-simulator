@@ -566,6 +566,18 @@ export interface CustomRescriptRecord {
   validity: 'valid' | 'overreach_fiscal' | 'absurd_magic'
 }
 
+export interface TurnSnapshot {
+  turn: number
+  dateLabel: string
+  taicang: number
+  peopleMorale: number
+  qingPressure: number
+  rebelStrength: number
+  chillingEffect: number
+  prestige: number
+  grainCanalHealth: number
+}
+
 export interface GameState {
   version: number
   difficulty: Difficulty
@@ -609,6 +621,9 @@ export interface GameState {
   activeEventChains?: MemorialEventChain[]
   completedEventChainIds?: string[]
   battleReports?: BattleReportRecord[]
+
+  // V4.0 Historical Empire Trend Telemetry
+  turnHistory?: TurnSnapshot[]
 
   factions: Record<FactionId, FactionState>
   regions: Record<RegionId, RegionState>
@@ -746,6 +761,17 @@ export interface ActiveAudience {
   pendingQueue?: AudienceMessage[]
   interruptedCount?: number
   debateSummaryNote?: string
+}
+
+export interface AudienceBreakthroughDecree {
+  id: string
+  ministerId: string
+  ministerName: string
+  kind: 'confess_seize' | 'forced_donation' | 'yield_reform' | 'sworn_loyalty'
+  label: string
+  description: string
+  actions: WhitelistedAction[]
+  outcomeText: string
 }
 
 export interface CodexEndingUnlock {

@@ -6325,6 +6325,512 @@ select {
   padding-top: 5px;
 }
 
+/* ============================================================
+   Phase 4C: Audience Pressure Breakthrough Decrees
+   ============================================================ */
+.roster-card-btn.broken-through {
+  border-color: rgba(238, 92, 74, 0.82);
+  background: linear-gradient(180deg, rgba(64, 22, 18, 0.92), rgba(34, 15, 13, 0.94));
+  box-shadow: 0 0 0 1px rgba(238, 92, 74, 0.3), 0 0 14px rgba(212, 62, 46, 0.22);
+}
+
+.roster-breakthrough-badge {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(186, 40, 28, 0.92), rgba(162, 92, 24, 0.92));
+  border: 1px solid rgba(255, 206, 132, 0.7);
+  color: #fff7ea;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.audience-breakthrough-box {
+  margin-bottom: 9px;
+  padding: 9px 10px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(68, 28, 16, 0.9), rgba(38, 17, 12, 0.94));
+  border: 1.5px solid rgba(234, 174, 78, 0.72);
+  box-shadow: 0 4px 16px rgba(176, 86, 26, 0.22);
+}
+
+.audience-breakthrough-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #ffd98a;
+}
+
+.audience-breakthrough-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(234, 174, 78, 0.22);
+  border: 1px solid rgba(234, 174, 78, 0.5);
+  color: #ffe7b3;
+  font-size: 0.68rem;
+}
+
+.audience-breakthrough-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audience-breakthrough-btn {
+  border-color: rgba(234, 174, 78, 0.52) !important;
+  background: rgba(24, 15, 12, 0.9) !important;
+  color: var(--ink-primary) !important;
+}
+
+.audience-breakthrough-btn:hover:not(:disabled) {
+  background: rgba(142, 48, 22, 0.42) !important;
+  border-color: rgba(250, 196, 102, 0.85) !important;
+}
+
+.audience-breakthrough-btn.kind-confess_seize {
+  border-color: rgba(242, 102, 86, 0.72) !important;
+}
+
+.audience-breakthrough-btn.kind-sworn_loyalty {
+  border-color: rgba(88, 206, 158, 0.62) !important;
+}
+
+.breakthrough-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.breakthrough-kind-tag.kind-confess_seize {
+  background: rgba(186, 36, 28, 0.86);
+  color: #fff6ee;
+}
+
+.breakthrough-kind-tag.kind-yield_reform {
+  background: rgba(176, 126, 32, 0.82);
+  color: #fff9ea;
+}
+
+.breakthrough-kind-tag.kind-forced_donation {
+  background: rgba(146, 86, 26, 0.82);
+  color: #fff5e6;
+}
+
+.breakthrough-kind-tag.kind-sworn_loyalty {
+  background: rgba(34, 126, 88, 0.85);
+  color: #eefef7;
+}
+
+.audience-breakthrough-hint {
+  margin-bottom: 7px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: rgba(212, 169, 92, 0.1);
+  border: 1px dashed rgba(212, 169, 92, 0.38);
+  color: var(--gold-pale);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+/* ============================================================
+   Phase 4C: Emperor Active Decrees, Ending Routes & Trend Chart
+   ============================================================ */
+.emperor-actions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.emperor-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.emperor-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.emperor-action-card {
+  padding: 9px 10px;
+  border-radius: 5px;
+  background: rgba(22, 17, 13, 0.88);
+  border: 1px solid rgba(200, 154, 75, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.emperor-action-card.is-active {
+  border-color: rgba(232, 118, 72, 0.65);
+  background: rgba(46, 22, 16, 0.88);
+}
+
+.emperor-action-card.is-muted {
+  opacity: 0.82;
+}
+
+.emperor-action-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.emperor-action-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--gold-pale);
+}
+
+.emperor-action-cost {
+  font-size: 0.67rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.emperor-action-desc {
+  font-size: 0.71rem;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+}
+
+.emperor-action-hint {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+}
+
+.emperor-action-hint.warn {
+  color: #f4a498;
+}
+
+.emperor-action-btn {
+  margin-top: auto;
+  width: 100%;
+  justify-content: center;
+}
+
+.emperor-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.emperor-status-pill.active {
+  background: rgba(182, 48, 34, 0.34);
+  color: #ffb8ae;
+  border: 1px solid rgba(238, 102, 86, 0.56);
+}
+
+.emperor-status-pill.standby {
+  background: rgba(128, 112, 88, 0.22);
+  color: var(--ink-muted);
+  border: 1px solid rgba(200, 154, 75, 0.22);
+}
+
+.ending-routes-board {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed rgba(200, 154, 75, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.route-board-toggle {
+  background: transparent;
+  border: 1px solid rgba(200, 154, 75, 0.28);
+  border-radius: 4px;
+  padding: 2px 7px;
+  color: var(--gold-pale);
+  font-size: 0.69rem;
+  cursor: pointer;
+}
+
+.route-board-toggle:hover {
+  background: rgba(200, 154, 75, 0.12);
+}
+
+.ending-routes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.ending-route-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: rgba(18, 14, 11, 0.84);
+  border: 1px solid rgba(200, 154, 75, 0.2);
+}
+
+.ending-route-card.is-ready {
+  border-color: rgba(88, 206, 158, 0.62);
+  background: rgba(22, 42, 34, 0.64);
+}
+
+.ending-route-card.is-expanded {
+  border-color: rgba(224, 180, 102, 0.56);
+}
+
+.route-card-trigger {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+
+.route-met-count {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.route-met-count.all-met {
+  color: #8eeac4;
+}
+
+.route-check-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.route-check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 0.65rem;
+  line-height: 1.35;
+}
+
+.route-check-chip.met {
+  background: rgba(34, 124, 88, 0.28);
+  border: 1px solid rgba(92, 212, 164, 0.45);
+  color: #a4f2d2;
+}
+
+.route-check-chip.unmet {
+  background: rgba(30, 24, 20, 0.85);
+  border: 1px solid rgba(200, 154, 75, 0.18);
+  color: var(--ink-muted);
+}
+
+.route-check-val {
+  opacity: 0.85;
+}
+
+.route-trigger-note {
+  margin-top: 2px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  background: rgba(200, 154, 75, 0.1);
+  color: var(--gold-pale);
+  font-size: 0.67rem;
+  line-height: 1.42;
+}
+
+.drawer-tabs-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+.emperor-tab-pane-trends {
+  max-height: 360px !important;
+  padding: 10px 12px !important;
+}
+
+.ending-trend-wrap {
+  margin: 12px 0;
+}
+
+.empire-trend-chart {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(16, 12, 10, 0.88);
+  border: 1px solid rgba(200, 154, 75, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.empire-trend-chart.compact {
+  padding: 9px 11px;
+}
+
+.trend-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.trend-chart-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.trend-chart-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-serif);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--gold-pale);
+}
+
+.trend-chart-subtitle {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.trend-inspect-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(200, 154, 75, 0.14);
+  border: 1px solid rgba(200, 154, 75, 0.32);
+  font-size: 0.69rem;
+  color: var(--gold-pale);
+}
+
+.trend-inspect-date {
+  font-weight: 700;
+}
+
+.trend-legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.trend-legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(200, 154, 75, 0.24);
+  background: rgba(26, 20, 16, 0.9);
+  color: var(--ink-secondary);
+  font-size: 0.69rem;
+  cursor: pointer;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.trend-legend-btn.active {
+  border-color: rgba(224, 180, 102, 0.48);
+  color: var(--ink-primary);
+}
+
+.trend-legend-btn.muted {
+  opacity: 0.42;
+}
+
+.trend-legend-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.trend-legend-label {
+  font-weight: 600;
+}
+
+.trend-legend-value {
+  font-weight: 800;
+  color: var(--gold-pale);
+}
+
+.trend-legend-delta {
+  font-size: 0.65rem;
+  opacity: 0.85;
+}
+
+.trend-tooltip-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: rgba(28, 22, 17, 0.94);
+  border: 1px solid rgba(200, 154, 75, 0.3);
+  font-size: 0.7rem;
+}
+
+.trend-tooltip-turn {
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.trend-tooltip-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trend-tooltip-item {
+  font-weight: 700;
+}
+
+.trend-tooltip-extra {
+  color: var(--ink-muted);
+}
+
+.trend-svg-frame {
+  width: 100%;
+  border-radius: 4px;
+  background: rgba(11, 8, 7, 0.78);
+  border: 1px solid rgba(200, 154, 75, 0.16);
+  overflow: hidden;
+}
+
+.trend-svg-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 @media (max-width: 960px) {
   .scenario-grid,
   .battle-supervisor-row,

@@ -34,6 +34,7 @@ import { resolveQuarter } from '../engine/turnResolver'
 import type {
   ActiveAudience,
   AIConfig,
+  AudienceBreakthroughDecree,
   BattleId,
   BattleTactic,
   Difficulty,
@@ -253,6 +254,7 @@ interface GameStore {
   advanceAudienceQueue: () => void
   flushAudienceQueue: () => void
   concludeAudiencePreset: (decreeIdx: number) => void
+  concludeAudienceBreakthrough: (breakthrough: AudienceBreakthroughDecree) => void
   concludeAudienceFreeform: (finalDecreeText: string) => Promise<void>
   closeAudience: () => void
 
@@ -1420,6 +1422,85 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  concludeAudienceBreakthrough: (breakthrough) => {
+    const { activeAudience, game } = get()
+    if (!activeAudience || activeAudience.concluded) return
+
+    const sourceMem = activeAudience.sourceMemorialId
+      ? game.memorials.find((m) => m.id === activeAudience.sourceMemorialId)
+      : undefined
+    const draftAdvice = sourceMem ? evaluateCabinetDraft(game, sourceMem) : null
+    const report = executeActions(game, breakthrough.actions)
+    const nextState = report.state
+    const cabinetNote = draftAdvice
+      ? applyAudienceCabinetReaction(nextState, draftAdvice, breakthrough.actions)
+      : null
+    const allEffects = [
+      `【御前破防红利】${breakthrough.ministerName}承压失守，圣上趁势定案`,
+      ...report.effectSummaries,
+      ...(cabinetNote ? [cabinetNote] : []),
+      ...report.warnings,
+    ]
+
+    if (activeAudience.sourceMemorialId) {
+      nextState.memorials = nextState.memorials.map((m) =>
+        m.id === activeAudience.sourceMemorialId
+          ? {
+              ...m,
+              resolved: true,
+              chosenLabel: `御前逼供：${breakthrough.label.slice(0, 14)}`,
+              resolutionResponse: breakthrough.outcomeText,
+              resolutionEffects: allEffects,
+            }
+          : m,
+      )
+    }
+    if (sourceMem) {
+      advanceEventChainAfterResolution(nextState, sourceMem, {
+        decisionLabel: `廷议破防圣裁：${breakthrough.label}`,
+        outcomeSummary: breakthrough.outcomeText,
+        usedAuditReveal: breakthrough.kind === 'confess_seize',
+      })
+    }
+
+    nextState.chronicle = [
+      {
+        id: `aud_brk_${Date.now()}`,
+        turn: nextState.turn,
+        dateLabel: formatImperialDate(nextState.turn),
+        category: 'audience' as const,
+        text: `御前廷议逼问${breakthrough.ministerName}破防，帝趁势敕行「${breakthrough.label}」。`,
+      },
+      ...nextState.chronicle,
+    ].slice(0, 160)
+
+    const ending = evaluateEndings(nextState)
+    if (ending) nextState.ending = ending
+
+    if (nextState.ending) {
+      playEndingSound(nextState.ending)
+    } else {
+      soundEngine.play('triumph')
+    }
+
+    persistGame(nextState)
+    set({
+      game: nextState,
+      pendingRemonstrance: null,
+      activeAudience: {
+        ...activeAudience,
+        pendingQueue: [],
+        concluded: true,
+        finalSummary: `${breakthrough.outcomeText}${allEffects.length ? `\n\n【朝局变动】${allEffects.join('；')}` : ''}`,
+      },
+    })
+    get().pushToast('gold', `⚡ 廷议破防圣裁落地：${breakthrough.label}`)
+    syncCodexAndNotify(Boolean(game.ending), nextState, get().pushToast)
+    if (nextState.ending) {
+      void get().regenerateBiography()
+    }
+  },
+
   concludeAudienceFreeform: async (finalDecreeText) => {
     const clean = finalDecreeText.trim()
     const { activeAudience, aiConfig, game } = get()
@@ -1435,6 +1516,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     })
 
     const res = await concludeAudienceByDecree(aiConfig, game, activeAudience, clean)
+    const validity = res.validity ?? 'valid'
     const currentGame = get().game
     const sourceMem = activeAudience.sourceMemorialId
       ? currentGame.memorials.find((m) => m.id === activeAudience.sourceMemorialId)
@@ -1442,9 +1524,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const draftAdvice = sourceMem ? evaluateCabinetDraft(currentGame, sourceMem) : null
     const report = executeActions(currentGame, res.actions)
     const nextState = report.state
-    const cabinetNote = draftAdvice
-      ? applyAudienceCabinetReaction(nextState, draftAdvice, res.actions)
-      : null
+    const cabinetNote =
+      draftAdvice && validity !== 'absurd_magic'
+        ? applyAudienceCabinetReaction(nextState, draftAdvice, res.actions)
+        : null
     const allEffects = [
       ...report.effectSummaries,
       ...(cabinetNote ? [cabinetNote] : []),
@@ -1457,7 +1540,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           ? {
               ...m,
               resolved: true,
-              chosenLabel: `廷议御裁`,
+              chosenLabel: validity === 'absurd_magic' ? '荒诞圣裁（搁置）' : '廷议御裁',
               customRescript: clean,
               resolutionResponse: res.outcomeSummary,
               resolutionEffects: allEffects,
@@ -1479,7 +1562,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         dateLabel: formatImperialDate(nextState.turn),
         memorialTitle: activeAudience.topic,
         rescript: clean,
-        validity: 'valid' as const,
+        validity,
       },
       ...nextState.customRescriptHistory,
     ].slice(0, 40)
@@ -1501,6 +1584,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     if (nextState.ending) {
       playEndingSound(nextState.ending)
+    } else if (validity === 'absurd_magic') {
+      soundEngine.play('bell')
     } else {
       soundEngine.play('stamp')
     }
@@ -1517,6 +1602,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         finalSummary: `${res.outcomeSummary}${allEffects.length ? `\n\n【朝局变动】${allEffects.join('；')}` : ''}`,
       },
     })
+    if (validity === 'absurd_magic') {
+      get().pushToast('crimson', '廷议圣裁违背天道时局，满朝惊骇失色！')
+    }
     syncCodexAndNotify(Boolean(currentGame.ending), nextState, get().pushToast)
     if (nextState.ending) {
       void get().regenerateBiography()

@@ -3,7 +3,7 @@ import { formatImperialDate } from '../engine/dateUtils'
 import { getImperialMandate } from '../engine/mandates'
 import { countEnactedReforms, REFORM_IDS } from '../engine/reforms'
 import { getScenarioDef } from '../engine/scenarios'
-import type { BattleReportRecord, GameState } from '../engine/types'
+import type { BattleReportRecord, GameState, TurnSnapshot } from '../engine/types'
 import { REBEL_NODE_LABELS, REBEL_ROUTE_ORDER, REGION_LABELS } from '../engine/warfare'
 import type { ScrollExportKind } from '../store/gameStore'
 
@@ -44,6 +44,86 @@ const CHRONICLE_CAT_LABEL: Record<string, string> = {
   audience: '廷议',
   reform: '变法',
   gazette: '京报',
+}
+
+const CANVAS_TREND_CHART_HEIGHT = 282
+
+interface CanvasTrendSeriesSpec {
+  key: 'taicang' | 'peopleMorale' | 'qingPressure' | 'rebelStrength' | 'chillingEffect'
+  label: string
+  color: string
+}
+
+const CANVAS_TREND_SERIES: readonly CanvasTrendSeriesSpec[] = [
+  { key: 'taicang', label: '太仓银', color: '#b67b14' },
+  { key: 'peopleMorale', label: '天下民心', color: '#1d7a55' },
+  { key: 'qingPressure', label: '后金压力', color: '#b72b22' },
+  { key: 'rebelStrength', label: '流寇声势', color: '#c86919' },
+  { key: 'chillingEffect', label: '朝野寒心', color: '#5b449e' },
+]
+
+/**
+ * Samples up to maxPoints chronological key turning-point snapshots from turnHistory,
+ * always keeping first/last turns plus major crises/peaks and filling largest timeline gaps.
+ */
+export function sampleTurnHistory(history: TurnSnapshot[], maxPoints = 8): TurnSnapshot[] {
+  if (!Array.isArray(history) || history.length === 0) return []
+  const target = Math.max(2, Math.floor(maxPoints))
+  if (history.length <= target) return history.slice()
+
+  const selected = new Set<number>([0, history.length - 1])
+
+  const findExtremeIndex = (
+    selector: (snap: TurnSnapshot) => number,
+    mode: 'max' | 'min',
+  ): number => {
+    let bestIdx = 0
+    let bestVal = selector(history[0])
+    for (let i = 1; i < history.length; i += 1) {
+      const val = selector(history[i])
+      if ((mode === 'max' && val > bestVal) || (mode === 'min' && val < bestVal)) {
+        bestVal = val
+        bestIdx = i
+      }
+    }
+    return bestIdx
+  }
+
+  const extremeCandidates = [
+    findExtremeIndex((s) => s.qingPressure, 'max'),
+    findExtremeIndex((s) => s.rebelStrength, 'max'),
+    findExtremeIndex((s) => s.taicang, 'min'),
+    findExtremeIndex((s) => s.peopleMorale, 'min'),
+    findExtremeIndex((s) => s.taicang, 'max'),
+    findExtremeIndex((s) => s.chillingEffect, 'max'),
+  ]
+
+  // Keep up to (target - 2) slots for extremes while preserving room for even timeline coverage
+  const extremeLimit = Math.max(2, target - 2)
+  for (const idx of extremeCandidates) {
+    if (selected.size >= extremeLimit) break
+    selected.add(idx)
+  }
+
+  // Fill remaining slots by bisecting the largest timeline gap
+  while (selected.size < target) {
+    const sorted = Array.from(selected).sort((a, b) => a - b)
+    let bestGap = 0
+    let insertIdx = -1
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+      const gap = sorted[i + 1] - sorted[i]
+      if (gap > bestGap && gap > 1) {
+        bestGap = gap
+        insertIdx = Math.floor((sorted[i] + sorted[i + 1]) / 2)
+      }
+    }
+    if (insertIdx < 0 || selected.has(insertIdx)) break
+    selected.add(insertIdx)
+  }
+
+  return Array.from(selected)
+    .sort((a, b) => a - b)
+    .map((idx) => history[idx])
 }
 
 /**
@@ -193,6 +273,24 @@ export function buildExportMarkdown(
     )
   }
 
+  if (
+    (options.kind === 'reign_report' || options.kind === 'ending') &&
+    (state.turnHistory?.length ?? 0) >= 2
+  ) {
+    const sampled = sampleTurnHistory(state.turnHistory ?? [], 8)
+    lines.push(
+      '',
+      `## 历季国运关键拐点（共录 ${state.turnHistory?.length ?? 0} 季，摘录 ${sampled.length} 处）`,
+      '',
+      '| 纪年（季次） | 太仓银（万两） | 天下民心 | 后金压力 | 流寇声势 | 朝野寒心 | 江南漕运 |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+      ...sampled.map(
+        (s) =>
+          `| ${s.dateLabel}（第${s.turn}季） | ${Math.round(s.taicang)} | ${Math.round(s.peopleMorale)} | ${Math.round(s.qingPressure)} | ${Math.round(s.rebelStrength)} | ${Math.round(s.chillingEffect)} | ${Math.round(s.grainCanalHealth)} |`,
+      ),
+    )
+  }
+
   if (options.includeChains !== false && (state.activeEventChains ?? []).length > 0) {
     lines.push('', `## 跨季连环事件链`)
     for (const ch of state.activeEventChains ?? []) {
@@ -280,10 +378,15 @@ function computeCanvasLogicalHeight(
     }
   }
 
+  const hasTrendChart =
+    (options.kind === 'reign_report' || options.kind === 'ending') &&
+    (state.turnHistory?.length ?? 0) >= 2
+  const trendHeight = hasTrendChart ? CANVAS_TREND_CHART_HEIGHT : 0
+
   if (options.kind === 'ending') {
     const bioText = state.aiBiography || state.ending?.historicalEpitaph || state.ending?.summary || ''
     const bioLines = wrapCjkText(bioText, 38)
-    const height = Math.max(980, 560 + bioLines.length * 25 + 160)
+    const height = Math.max(980 + trendHeight, 560 + trendHeight + bioLines.length * 25 + 160)
     return {
       height,
       entryCount: bioLines.length,
@@ -297,12 +400,16 @@ function computeCanvasLogicalHeight(
     const highlights = state.chronicle.slice(0, 6)
     const height =
       690 +
+      trendHeight +
       battles.length * 46 +
       chains.length * 40 +
-      highlights.reduce((sum, c) => sum + wrapCjkText(c.text, 36).length * 22 + 16, 0) +
+      highlights.reduce(
+        (sum, c) => sum + wrapCjkText(`[${c.dateLabel}] ${c.text}`, 36).length * 22 + 16,
+        0,
+      ) +
       150
     return {
-      height: Math.max(960, height),
+      height: Math.max(960 + trendHeight, height),
       entryCount: highlights.length,
       title: `大明治乱战报·${formatImperialDate(state.turn)}`,
     }
@@ -418,6 +525,223 @@ function drawKeyFretFrame(
     ctx.lineTo(cx + dx * 12, cy + dy * 6)
     ctx.stroke()
   }
+}
+
+/**
+ * Renders an antique Xuan-paper (古卷宣纸) 5-series empire fortune line chart block on Canvas 2D.
+ * Consumes exactly CANVAS_TREND_CHART_HEIGHT logical pixels and returns the next y cursor.
+ */
+function drawAntiqueTrendChart(
+  ctx: CanvasRenderingContext2D,
+  history: TurnSnapshot[],
+  x: number,
+  y: number,
+  w: number,
+  darkTheme: boolean,
+  serif: string,
+  sans: string,
+): number {
+  const taicangCap = Math.max(
+    120,
+    ...history.map((snap) => Math.max(0, Math.round(snap.taicang))),
+  )
+  const lastSnap = history[history.length - 1]
+
+  ctx.save()
+
+  // Section Title
+  ctx.fillStyle = darkTheme ? '#e5bc69' : '#9b241d'
+  ctx.font = `700 16px ${serif}`
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillText(
+    `【崇祯朝国运兴衰折线图】（共录 ${history.length} 季 · 太仓标尺 0–${taicangCap} 万两）`,
+    x,
+    y,
+  )
+
+  const boxX = x
+  const boxY = y + 14
+  const boxW = w
+  const boxH = 240
+
+  // Antique Xuan-paper parchment surface
+  const paperGrad = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH)
+  paperGrad.addColorStop(0, '#fbf3e2')
+  paperGrad.addColorStop(0.55, '#f5e7cc')
+  paperGrad.addColorStop(1, '#eee0c0')
+  ctx.fillStyle = paperGrad
+  ctx.fillRect(boxX, boxY, boxW, boxH)
+
+  // Subtle vertical 朱丝栏 ruling lines inside parchment box
+  ctx.strokeStyle = 'rgba(155, 36, 29, 0.065)'
+  ctx.lineWidth = 1
+  for (let rx = boxX + 58; rx < boxX + boxW - 30; rx += 68) {
+    ctx.beginPath()
+    ctx.moveTo(rx, boxY + 6)
+    ctx.lineTo(rx, boxY + boxH - 6)
+    ctx.stroke()
+  }
+
+  // Outer antique bronze border & inner vermilion hairline frame
+  ctx.strokeStyle = darkTheme ? '#c4984a' : '#8c6936'
+  ctx.lineWidth = 1.6
+  ctx.strokeRect(boxX, boxY, boxW, boxH)
+
+  ctx.strokeStyle = 'rgba(155, 36, 29, 0.34)'
+  ctx.lineWidth = 0.9
+  ctx.strokeRect(boxX + 4, boxY + 4, boxW - 8, boxH - 8)
+
+  // Top Legend Strip (5 curves + latest actual value)
+  const legendY = boxY + 23
+  const colW = (boxW - 32) / CANVAS_TREND_SERIES.length
+  CANVAS_TREND_SERIES.forEach((series, idx) => {
+    const lx = boxX + 18 + idx * colW
+    ctx.strokeStyle = series.color
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.moveTo(lx, legendY - 4)
+    ctx.lineTo(lx + 14, legendY - 4)
+    ctx.stroke()
+
+    ctx.fillStyle = series.color
+    ctx.beginPath()
+    ctx.arc(lx + 7, legendY - 4, 2.5, 0, Math.PI * 2)
+    ctx.fill()
+
+    const val = Math.round(lastSnap[series.key])
+    const valStr = series.key === 'taicang' ? `${val}万` : `${val}`
+    ctx.fillStyle = '#3b291a'
+    ctx.font = `600 11.5px ${sans}`
+    ctx.textAlign = 'left'
+    ctx.fillText(series.label, lx + 19, legendY)
+
+    ctx.fillStyle = series.color
+    ctx.font = `700 11.5px ${sans}`
+    ctx.fillText(valStr, lx + 69, legendY)
+  })
+
+  // Plot geometry
+  const plotX = boxX + 44
+  const plotY = boxY + 42
+  const plotW = boxW - 102
+  const plotH = 158
+  const plotBottom = plotY + plotH
+
+  ctx.fillStyle = 'rgba(139, 98, 52, 0.05)'
+  ctx.fillRect(plotX, plotY, plotW, plotH)
+
+  const toX = (idx: number) => plotX + (idx / Math.max(1, history.length - 1)) * plotW
+  const toY = (norm: number) => {
+    const clamped = Math.min(100, Math.max(0, norm))
+    return plotBottom - (clamped / 100) * plotH
+  }
+  const getNorm = (snap: TurnSnapshot, key: CanvasTrendSeriesSpec['key']) =>
+    key === 'taicang' ? (Math.max(0, snap.taicang) / taicangCap) * 100 : snap[key]
+
+  // Dashed horizontal grid lines + left (0-100) & right (太仓万两) axes
+  const ticks = [0, 25, 50, 75, 100]
+  for (const tick of ticks) {
+    const gy = toY(tick)
+    const isMajor = tick === 0 || tick === 50 || tick === 100
+    ctx.save()
+    ctx.strokeStyle = isMajor ? 'rgba(132, 92, 46, 0.34)' : 'rgba(132, 92, 46, 0.16)'
+    ctx.lineWidth = 1
+    if (tick > 0) ctx.setLineDash([4, 4])
+    ctx.beginPath()
+    ctx.moveTo(plotX, gy)
+    ctx.lineTo(plotX + plotW, gy)
+    ctx.stroke()
+    ctx.restore()
+
+    if (isMajor) {
+      ctx.fillStyle = '#6d543c'
+      ctx.font = `500 10.5px ${sans}`
+      ctx.textAlign = 'right'
+      ctx.fillText(String(tick), plotX - 7, gy + 3.5)
+
+      const taicangTick = Math.round((taicangCap * tick) / 100)
+      ctx.fillStyle = '#9c6812'
+      ctx.textAlign = 'left'
+      ctx.fillText(`${taicangTick}万`, plotX + plotW + 7, gy + 3.5)
+    }
+  }
+
+  // Midpoint subtle vertical guide
+  const midIdx = history.length >= 3 ? Math.floor((history.length - 1) / 2) : null
+  if (midIdx !== null) {
+    ctx.save()
+    ctx.strokeStyle = 'rgba(132, 92, 46, 0.18)'
+    ctx.lineWidth = 1
+    ctx.setLineDash([3, 4])
+    ctx.beginPath()
+    ctx.moveTo(toX(midIdx), plotY)
+    ctx.lineTo(toX(midIdx), plotBottom)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // Subtle translucent fill under Taicang silver curve
+  ctx.beginPath()
+  history.forEach((snap, idx) => {
+    const px = toX(idx)
+    const py = toY(getNorm(snap, 'taicang'))
+    if (idx === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  })
+  ctx.lineTo(toX(history.length - 1), plotBottom)
+  ctx.lineTo(toX(0), plotBottom)
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(182, 123, 20, 0.1)'
+  ctx.fill()
+
+  // Draw all 5 mineral-ink curves
+  for (const series of CANVAS_TREND_SERIES) {
+    ctx.strokeStyle = series.color
+    ctx.lineWidth = series.key === 'taicang' ? 2.4 : 2.0
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    history.forEach((snap, idx) => {
+      const px = toX(idx)
+      const py = toY(getNorm(snap, series.key))
+      if (idx === 0) ctx.moveTo(px, py)
+      else ctx.lineTo(px, py)
+    })
+    ctx.stroke()
+
+    // Terminal highlight dot
+    const endX = toX(history.length - 1)
+    const endY = toY(getNorm(lastSnap, series.key))
+    ctx.fillStyle = series.color
+    ctx.strokeStyle = '#fbf3e2'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.arc(endX, endY, 3.8, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+  }
+
+  // Bottom X-axis era labels (start, midpoint, end)
+  const axisLabelY = boxY + 220
+  ctx.fillStyle = '#5a432d'
+  ctx.font = `600 11px ${sans}`
+  ctx.textAlign = 'left'
+  ctx.fillText(history[0].dateLabel, plotX, axisLabelY)
+
+  if (midIdx !== null) {
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#7a6044'
+    ctx.fillText(history[midIdx].dateLabel, toX(midIdx), axisLabelY)
+  }
+
+  ctx.textAlign = 'right'
+  ctx.fillStyle = '#9b241d'
+  ctx.font = `700 11px ${sans}`
+  ctx.fillText(lastSnap.dateLabel, plotX + plotW, axisLabelY)
+
+  ctx.restore()
+  return y + CANVAS_TREND_CHART_HEIGHT
 }
 
 /**
@@ -740,6 +1064,9 @@ export function renderScrollToCanvas(
     y += 30
 
     if (options.kind === 'ending') {
+      if ((state.turnHistory?.length ?? 0) >= 2) {
+        y = drawAntiqueTrendChart(ctx, state.turnHistory ?? [], 52, y, W - 104, darkTheme, serif, sans)
+      }
       ctx.fillStyle = accentRed
       ctx.font = `700 17px ${serif}`
       ctx.fillText('【明史 · 毅宗本纪 实录】', 52, y)
@@ -760,6 +1087,9 @@ export function renderScrollToCanvas(
         y += 25
       }
     } else if (options.kind === 'reign_report') {
+      if ((state.turnHistory?.length ?? 0) >= 2) {
+        y = drawAntiqueTrendChart(ctx, state.turnHistory ?? [], 52, y, W - 104, darkTheme, serif, sans)
+      }
       // Battle records
       ctx.fillStyle = accentGold
       ctx.font = `700 16px ${serif}`

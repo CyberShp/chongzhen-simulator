@@ -9,6 +9,7 @@ import type {
   Minister,
   ReformId,
   RegionId,
+  WhitelistedAction,
 } from './types'
 
 export interface EventChainTemplate {
@@ -526,7 +527,7 @@ export function buildChainMemorialOffline(
           id: 'ch_canal_1_crackdown',
           label: '岂容帮派挟制天子！敕漕运总督调卫所强行开闸拿人！',
           stampText: '乱民挟漕即同谋反！立调官兵拿问！',
-          description: '立天子威望并省下银两，但下季可能引发漕帮烧船暗 sabotages！',
+          description: '立天子威望并省下银两，但下季可能引发漕帮烧船暗中破坏！',
           tone: 'harsh',
           chainBranch: 'iron_fist',
           actions: [
@@ -634,8 +635,675 @@ export function buildChainMemorialOffline(
         },
       ]
     }
+  } else if (chain.templateId === 'jiangnan_gentry_cabal') {
+    if (stage === 1) {
+      distortion = 'partisan_slander'
+      title = '【连环案·一】苏松缙绅贴揭罢市、抗拒清丈隐田商税疏'
+      content = `臣${sender.name}急陈：自朝廷议行江南清丈隐田、厘定苏松商税以来，姑苏、松江两府大户乡绅竟暗联书院生员，遍贴“苛政虐民、与商争利”之匿名揭帖，更有豪族家丁胁迫十余家丝绸织造坊闭门罢市！眼下江南赋税半悬，机户聚众喧哗，臣伏请陛下明断：系立遣缇骑铁腕拿问为首缙绅，抑或宣谕安抚、分化中小商贾？`
+      auditReport = `【东厂暗访密折】所谓“商民自发罢市”，实乃苏松七家大户暗中串联！彼辈历年借乡绅优免之权大收投献假契，将数十万亩良田与织坊挂靠名下避税，且在京中暗托${antName}及清流言官遥相呼应。若当众抖出投献假契铁证，大户立时失势！`
+      const auditExtra: WhitelistedAction[] =
+        antagonist?.status === 'active'
+          ? [{ type: 'SET_FLAG', flag: `saboteur_exposed_${antagonist.id}`, value: true }]
+          : [{ type: 'FACTION_SHIFT', faction: 'pragmatists', stat: 'satisfaction', sign: 1, tier: 'tiny' }]
+      choices = [
+        {
+          id: 'ch_gentry_1_iron',
+          label: '铁腕拿问！敕苏松巡抚锁拿鼓噪乡绅、强令织坊复市',
+          stampText: '缙绅抗税鼓噪，着严拿首恶绝不宽贷！',
+          description: '强力推进商税清丈并立天子威望，但会激怒东林清流、下季恐爆哭庙风波！',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'push', tier: 'medium' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: -1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
+          ],
+          responseText: '抚标兵丁连夜锁拿三名领头乡绅，苏松织坊虽被迫复工，然书院生员已联名北上告御状！',
+          chronicleText: '苏松缙绅鼓动罢市抗税，帝敕铁腕拿问首恶，江南清议哗然。',
+        },
+        {
+          id: 'ch_gentry_1_split',
+          label: '分化瓦解：免除中小商贾摊派，专核千亩以上豪族隐田',
+          stampText: '恤小商而清大户，毋令豪族裹挟市井！',
+          description: '以柔克刚降低商税阻力并提振民心，下季将引出豪族鱼鳞密账松动。',
+          tone: 'compromise',
+          chainBranch: 'compromise',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'compromise', tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'tiny' },
+          ],
+          responseText: '免税告示一贴出，中小丝商机户纷纷复市，大户豪绅顿失声援、内部渐生嫌隙！',
+          chronicleText: '帝行分化之策，免江南小商摊派以孤立抗税大户。',
+        },
+        {
+          id: 'ch_gentry_1_audit',
+          label: '【密查解锁】当众揭发大户投献假契铁证，直指京中庇护靠山！',
+          stampText: '假契铁证俱在！着悉数核查追税并录靠山罪状！',
+          description: '一针见血拆穿豪绅伪装，推进商税清丈、充实太仓，并锁定京中暗桩把柄！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'push', tier: 'small' },
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+            ...auditExtra,
+          ],
+          responseText: '东厂番子在苏州府衙当众摊开数百份投献假契，大户面如土色，连京中暗通款曲的靠山也被记入御前密档！',
+          chronicleText: '帝凭东厂密证揭破苏松豪族投献假契，清丈之局大开。',
+        },
+      ]
+    } else if (stage === 2) {
+      distortion = 'partisan_slander'
+      const isIron = chain.branchTag === 'iron_fist'
+      title = isIron
+        ? '【连环案·二】姑苏书院哭庙风波、科道言官联名声援疏'
+        : '【连环案·二】江南鱼鳞图册密账松动、豪族遣使暗通京师疏'
+      content = isIron
+        ? `${prevQuote}。岂料前番拿问乡绅竟彻底点燃江南清议！数百名书院生员身着麻衣齐聚苏州文庙痛哭“斯文扫地、酷吏摧折士气”，京师六科给事中与御史亦连上十余本奏章弹劾清丈官员“逼反东南”！江南粮赋解运已显迟滞，臣请陛下裁夺：系强令廷杖言官弹压哭庙，抑或改派清望儒臣安抚复核？`
+        : `${prevQuote}。局势果然生出转机！苏松几家大户见市井不从、假契将露，竟私下松动鱼鳞图册旧账以求自保；然首恶豪族仍不甘束手，连夜遣心腹携数万两冰敬银潜入京师，暗通${antName}及科道门生企图在朝堂翻案叫停清丈！请陛下速下密断！`
+      auditReport = `【东厂续报】京城南城客栈已盯住苏松豪族进京行贿的银车与书信清单！${
+        isIron
+          ? '哭庙生员实由三名革职豪绅暗发银钱雇佣，若截获幕后出资名单便可一举平息舆论。'
+          : `密信直指${antName}门下幕僚，顺手截赃可兼得太仓实银与清丈底气！`
+      }`
+      choices = [
+        {
+          id: 'ch_gentry_2_crackdown',
+          label: isIron
+            ? '严饬科道禁绝哭庙闹事，敕苏松严核鱼鳞图册到底！'
+            : '趁其阵脚大乱！直遣户部清丈御史强核七大家田亩',
+          stampText: '清丈乃救国大计，敢借哭庙串联者严惩不贷！',
+          description: '大步推进商税清丈并震慑江南豪族，但东林不满与朝野寒心上升。',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'push', tier: 'medium' },
+            { type: 'FORTIFY_REGION', region: 'jiangnan', tier: 'tiny' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: -1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'small' },
+          ],
+          responseText: '严旨南下，哭庙生员星散，户部清丈官带着兵丁逐丘丈量豪族庄田，江南赋籍顿见真章！',
+          chronicleText: '帝严斥江南哭庙抗丈之风，强令户部清核苏松鱼鳞图册。',
+        },
+        {
+          id: 'ch_gentry_2_mediate',
+          label: '宣谕江南：准许士绅限期自首隐田免究前罪，以礼安抚生员',
+          stampText: '既往不咎，限一月自实田亩以安士林！',
+          description: '大幅化解变法阻力、缓和东林与民心，为终章立例铺平退路。',
+          tone: 'compromise',
+          chainBranch: 'compromise',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'compromise', tier: 'medium' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'tiny' },
+          ],
+          responseText: '宽严并济的诏书传遍苏松，十余家观望士绅连夜呈报自首隐田册，哭庙风潮骤息。',
+          chronicleText: '帝准苏松士绅自实隐田免罪，江南士林浮躁渐平。',
+        },
+        {
+          id: 'ch_gentry_2_audit',
+          label: '【密查解锁】于南城客栈人赃并获豪族进京贿银，令舆论瞬间逆转！',
+          stampText: '将贿银账单榜示午门，教天下看看何谓清议！',
+          description: '充实太仓、推进商税并重挫守旧串联，绝不损伤民心！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'medium' },
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'push', tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'influence', sign: -1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+          ],
+          responseText: '东厂于客栈起获数万两贿银与雇人哭庙账本，午门榜示一出，原先慷慨陈词的言官瞬间哑口无言！',
+          chronicleText: '厂卫截获江南豪族进京贿银，清流声援之势立溃。',
+        },
+      ]
+    } else {
+      distortion = 'honest'
+      urgency = 'crisis'
+      title = '【连环案·终章】《苏松商税鱼鳞永例》定案与江南豪族总议疏'
+      content = `${prevQuote}。历时三季的「${chain.title}」终于迎来终局定鼎！如今苏松隐田底数与丝绸茶盐税额已尽入户部掌中：若顺势颁行《苏松商税鱼鳞永例》，废除豪绅滥受投献之弊、定额按律征商，则大明财赋重镇从此源源输血；若念及东南元气，准许涉案大户一次性巨额认捐赎免旧罪，亦可立解太仓燃眉之急并缓和东林怨气。伏乞陛下御前终裁！`
+      auditReport = `【东厂结案密折】苏松各府鱼鳞清册均已核验无讹。颁行永例利在千秋且阻力已大减；大户认捐则来银迅猛、立安东林，唯须防日后豪绅故态复萌。`
+      choices = [
+        {
+          id: 'ch_gentry_3_statute',
+          label: '御笔颁行《苏松商税鱼鳞永例》！定法征商、永绝投献隐田',
+          stampText: '准颁鱼鳞商税永例，刻石苏松永为成宪！',
+          description: '完美收官！大幅推进江南商税变法、降低阻力、充盈太仓并振奋威望！',
+          tone: 'rational',
+          chainBranch: 'resolved_statute',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'push', tier: 'large' },
+            { type: 'ADVANCE_REFORM', reform: 'commercial_tax', stance: 'compromise', tier: 'medium' },
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'medium' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
+          ],
+          responseText: '《苏松商税鱼鳞永例》勒石立于江南诸府，隐田投献积弊一朝扫除，商税清流源源入太仓！',
+          chronicleText: '江南罢市连环案终结，帝颁《苏松商税鱼鳞永例》，东南税政一新。',
+        },
+        {
+          id: 'ch_gentry_3_ransom',
+          label: '准许涉案大户认捐巨额助饷银以赎前罪，缓和东林保全东南',
+          stampText: '准大户输银助饷赎愆，以和东南人心！',
+          description: '一次性大补太仓银两并显著安抚东林清流，同时温和护住江南漕脉。',
+          tone: 'compromise',
+          chainBranch: 'resolved_ransom',
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'large' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'medium' },
+            { type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: 1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 2 },
+          ],
+          responseText: '苏松大户松了一口气，连夜凑齐巨额助饷白银解赴太仓，东林诸臣亦齐颂陛下宽仁大度。',
+          chronicleText: '帝准苏松豪族输银赎免，太仓大实而东林怨气稍解。',
+        },
+      ]
+    }
+  } else if (chain.templateId === 'capital_grain_hoarding') {
+    if (stage === 1) {
+      distortion = 'underreport_disaster'
+      title = '【连环案·一】京师米价暴涨三倍、东市大粮行闭仓居奇疏'
+      content = `臣${sender.name}紧急启奏：近季天降严寒旱蝗，兼之漕运北来吃紧，京师九门内外米价旬日间竟暴涨三倍！市民捧铜钱却买不到升斗杂粮，前门与东市十余家大粮行却齐齐挂出“存米告罄”木牌，暗中紧闭后院粮廒囤积居奇！城中流言四起，请陛下速断：系派五城兵马司破门开仓平粜，抑或动用太仓银按官价商购救市？`
+      auditReport = `【东厂密探夜报】东市粮行并非无粮，后仓堆满十万石江南陈米！更骇人的是，其中四座大粮栈竟系皇亲勋贵与${antName}名下庄头暗股所开，借灾荒倒腾官米牟取暴利！若携密证直查私仓，勋贵亦不敢公然护短！`
+      const auditExtra: WhitelistedAction[] =
+        antagonist?.status === 'active'
+          ? [{ type: 'SET_FLAG', flag: `saboteur_exposed_${antagonist.id}`, value: true }]
+          : [{ type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: 1, tier: 'tiny' }]
+      choices = [
+        {
+          id: 'ch_grain_1_force',
+          label: '强行开仓平粜！敕五城兵马司破门查封东市大粮行',
+          stampText: '荒年囤米牟利即同谋逆！立行破仓平粜！',
+          description: '立刻压下米价并提振民心，但会惊动粮商与勋贵，下季恐暗撤粮队！',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: -1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
+          ],
+          responseText: '兵马司砸开东市粮行大锁，平价米一出百姓含泪称颂，然城外粮商车队当夜纷纷掉头避入通州！',
+          chronicleText: '京师米贵，帝敕破东市大粮行强行平粜，民心暂安而勋贵衔怨。',
+        },
+        {
+          id: 'ch_grain_1_buy',
+          label: '官价商购：太仓拨银折中购粮开粥厂，稳住商队入京',
+          stampText: '以官银商购平粜，务保京师粮源不绝！',
+          description: '耗费少量太仓银即刻舒缓京畿灾情、不激怒商界，但囤积黑手仍隐于暗处。',
+          tone: 'compromise',
+          chainBranch: 'compromise',
+          actions: [
+            { type: 'RELIEF_DISASTER', region: 'jingji', tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: 1, tier: 'tiny' },
+          ],
+          responseText: '太仓银一出，粮行勉强开出三成存米应市，粥厂炊烟复起，然幕后勋贵私仓分毫未损。',
+          chronicleText: '京师粮荒，帝令户部发银商购平粜，暂稳市价。',
+        },
+        {
+          id: 'ch_grain_1_audit',
+          label: '【密查解锁】直捣皇亲勋贵私仓囤米黑账，勒令吐粮入官！',
+          stampText: '皇亲勋贵竟敢发国难财？着按密册悉数封仓平粜！',
+          description: '精准打蛇七寸！大振民心、充盈内帑并锁定幕后勋贵把柄！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
+            { type: 'ALLOCATE_SILVER', treasury: 'neitang', direction: 'collect', tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+            ...auditExtra,
+          ],
+          responseText: '厂卫按图索骥查出数座贴着侯伯封条的秘密粮仓，京城哗然，涉案勋贵跪在午门外求饶献粮！',
+          chronicleText: '帝凭东厂密报查获勋贵私仓囤米，开仓济民，京师欢声雷动。',
+        },
+      ]
+    } else if (stage === 2) {
+      distortion = 'embezzle_request'
+      const isIron = chain.branchTag === 'iron_fist'
+      title = isIron
+        ? '【连环案·二】粮商暗撤京外车队、九门突发断炊危机疏'
+        : '【连环案·二】起获京营采买官与粮栈勾结倒米密账疏'
+      content = isIron
+        ? `${prevQuote}。岂料强行开仓竟遭粮商幕后东家联手反扑！通州至芦沟桥沿途数十支运粮商队齐齐停歇不前，京师外城粮市三日无新米入市，甚至连京营兵卒的月米都开始掺杂糠秕！京城顿陷断炊危局，请陛下速断：系拨太仓急调通州官仓并严押商队，抑或抄没通州粮霸私栈以儆效尤？`
+        : `${prevQuote}。顺藤摸瓜竟牵出更大硕鼠！核查粮栈底账时赫然发现：京师三大营数名采买武官与东市粮栈暗中勾结，将朝廷发给京营的精白官米低价倒卖给粮行囤积，再以霉变陈米充数发兵！难怪京师米荒与京营怨气并起，且${antName}门下亦有人涉足分润。伏乞陛下圣裁！`
+      auditReport = `【东厂续查】${
+        isIron
+          ? '通州停运车队实由三家大粮栈掌柜花钱买通脚行霸市所致！若直接拿办幕后粮霸并调动京营护运官粮，危机立解！'
+          : '京营采买官与粮栈对账的红票银契已全数起获！此时借势追赃补饷并清查京营空粮，可一箭双雕！'
+      }`
+      const secureActions: WhitelistedAction[] = isIron
+        ? [
+            { type: 'RELIEF_DISASTER', region: 'jingji', tier: 'medium' },
+            { type: 'FORTIFY_REGION', region: 'jingji', tier: 'tiny' },
+            { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 3 },
+          ]
+        : [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
+            { type: 'FUND_ARMY', army: 'jingying', tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: -1, tier: 'tiny' },
+          ]
+      choices = [
+        {
+          id: 'ch_grain_2_secure',
+          label: isIron
+            ? '调京营护运通州官粮入城，放粮赈济稳住九门！'
+            : '严办贪墨采买官！追缴倒米赃银尽数补发京营军饷',
+          stampText: '护粮安民、清军蠹吏，断不容京师动摇！',
+          description: isIron
+            ? '拨银稳住京畿灾情与城防，化解九门断炊危机。'
+            : '整肃京营粮弊、补足京营士气并充实太仓，仅令勋贵略有微辞。',
+          tone: 'rational',
+          chainBranch: 'pragmatic',
+          actions: secureActions,
+          responseText: isIron
+            ? '京营官兵护送官粮大车浩荡入朝阳门，九门粥厂昼夜不绝，京城流言立消！'
+            : '贪腐采买官押赴校场示众，新鲜白米源源发入三大营，士卒无不感恩戴德！',
+          chronicleText: isIron
+            ? '京师商粮断供，帝调官粮入城赈济，九门复安。'
+            : '帝查破京营倒米贪案，追赃补饷，京营士气一振。',
+        },
+        {
+          id: 'ch_grain_2_purge',
+          label: '雷霆锁拿通州粮霸与涉案兵官，抄没囤米充官！',
+          stampText: '囤粮挟城、盗卖军米，悉数锁拿抄家！',
+          description: '立获现银并震慑宵小，但朝野寒心与勋贵敌意升高。',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'neitang', direction: 'collect', tier: 'medium' },
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: -1, tier: 'small' },
+          ],
+          responseText: '锦衣卫一夜查封通州与东市七处粮栈，白花花的银两与陈米尽归内库，然满城豪商闭户观望。',
+          chronicleText: '帝遣缇骑抄捕囤粮豪商与贪官，内帑增实而市井悚然。',
+        },
+        {
+          id: 'ch_grain_2_audit',
+          label: '【密查解锁】凭红票密账反制粮霸：勒令低价平粜并整顿京营粮道！',
+          stampText: '铁证锁喉！令粮栈平价吐粮并清核京营空额！',
+          description: '不伤太仓反大振民心、疏通漕脉并助推整顿京营！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
+            { type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: 1, tier: 'small' },
+            { type: 'ADVANCE_REFORM', reform: 'jingying_overhaul', stance: 'push', tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+          ],
+          responseText: '红票银契摆在堂前，涉案粮商与军官魂飞魄散，只得连夜低价平粜十万石并吐出京营空饷名册！',
+          chronicleText: '帝凭东厂红票密账反制粮霸与京营蠹吏，京城粮价大平。',
+        },
+      ]
+    } else {
+      distortion = 'honest'
+      urgency = 'crisis'
+      title = '【连环案·终章】京师囤粮大案总清算：立常平官仓或籍没充军疏'
+      content = `${prevQuote}。历时三季的「${chain.title}」终于真相大白，东市囤粮巨贾与幕后勾结网已尽入法网！眼下摆在御前有两条终局大策：其一，由朝廷接管涉案粮廒设立「京师常平官仓」，丰年收储、荒年平粜，永绝奸商操盘神京粮价之患；其二，将黑心粮商与涉案勋贵私仓全数籍没折银充作边关与京营军粮，一解九边燃眉急饷。伏乞陛下御笔终断！`
+      auditReport = `【东厂终呈】涉案私仓存米与现银皆已清点造册。立「京师常平官仓」可固京畿根本、大得天下民心；全数籍没充军则最解财政军饷渴急。`
+      choices = [
+        {
+          id: 'ch_grain_3_granary',
+          label: '设立「京师常平官仓」！收编私廒平抑粮价、永固神京民心',
+          stampText: '准设京师常平官仓，永保神京无饥馑之虞！',
+          description: '完美收官！大幅提振天下民心、强化京畿掌控与城防，并显著提升天子威望！',
+          tone: 'rational',
+          chainBranch: 'resolved_granary',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'large' },
+            { type: 'FORTIFY_REGION', region: 'jingji', tier: 'medium' },
+            { type: 'RELIEF_DISASTER', region: 'jingji', tier: 'medium' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
+          ],
+          responseText: '「京师常平官仓」挂牌开仓之日，京城百姓焚香礼拜，九门防务与粮价自此安如磐石！',
+          chronicleText: '京师囤粮大案终结，帝设京师常平官仓平抑米价，民心大归。',
+        },
+        {
+          id: 'ch_grain_3_confiscate',
+          label: '全数籍没黑心粮商私仓折银充军粮，重赏关宁与京营将士！',
+          stampText: '籍没奸商私仓尽充军食，以励三军！',
+          description: '大补太仓与内帑，并即刻提振关宁与京营军心士气！',
+          tone: 'harsh',
+          chainBranch: 'resolved_seize',
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'medium' },
+            { type: 'ALLOCATE_SILVER', treasury: 'neitang', direction: 'collect', tier: 'small' },
+            { type: 'FUND_ARMY', army: 'guanning', tier: 'small' },
+            { type: 'FUND_ARMY', army: 'jingying', tier: 'small' },
+          ],
+          responseText: '数十万石囤米与抄没银两化作源源军粮银鞘发往辽东与三大营，三军将士士气大振！',
+          chronicleText: '帝籍没京师囤粮奸商私产充军，太仓内帑俱实，关宁京营咸奋。',
+        },
+      ]
+    }
+  } else if (chain.templateId === 'western_foundry_intrigue') {
+    if (stage === 1) {
+      distortion = 'partisan_slander'
+      title = '【连环案·一】王恭厂试铸红夷巨炮炸膛、守旧攻讦洋器酿祸疏'
+      content = `臣${sender.name}惊惶急奏：昨日王恭厂新式红夷巨炮试放之际骤然炸膛，伤及匠役十余人！消息方传出，守旧科道言官与工部监工即刻联名上疏，痛斥西洋火器“耗银十万而自伤国人，纯系奇技淫巧”，力请裁撤炮局、罢遣西洋教官！然火器局匠师却泣血喊冤，称炮膛铁质诡异绝非图式之过。请陛下速断：系力挺火器局彻查炸膛真相，抑或暂减炉灶以平物议？`
+      auditReport = `【东厂暗验密报】王恭厂炸膛绝非西洋图式失准！东厂密查炉渣与采买簿册发现，工部采买监工勾结${antName}门下内官，克扣精铁预算、暗中掺入劣质脆铁与潮湿黑药以中饱私囊，事发后反倒栽赃洋炮匠师！`
+      const auditExtra: WhitelistedAction[] =
+        antagonist?.status === 'active'
+          ? [{ type: 'SET_FLAG', flag: `saboteur_exposed_${antagonist.id}`, value: true }]
+          : [{ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 }]
+      choices = [
+        {
+          id: 'ch_foundry_1_back',
+          label: '力挺火器局！严令封存炉渣彻查炸膛真因，斥退守旧浮言',
+          stampText: '红夷巨炮乃克奴利器，岂容浮言动摇？着彻查炸膛！',
+          description: '坚定推进西学火器变法并保住研发势头，但守旧与监工势力心生忌恨！',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'western_firearms', stance: 'push', tier: 'medium' },
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'tiny' },
+            { type: 'FACTION_SHIFT', faction: 'eunuch', stat: 'satisfaction', sign: -1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
+          ],
+          responseText: '圣旨一出，火器局匠师热泪盈眶重燃熔炉，然工部监工与暗中主使已开始酝酿更隐蔽的破坏！',
+          chronicleText: '王恭厂红夷炮炸膛，帝排众议力挺火器局彻查真因。',
+        },
+        {
+          id: 'ch_foundry_1_pause',
+          label: '暂减炉灶缓和物议：着礼工二部会勘炮图，徐图改良',
+          stampText: '先减半炉灶详加复勘，务求万全以息物议',
+          description: '降低西学火器变法阻力、安抚守旧派系，但下季炮局内部矛盾将进一步浮现。',
+          tone: 'compromise',
+          chainBranch: 'compromise',
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: 'western_firearms', stance: 'compromise', tier: 'small' },
+            { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'tiny' },
+          ],
+          responseText: '炮局暂熄半数熔炉，言官弹劾声势顿减，然澳门葡商教官与本土工匠间却渐生推诿龃龉。',
+          chronicleText: '王恭厂试炮失利，帝谕暂减炉灶会勘，以缓清议。',
+        },
+        {
+          id: 'ch_foundry_1_audit',
+          label: '【密查解锁】当场起获掺假生铁与劣质火药铁证，严惩工部贪监！',
+          stampText: '竟敢以劣铁坏朕神器！着立拿贪监并追赃充炮费！',
+          description: '一举还火器局清白！大升西学进度、充实太仓，并锁定幕后庇护者把柄！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'small' },
+            { type: 'ADVANCE_REFORM', reform: 'western_firearms', stance: 'push', tier: 'small' },
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
+            ...auditExtra,
+          ],
+          responseText: '厂卫当众劈开未熔废铁，满堂皆见夹砂劣料！工部贪监瘫软在地，守旧言官羞愧退班，炮局士气大振！',
+          chronicleText: '帝凭东厂密验揭破王恭厂掺铁贪弊，火器局沉冤得雪。',
+        },
+      ]
+    } else if (stage === 2) {
+      distortion = 'embezzle_request'
+      const isLeakBranch = chain.branchTag === 'iron_fist' || chain.branchTag === 'audit_reveal'
+      title = isLeakBranch
+        ? '【连环案·二】奸人暗递火药配方出关、议联手澳门炮商疏'
+        : '【连环案·二】澳门葡商教官与本土工匠之争、西洋铜炮待购疏'
+      content = isLeakBranch
+        ? `${prevQuote}。深查之下竟惊现通敌暗线！火器局清查失踪图册时，赫然发现有被革职的旧监工与奸细勾连，企图将新式颗粒火药配比与红夷炮模图纸偷运出关卖予建奴！与此同时，澳门葡商炮师愿遣熟练铸师北上协理、共订红夷精铜购约，唯需朝廷拨付定银与护送金牌。伏乞圣裁！`
+        : `${prevQuote}。炉灶减半后，王恭厂内部反倒暗流涌动！应聘北上的澳门葡商教官嫌本土工匠墨守旧法，本土匠师又指葡商居奇抬价、不肯倾囊相授铸膛秘诀，眼看两派僵持不下、新炮延期！若朝廷出面礼遇澳门炮商并订立师徒共赏之约，可望一举打通西学铸炮关窍。请陛下明示！`
+      auditReport = `【东厂续查】${
+        isLeakBranch
+          ? '奸细藏匿的火药配比抄本已截于居庸关外客栈！此时一面严捕内奸震慑关外，一面深化与澳门葡商合作，可令建奴竹篮打水、我军火器大进！'
+          : '澳门葡商实有真材实学，只因工部旧吏暗中克扣礼银方才心生怨怼；若由御前直接结约并奖掖中西合铸，西学炮技必一日千里！'
+      }`
+      choices = [
+        {
+          id: 'ch_foundry_2_macau',
+          label: '御批联手澳门葡商炮师！拨银引铸西洋精铜巨炮、中西合炼',
+          stampText: '以礼重聘澳门炮师，中西合铸克敌神器！',
+          description: '耗小额太仓银，大幅提升澳门红夷火炮合作度与西学科技进度！',
+          tone: 'rational',
+          chainBranch: 'macau_alliance',
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small' },
+            { type: 'ADJUST_EXTERNAL_POWER', target: 'macauGuns', delta: 14 },
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'small' },
+            { type: 'ADVANCE_REFORM', reform: 'western_firearms', stance: 'push', tier: 'small' },
+          ],
+          responseText: '澳门葡商总办奉旨入京，精良铜料与西洋测距仪源源运抵王恭厂，中西匠师冰释前嫌日夜赶铸！',
+          chronicleText: '帝敕厚聘澳门葡商教官入王恭厂中西合铸，红夷炮技大进。',
+        },
+        {
+          id: 'ch_foundry_2_strict',
+          label: '严封王恭厂实行军法保密，重惩泄密奸细并令本土匠师独铸',
+          stampText: '军器重地行军法！拿办泄密奸细，自力更生铸炮！',
+          description: '严防配方外泄、小幅降低后金压力并提振威望，但增寒心且少借洋师之力。',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: -1, tier: 'tiny' },
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'tiny' },
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
+          ],
+          responseText: '厂内立起严密防谍规条，几名偷抄图册的奸细当场伏法，炮局虽守住机密却进度稍慢。',
+          chronicleText: '帝于王恭厂严行军法防谍，诛泄密奸细以绝后患。',
+        },
+        {
+          id: 'ch_foundry_2_audit',
+          label: '【密查解锁】居庸关截获叛谍反递假炮图，顺势与澳门签定精炮密约！',
+          stampText: '人赃并获！以假图误建奴，以重金结澳商！',
+          description: '零损失重挫后金窥伺，同时大增澳门火炮合作度与西学火器进度！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADJUST_EXTERNAL_POWER', target: 'macauGuns', delta: 16 },
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: -1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+          ],
+          responseText: '居庸关外一网打尽通奴奸细，反手塞入伪造配比令建奴试炮连连炸膛；澳门葡商闻天子神威欣然加供精炮！',
+          chronicleText: '东厂截破王恭厂泄密谍网并结约澳门葡商，西学炮力大盛。',
+        },
+      ]
+    } else {
+      distortion = 'honest'
+      urgency = 'crisis'
+      title = '【连环案·终章】王恭厂新炮落成：建神机红夷新炮局或收赃归库疏'
+      content = `${prevQuote}。历经三季暗战，王恭厂炸膛与泄密积弊终告肃清！今日校场试放新式千斤红夷巨炮，十里之外贯石穿甲、声震京畿，满朝守旧无不色变！眼下御前亟待定案：若将抄没铁料银尽数投入，正式扩建落成「神机红夷新炮局」并配发关宁与京营，则大明火器威震九边；若将查获工部贪墨巨额铁料银悉数收缴归库，则可立解太仓燃眉之急。伏乞陛下御笔定鼎！`
+      auditReport = `【东厂终结密折】新炮试射弹道精准、绝无虚报。落成「神机红夷新炮局」可大幅推进西学火器变法并强军固边；收缴贪墨铁银归库则稳赚巨款，各有千秋。`
+      choices = [
+        {
+          id: 'ch_foundry_3_arsenal',
+          label: '正式落成「神机红夷新炮局」！大铸神器配发关宁与京师三大营',
+          stampText: '准建神机红夷新炮局，以此神器扫平奴寇！',
+          description: '完美收官！大升西学科技、大幅推进西学火器变法，并同步强化关宁与京营战力！',
+          tone: 'rational',
+          chainBranch: 'resolved_arsenal',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'large' },
+            { type: 'ADVANCE_REFORM', reform: 'western_firearms', stance: 'push', tier: 'large' },
+            { type: 'DRILL_ARMY', army: 'guanning', tier: 'small' },
+            { type: 'DRILL_ARMY', army: 'jingying', tier: 'small' },
+          ],
+          responseText: '「神机红夷新炮局」日夜烟火冲天，数十门精铸红夷巨炮押赴山海关与京师九门，将士见之欢呼雷动！',
+          chronicleText: '王恭厂暗战终结，帝建神机红夷新炮局，西学火器大振，关宁京营军威赫然。',
+        },
+        {
+          id: 'ch_foundry_3_recover',
+          label: '收缴工部贪墨铁料银尽归太仓，仅保留常额修炮作坊',
+          stampText: '先收贪墨铁料银归太仓济急，炮局循例办差！',
+          description: '大补太仓银两并小幅提升西学进度与威望，稳健救急。',
+          tone: 'compromise',
+          chainBranch: 'resolved_recover',
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'large' },
+            { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
+          ],
+          responseText: '工部多年虚报的铁料炭银悉数追缴入库，户部压力顿轻，王恭厂亦恢复平稳试铸。',
+          chronicleText: '帝追缴王恭厂贪墨铁料银入太仓，火器局案终结。',
+        },
+      ]
+    }
+  } else if (chain.templateId === 'shaanxi_mutiny_network') {
+    if (stage === 1) {
+      distortion = 'underreport_disaster'
+      title = '【连环案·一】裁驿后陕晋密信频失、秦军进剿屡中闯营埋伏疏'
+      content = `臣${sender.name}焦灼急报：自朝廷裁撤陕晋驿站、缩减驿饷以省国用以来，关中至山西沿途八百里军报屡屡中途截失！近月秦军三度奇袭闯营老巢，皆未至伏击地便反遭贼兵张网以待，阵亡将士数百人！军中盛传昔日遭裁撤流离之驿卒旧部熟稔山川暗号，已暗投流寇充当耳目内应。臣伏乞陛下明断：系严查沿途驿站推行连坐清肃，抑或速复要道官驿、收编失业驿卒与饥民？`
+      auditReport = `【东厂密探急呈】裁驿省银未及三万，却逼反陕北米脂、绥德一带数百精干驿卒！更有人暗借官驿火牌替闯营传递秦军移防路线，且${antName}一系言官在朝堂掣肘主剿将领。若借那批暗桩反向递出“秦军粮草过谷”之假军令，可一举反诱闯营精锐前锋入瓮！`
+      choices = [
+        {
+          id: 'ch_post_1_harsh',
+          label: '严查驿站推行连坐！凡失密驿递全站拿问、清肃军中内奸',
+          stampText: '通贼泄密罪同叛逆！着沿途驿站严行连坐！',
+          description: '不耗银两且立肃军纪，但裁驿旧卒走投无路，下季恐激起关中驿卒大哗变！',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'tiny' },
+          ],
+          responseText: '沿途驿丞与杂役人人自危，十余名嫌疑驿卒遭斩示众，然关中荒野间数百名失业驿卒连夜聚众扬言反投闯王！',
+          chronicleText: '陕晋驿道泄密，帝令严行连坐清肃，关中流离驿卒暗涌杀机。',
+        },
+        {
+          id: 'ch_post_1_restore',
+          label: '复设要道官驿收编饥民！拨银恤驿卒并赈济陕豫灾区',
+          stampText: '裁驿过甚反失耳目！速复陕晋要道官驿收编流民！',
+          description: '耗小额太仓银缓解中原灾情、回升民心并分化流寇耳目，但需持续供饷。',
+          tone: 'compromise',
+          chainBranch: 'compromise',
+          actions: [
+            { type: 'RELIEF_DISASTER', region: 'central', tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'tiny' },
+            { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 3 },
+          ],
+          responseText: '潼关至延安十二处要道官驿重新升起大明旗号，数百名濒临绝境的旧驿卒领到口粮热泪归队！',
+          chronicleText: '帝诏复设陕晋要道官驿、收编饥民旧卒，中原民心稍安。',
+        },
+        {
+          id: 'ch_post_1_audit',
+          label: '【密查解锁】将计就计！借内应暗桩递出假军令，反诱闯营前锋入伏！',
+          stampText: '妙哉反间！着秦军按东厂密计设伏诱杀闯营前锋！',
+          description: '零内耗重创闯营气焰、大振威望，并为下季直捣贼军哨探网打开缺口！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'medium' },
+            { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+          ],
+          responseText: '假粮队缓行入山谷，闯营精锐前锋果然依暗桩密报倾巢扑出，反被秦军伏兵火铳齐射杀得丢盔弃甲！',
+          chronicleText: '帝用东厂反间假令，秦军设伏大破闯营前锋。',
+        },
+      ]
+    } else if (stage === 2) {
+      distortion = 'underreport_disaster'
+      const isIron = chain.branchTag === 'iron_fist'
+      title = isIron
+        ? '【连环案·二】关中驿卒哗变劫掠粮台、秦军欠饷告急疏'
+        : '【连环案·二】反间重创闯营哨探、乘势补饷秦军清剿中原疏'
+      content = isIron
+        ? `${prevQuote}。岂料严查连坐逼得走投无路的关中驿卒彻底哗变！数百名熟知官道隘口的旧驿卒纠合饥民夜袭渭南粮台，烧毁秦军过冬草料，甚至扬言引闯营精骑叩关！秦军本已粮饷吃紧、战区旱蝗未息，若再不速补秦军军饷并赈抚流民，陕豫全局恐将崩盘！伏乞圣裁！`
+        : `${prevQuote}。前番稳妥处置立见奇效！闯营安插在陕晋官道的暗桩接连暴露，贼军哨探网遭秦军连根拔起，流寇自此如盲人瞎马！眼下秦军将士士气高昂，唯欠饷尚重、陕豫灾民亟待安抚；更有急报称张献忠余部在湖广观望动向，若此时乘势拨饷补强秦军并纾解中原灾情，下季便可彻底锁定胜局！`
+      auditReport = `【东厂续查】${
+        isIron
+          ? '哗变驿卒多系为一口活命粮所逼，真正在背后穿针引线的闯营细作仅十余人！若擒杀真细作同时开仓赈灾、补足秦军军饷，哗变可不攻自破！'
+          : '闯营后方运粮小道已由被俘暗桩悉数供出！此时先以银粮稳固秦军与中原灾情，下季合围必建奇功！'
+      }`
+      choices = [
+        {
+          id: 'ch_post_2_fund',
+          label: '急补秦军军饷并赈济陕豫灾区，稳住官军战力与流民！',
+          stampText: '先饱秦军腹、再救中原饥民，断不可令贼坐大！',
+          description: '大幅削减秦军欠饷、提升秦军士气战力，同时缓解中原灾情与贼势！',
+          tone: 'rational',
+          chainBranch: 'pragmatic',
+          actions: [
+            { type: 'FUND_ARMY', army: 'qinjun', tier: 'medium' },
+            { type: 'RELIEF_DISASTER', region: 'central', tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 3 },
+          ],
+          responseText: '太仓银鞘星夜驰抵潼关，秦军将士领足欠饷刀枪齐鸣，沿途饥民得粥活命纷纷弃贼归乡！',
+          chronicleText: '帝急发银饷秦军兼赈中原，关中哗变渐息、军心复振。',
+        },
+        {
+          id: 'ch_post_2_suppress',
+          label: '严催秦军带饥出击！火速镇压哗变驿卒并强攻闯营外围',
+          stampText: '刻不容缓！着秦军立行痛剿哗变与贼哨！',
+          description: '省下银两即刻弹压贼势，但若秦军战力或军饷不足易遭反扑且损民心！',
+          tone: 'harsh',
+          chainBranch: 'iron_fist',
+          actions: [
+            { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'attack', tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' },
+          ],
+          responseText: '秦军奉严旨冒雪出击，虽强行驱散渭南哗变人众，然疲师苦战怨声渐起。',
+          chronicleText: '帝严催秦军出击镇压关中驿变，官军苦战。',
+        },
+        {
+          id: 'ch_post_2_audit',
+          label: '【密查解锁】直擒闯营真细作、免胁从驿卒死罪编入秦军斥候营！',
+          stampText: '诛真谍而宥胁从！令熟道旧卒戴罪充秦军夜不收！',
+          description: '化敌为友！大降流寇声势、提升秦军战力、兼震湖广张献忠，且不伤民心！',
+          tone: 'audit_reveal',
+          requiresAudited: true,
+          chainBranch: 'audit_reveal',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'medium' },
+            { type: 'DRILL_ARMY', army: 'qinjun', tier: 'small' },
+            { type: 'ADJUST_ZHANG_THREAT', delta: -6 },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
+          ],
+          responseText: '十余名闯营真谍人头落地，数百名熟稔秦晋山道的旧驿卒感恩戴德改充秦军夜不收，流寇动向尽在我掌！',
+          chronicleText: '帝诛闯营真谍而收编关中旧驿卒充秦军斥候，中原贼势大挫。',
+        },
+      ]
+    } else {
+      distortion = 'honest'
+      urgency = 'crisis'
+      title = '【连环案·终章】陕晋军邮平贼总定案：重兴快驿屯田或奇袭闯营粮道疏'
+      content = `${prevQuote}。历经三季激战与暗战，秦晋驿道内应之患终告廓清！眼下中原战局迎来难得战略良机：陛下既可趁势重建「秦晋军邮快驿与招抚屯田」，以官驿通军情、以屯田安流民，从根子上釜底抽薪瓦解闯营兵源；亦可借掌握的秘道情报，敕令秦军主力合围奇袭闯营粮道老巢，一战打出大明中兴军威！伏乞陛下御前定鼎！`
+      auditReport = `【东厂终结密报】秦晋各要冲暗桩已肃清完毕。重建军邮快驿与屯田稳扎稳打，大削贼势兼收中原民心；奇袭粮道则凌厉刚猛，可借势猛推战线并大振圣威。`
+      choices = [
+        {
+          id: 'ch_post_3_relay',
+          label: '重建「秦晋军邮快驿与招抚屯田」！釜底抽薪稳控中原、大安民心',
+          stampText: '准兴秦晋快驿屯田，安民即所以靖贼！',
+          description: '完美收官！大幅削弱流寇声势、推进中原稳控与赈灾，并大幅回升天下民心！',
+          tone: 'rational',
+          chainBranch: 'resolved_relay',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'large' },
+            { type: 'FORTIFY_REGION', region: 'central', tier: 'medium' },
+            { type: 'RELIEF_DISASTER', region: 'central', tier: 'medium' },
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
+          ],
+          responseText: '陕晋官道快马复驰，屯田荒地重见青苗，流寇裹挟之饥民成群脱营归农，闯营势头骤衰！',
+          chronicleText: '秦晋驿变连环案终结，帝重兴军邮快驿与招抚屯田，中原大定、民心回升。',
+        },
+        {
+          id: 'ch_post_3_raid',
+          label: '合围奇袭闯营粮道！敕秦军全线强攻剿贼、打出中兴军威！',
+          stampText: '乘胜合围奇袭闯营粮道，一举荡平流氛！',
+          description: '雷霆强攻流寇、大削贼势兼慑张献忠，天子威望大振！',
+          tone: 'harsh',
+          chainBranch: 'resolved_raid',
+          actions: [
+            { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'attack', tier: 'large' },
+            { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'medium' },
+            { type: 'ADJUST_ZHANG_THREAT', delta: -10 },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 7 },
+          ],
+          responseText: '秦军循旧驿卒探明的山间捷径长途奔袭，一把火烧尽闯营囤积的粮秣辎重，捷报飞传紫禁城，朝野沸腾！',
+          chronicleText: '帝敕秦军奇袭焚毁闯营粮道，中原剿贼大捷，圣威赫然。',
+        },
+      ]
+    }
   } else {
-    // Rich generalized dynamic 3-stage arc for the remaining 4 templates & any AI-emergent chains!
+    // Rich generalized dynamic 3-stage arc for AI-emergent chains (ai_emergent_*) & any future templates!
     const regionId = chain.region ?? 'central'
     const regionName = state.regions[regionId].name
     if (stage === 1) {

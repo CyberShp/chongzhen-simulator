@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:yuji",
+    "test:yuji": "node --test tests/yuji-*.check.mjs",
+    "build:yuji": "node scripts/build-yuji.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

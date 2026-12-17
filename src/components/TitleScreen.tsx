@@ -57,6 +57,10 @@ export function TitleScreen() {
             乾清御览
           </span>
         </div>
+        <a className="yuji-entry" href="./yuji/index.html">
+          <span>新章 · 御极之日</span>
+          <span>登基至元年秋　五季独立试玩　→</span>
+        </a>
 
         <p className="title-subtitle">
           天启七年八月，十七岁的信王朱由检步入乾清宫。殿外魏忠贤党羽环伺，关外八旗铁骑虎视，

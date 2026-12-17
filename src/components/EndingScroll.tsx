@@ -1,6 +1,7 @@
 import { Download, Image as ImageIcon, Loader2, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
+import { EmpireTrendChart } from './EmpireTrendChart'
 
 export function EndingScroll() {
   const game = useGameStore((s) => s.game)
@@ -82,6 +83,13 @@ export function EndingScroll() {
               亲笔朱批：<strong>{game.customRescriptHistory.length} 则</strong>
             </div>
           </div>
+
+          {/* 17-Year Empire Fortune Trajectory */}
+          {(game.turnHistory?.length ?? 0) >= 2 && (
+            <div className="ending-trend-wrap">
+              <EmpireTrendChart history={game.turnHistory ?? []} compact />
+            </div>
+          )}
 
           {/* Streaming 《明史·毅宗本纪》 in Silk Brocade Mounting */}
           <div className="ending-scroll-mount">

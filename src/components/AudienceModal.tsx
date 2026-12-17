@@ -12,11 +12,18 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
-import { INTERJECTION_TONE_META } from '../ai/courtOrchestrator'
+import { computeAudienceBreakthroughs, INTERJECTION_TONE_META } from '../ai/courtOrchestrator'
 import { OFFICE_LABELS } from '../engine/dateUtils'
-import type { InterjectionTone } from '../engine/types'
+import type { AudienceBreakthroughDecree, InterjectionTone } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { MinisterPortrait } from './MinisterPortrait'
+
+const BREAKTHROUGH_KIND_LABELS: Record<AudienceBreakthroughDecree['kind'], string> = {
+  confess_seize: '铁证抄没',
+  yield_reform: '变法破阻',
+  forced_donation: '勒令捐饷',
+  sworn_loyalty: '直臣见诚',
+}
 
 const SELECTABLE_TONES: InterjectionTone[] = [
   'normal',
@@ -53,6 +60,7 @@ export function AudienceModal() {
   const advanceAudienceQueue = useGameStore((s) => s.advanceAudienceQueue)
   const flushAudienceQueue = useGameStore((s) => s.flushAudienceQueue)
   const concludeAudiencePreset = useGameStore((s) => s.concludeAudiencePreset)
+  const concludeAudienceBreakthrough = useGameStore((s) => s.concludeAudienceBreakthrough)
   const concludeAudienceFreeform = useGameStore((s) => s.concludeAudienceFreeform)
   const closeAudience = useGameStore((s) => s.closeAudience)
 
@@ -86,6 +94,7 @@ export function AudienceModal() {
   const targetMinister = targetId ? game.ministers[targetId] : null
   const tension = activeAudience.courtTension ?? 42
   const stances = activeAudience.ministerStances ?? {}
+  const breakthroughs = computeAudienceBreakthroughs(game, activeAudience)
   const isMidDebate = pendingCount > 0
   const quickMoves = buildQuickMoves(targetMinister?.name)
 
@@ -200,6 +209,7 @@ export function AudienceModal() {
                 if (!m) return null
                 const isTargeted = targetId === id
                 const st = stances[id] ?? { label: '观望圣意', pressure: 30, side: 'neutral' }
+                const isBrokenThrough = st.pressure >= 75
                 const hasRivalHere = activeAudience.participantIds.some(
                   (other) =>
                     other !== id && (m.rivals?.includes(other) || game.ministers[other]?.rivals?.includes(id)),
@@ -211,7 +221,7 @@ export function AudienceModal() {
                     type="button"
                     disabled={activeAudience.concluded}
                     onClick={() => setAudienceTargetMinister(isTargeted ? null : id)}
-                    className={`roster-card roster-card-btn ${isTargeted ? 'targeted' : ''}`}
+                    className={`roster-card roster-card-btn ${isTargeted ? 'targeted' : ''} ${isBrokenThrough ? 'broken-through' : ''}`}
                   >
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center', width: '100%' }}>
                       <MinisterPortrait ministerId={m.id} name={m.name} size="sm" status={m.status} />
@@ -243,6 +253,11 @@ export function AudienceModal() {
                         style={{ width: `${Math.min(100, st.pressure)}%` }}
                       />
                     </div>
+                    {isBrokenThrough && (
+                      <div className="roster-breakthrough-badge">
+                        ⚡ 承压破防 · 已解锁御前红利
+                      </div>
+                    )}
                   </button>
                 )
               })}
@@ -438,6 +453,46 @@ export function AudienceModal() {
                       <Gavel size={14} />
                       御前拍板 · 当庭圣裁定案
                     </div>
+
+                    {breakthroughs.length > 0 ? (
+                      <div className="audience-breakthrough-box">
+                        <div className="audience-breakthrough-head">
+                          <span>⚡ 御前破防红利 · 趁势圣裁</span>
+                          <span className="audience-breakthrough-count">
+                            已解锁 {breakthroughs.length} 项
+                          </span>
+                        </div>
+                        <div className="audience-breakthrough-list">
+                          {breakthroughs.map((b) => (
+                            <button
+                              key={b.id}
+                              id={`btn-audience-breakthrough-${b.id}`}
+                              type="button"
+                              className={`choice-btn audience-breakthrough-btn kind-${b.kind}`}
+                              disabled={activeAudience.isThinking}
+                              onClick={() => concludeAudienceBreakthrough(b)}
+                            >
+                              <div className="choice-top-row">
+                                <span className="choice-label" style={{ fontSize: '0.83rem' }}>
+                                  {b.label}
+                                </span>
+                                <span className={`breakthrough-kind-tag kind-${b.kind}`}>
+                                  {BREAKTHROUGH_KIND_LABELS[b.kind]}
+                                </span>
+                              </div>
+                              <span className="choice-desc">{b.description}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : tension >= 45 ? (
+                      <div className="audience-breakthrough-hint">
+                        <Zap size={12} />
+                        <span>
+                          将任意重臣御前承压逼至 75% 以上，可解锁免寒心抄没/勒令捐饷/迫撤变法阻力等专属圣裁
+                        </span>
+                      </div>
+                    ) : null}
 
                     {activeAudience.fallbackDecrees.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginBottom: '8px' }}>

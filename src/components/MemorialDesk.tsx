@@ -2,19 +2,23 @@ import {
   AlertTriangle,
   CheckCircle2,
   Feather,
+  Flame,
   Link2,
   Loader2,
   Lock,
   MessageSquareQuote,
+  RotateCcw,
+  Scale,
   ScrollText,
   Search,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { soundEngine } from '../audio/soundEngine'
-import { evaluateCabinetDraft } from '../engine/cabinetDraft'
-import type { FactionId, MemorialChoice } from '../engine/types'
+import { evaluateCabinetDraft, getAuditVerdict } from '../engine/cabinetDraft'
+import type { FactionId, MemorialChoice, RemonstranceResolutionMode } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
 import { MinisterPortrait } from './MinisterPortrait'
@@ -37,7 +41,10 @@ export function MemorialDesk() {
   const selectedMemorialId = useGameStore((s) => s.selectedMemorialId)
   const selectMemorial = useGameStore((s) => s.selectMemorial)
   const auditMemorial = useGameStore((s) => s.auditMemorial)
-  const resolveMemorialChoice = useGameStore((s) => s.resolveMemorialChoice)
+  const pendingRemonstrance = useGameStore((s) => s.pendingRemonstrance)
+  const requestResolveMemorialChoice = useGameStore((s) => s.requestResolveMemorialChoice)
+  const resolveRemonstrance = useGameStore((s) => s.resolveRemonstrance)
+  const cancelRemonstrance = useGameStore((s) => s.cancelRemonstrance)
   const submitCustomRescript = useGameStore((s) => s.submitCustomRescript)
   const openMemorialAudience = useGameStore((s) => s.openMemorialAudience)
   const isRescriptPending = useGameStore((s) => s.isRescriptPending)
@@ -46,6 +53,7 @@ export function MemorialDesk() {
   const [rescriptInput, setRescriptInput] = useState('')
   const [freshStampedId, setFreshStampedId] = useState<string | null>(null)
   const autoAdvanceTimerRef = useRef<number | null>(null)
+  const remonstrancePanelRef = useRef<HTMLDivElement | null>(null)
 
   const clearAutoAdvance = () => {
     if (autoAdvanceTimerRef.current !== null) {
@@ -60,6 +68,17 @@ export function MemorialDesk() {
 
   const activeMemorial =
     game.memorials.find((m) => m.id === selectedMemorialId) ?? game.memorials[0] ?? null
+
+  const activeRemonstrance =
+    activeMemorial && pendingRemonstrance && pendingRemonstrance.memorialId === activeMemorial.id
+      ? pendingRemonstrance
+      : null
+
+  useEffect(() => {
+    if (activeRemonstrance) {
+      remonstrancePanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [activeRemonstrance])
 
   const resolvedCount = game.memorials.filter((m) => m.resolved).length
   const totalCount = game.memorials.length
@@ -85,14 +104,29 @@ export function MemorialDesk() {
   const handleSelectTab = (id: string) => {
     clearAutoAdvance()
     if (id !== activeMemorial?.id) {
+      if (pendingRemonstrance) {
+        cancelRemonstrance()
+      }
       soundEngine.play('paper')
+    } else if (pendingRemonstrance && pendingRemonstrance.memorialId !== id) {
+      cancelRemonstrance()
     }
     selectMemorial(id)
   }
 
   const handleResolveChoice = (memorialId: string, choice: MemorialChoice) => {
-    resolveMemorialChoice(memorialId, choice)
-    scheduleNextUnresolved(memorialId)
+    const resolvedNow = requestResolveMemorialChoice(memorialId, choice)
+    if (resolvedNow) {
+      scheduleNextUnresolved(memorialId)
+    }
+  }
+
+  const handleRemonstranceAction = (mode: RemonstranceResolutionMode) => {
+    if (!activeMemorial) return
+    const resolvedNow = resolveRemonstrance(mode)
+    if (resolvedNow) {
+      scheduleNextUnresolved(activeMemorial.id)
+    }
   }
 
   const handleCustomSubmit = async () => {
@@ -159,6 +193,10 @@ export function MemorialDesk() {
                     <span className="seal-stamp seal-stamp-jade" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
                       已批红
                     </span>
+                  ) : pendingRemonstrance?.memorialId === m.id ? (
+                    <span className="seal-stamp seal-stamp-solid" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
+                      六科封驳
+                    </span>
                   ) : m.urgency === 'crisis' ? (
                     <span className="seal-stamp seal-stamp-solid" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
                       十万火急
@@ -182,6 +220,14 @@ export function MemorialDesk() {
         {/* Authentic Red-Ruled Ming Memorial Sheet (Warm Xuan-Paper inside Dark Lacquer Window) */}
         {activeMemorial ? (() => {
           const draftAdvice = evaluateCabinetDraft(game, activeMemorial)
+          const auditVerdict = activeMemorial.audited ? getAuditVerdict(activeMemorial) : null
+          const visibleChoices = activeMemorial.choices.filter((c) => {
+            if (c.requiresAudited && !activeMemorial.audited) return false
+            if (c.requiresHighSuspicion && game.emperor.suspicion < 62) return false
+            return true
+          })
+          const hasUnlockedAuditChoice =
+            activeMemorial.audited && visibleChoices.some((c) => Boolean(c.requiresAudited))
           const senderMinister = game.ministers[activeMemorial.senderId]
           const linkedChain = activeMemorial.chainMeta
             ? (game.activeEventChains ?? []).find((c) => c.id === activeMemorial.chainMeta?.chainId)
@@ -284,7 +330,7 @@ export function MemorialDesk() {
                     id="btn-secret-audit"
                     type="button"
                     className="btn btn-sm btn-paper"
-                    disabled={activeMemorial.audited || game.fiscal.neitang < 6}
+                    disabled={activeMemorial.audited || game.fiscal.neitang < 8}
                     onClick={() => auditMemorial(activeMemorial.id)}
                     title="遣东厂/锦衣卫暗访真相：耗内帑 8 万两，猜忌 +5，东林不满；可揭穿虚报并解锁雷霆诛心选项"
                   >
@@ -307,13 +353,27 @@ export function MemorialDesk() {
               )}
 
               {/* East Depot Crimson Secret Audit Dossier */}
-              {activeMemorial.audited && (
+              {activeMemorial.audited && auditVerdict && (
                 <div className="audit-report-box" role="region" aria-label="东厂朱红密报">
-                  <div className="audit-report-title">
-                    <Search size={14} />
-                    东厂锦衣卫 · 朱红暗访密折
+                  <div className="audit-report-header">
+                    <div className="audit-report-title">
+                      <Search size={14} />
+                      东厂锦衣卫 · 朱红暗访密折
+                    </div>
+                    <span className={`audit-verdict-badge tone-${auditVerdict.tone}`}>
+                      {auditVerdict.label}
+                    </span>
+                  </div>
+                  <div className={`audit-verdict-detail tone-${auditVerdict.tone}`}>
+                    {auditVerdict.detail}
                   </div>
                   <p className="audit-report-text">{activeMemorial.auditReport}</p>
+                  {hasUnlockedAuditChoice && !activeMemorial.resolved && (
+                    <div className="audit-unlock-banner">
+                      <ShieldAlert size={13} />
+                      <span>已解锁雷霆诛心签条 · 可凭东厂铁证直击要害，且不受六科封驳阻挠</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -342,7 +402,7 @@ export function MemorialDesk() {
               ) : (
                 <>
                   {/* V3.0 Grand Secretary Cabinet Draft Ribbon */}
-                  <div className="cabinet-draft-ribbon">
+                  <div className={`cabinet-draft-ribbon ${draftAdvice.personalBiasNote ? 'has-bias' : ''}`}>
                     {draftAdvice.secretaryId && (
                       <MinisterPortrait
                         ministerId={draftAdvice.secretaryId}
@@ -358,62 +418,190 @@ export function MemorialDesk() {
                         )}
                       </div>
                       <div className="cabinet-draft-note">{draftAdvice.draftNote}</div>
+                      {draftAdvice.personalBiasNote && (
+                        <div className="cabinet-bias-note" role="note" aria-label="首辅门户私心提示">
+                          <span className="cabinet-bias-tag">
+                            <Scale size={11} />
+                            门户私心
+                          </span>
+                          <span className="cabinet-bias-text">{draftAdvice.personalBiasNote}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="choices-section-label">内阁票拟签条 · 伏乞圣裁</div>
+                  {/* Phase 4A Interactive Six-Office Scrutiny Remonstrance Confrontation Panel */}
+                  {activeRemonstrance && (
+                    <div
+                      ref={remonstrancePanelRef}
+                      className="remonstrance-panel"
+                      role="alertdialog"
+                      aria-label="六科给事中封还诏书"
+                    >
+                      <div className="remonstrance-panel-header">
+                        <div className="remonstrance-panel-title">
+                          <ShieldAlert size={15} />
+                          <span>六科给事中 · 封还诏书</span>
+                          <span className="remonstrance-censor-tag">
+                            {activeRemonstrance.censorTitle}
+                          </span>
+                        </div>
+                        <span className="remonstrance-influence-badge">
+                          东林势力 {activeRemonstrance.donglinInfluence}
+                        </span>
+                      </div>
+
+                      <div className="remonstrance-target-row">
+                        遭封驳待发原旨：
+                        <strong>{activeRemonstrance.choice.label}</strong>
+                        <span className="choice-stamp">
+                          朱批「{activeRemonstrance.choice.stampText}」
+                        </span>
+                      </div>
+
+                      <blockquote className="remonstrance-speech">
+                        「{activeRemonstrance.censorSpeech}」
+                      </blockquote>
+
+                      <div
+                        className={`remonstrance-secretary-stance ${
+                          activeRemonstrance.secretarySupportsChoice ? 'support' : 'neutral'
+                        }`}
+                      >
+                        <Scale size={13} />
+                        <span>
+                          首辅{activeRemonstrance.secretaryName}：
+                          {activeRemonstrance.secretarySupportsChoice
+                            ? '首辅亦赞此策，强压阻力减半（中旨强压仅损威望 -2）'
+                            : '首辅未附此策，强压恐损威望（中旨强压将损威望 -4）'}
+                        </span>
+                      </div>
+
+                      <div className="remonstrance-actions-grid">
+                        <button
+                          id="btn-remonstrance-revise"
+                          type="button"
+                          className="remonstrance-action-btn tone-revise"
+                          onClick={() => handleRemonstranceAction('revise')}
+                        >
+                          <span className="remonstrance-action-head">
+                            <RotateCcw size={13} />
+                            发还内阁改票
+                          </span>
+                          <span className="remonstrance-action-meta">
+                            东林满意+5 · 寒心-3 · 威望-2 · 保留奏折重选
+                          </span>
+                        </button>
+
+                        <button
+                          id="btn-remonstrance-audience"
+                          type="button"
+                          className="remonstrance-action-btn tone-audience"
+                          onClick={() => handleRemonstranceAction('audience')}
+                        >
+                          <span className="remonstrance-action-head">
+                            <MessageSquareQuote size={13} />
+                            召入乾清宫廷议
+                          </span>
+                          <span className="remonstrance-action-meta">
+                            免费开启平台廷议，召首辅与言官公决是非
+                          </span>
+                        </button>
+
+                        <button
+                          id="btn-remonstrance-force"
+                          type="button"
+                          className="remonstrance-action-btn tone-force"
+                          onClick={() => handleRemonstranceAction('force')}
+                        >
+                          <span className="remonstrance-action-head">
+                            <AlertTriangle size={13} />
+                            中旨强压照行
+                          </span>
+                          <span className="remonstrance-action-meta">
+                            强行原旨 · 威望-{activeRemonstrance.secretarySupportsChoice ? 2 : 4} · 刚愎+5 · 东林满意-6 · 寒心+4
+                          </span>
+                        </button>
+
+                        <button
+                          id="btn-remonstrance-cane"
+                          type="button"
+                          className="remonstrance-action-btn tone-cane"
+                          onClick={() => handleRemonstranceAction('cane')}
+                        >
+                          <span className="remonstrance-action-head">
+                            <Flame size={13} />
+                            午门廷杖言官
+                          </span>
+                          <span className="remonstrance-action-meta">
+                            强行原旨且威慑言路 · 东林势力-6 · 威望+3 · 寒心+12
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="choices-section-label">
+                    {activeRemonstrance ? '内阁票拟签条 · 请先决断上方六科封驳' : '内阁票拟签条 · 伏乞圣裁'}
+                  </div>
                   <div className="choices-list">
-                    {activeMemorial.choices
-                      .filter((c) => {
-                        if (c.requiresAudited && !activeMemorial.audited) return false
-                        if (c.requiresHighSuspicion && game.emperor.suspicion < 62) return false
-                        return true
-                      })
-                      .map((choice) => {
-                        const lockedBySuspicion =
-                          Boolean(choice.blockedByHighSuspicion) && game.emperor.suspicion >= 75
-                        const isSecretaryPick = draftAdvice.recommendedChoiceId === choice.id
-                        const risksRemonstrance =
-                          draftAdvice.remonstranceChoiceIds.includes(choice.id) &&
-                          !choice.requiresAudited
-                        return (
-                          <button
-                            key={choice.id}
-                            id={`choice-${choice.id}`}
-                            type="button"
-                            disabled={lockedBySuspicion || isRescriptPending}
-                            className={`choice-btn tone-${choice.tone} ${isSecretaryPick ? 'cabinet-recommended' : ''}`}
-                            onClick={() => handleResolveChoice(activeMemorial.id, choice)}
-                          >
-                            <div className="choice-top-row">
-                              <span className="choice-label">
-                                {lockedBySuspicion && <Lock size={13} style={{ marginRight: 5 }} />}
-                                {choice.label}
-                              </span>
-                              <div className="choice-badges-right">
-                                {isSecretaryPick && (
-                                  <span className="cabinet-pick-pill">首辅票拟</span>
-                                )}
-                                {risksRemonstrance && (
-                                  <span
-                                    className="remonstrance-pill"
-                                    title="东林清议势大，行此策恐遭六科言官封驳弹劾"
-                                  >
-                                    <AlertTriangle size={10} />
-                                    六科封驳
-                                  </span>
-                                )}
-                                <span className="choice-stamp">朱批「{choice.stampText}」</span>
-                              </div>
-                            </div>
-                            <span className="choice-desc">
-                              {lockedBySuspicion
-                                ? '【圣心多疑锁定】当前猜忌值 ≥ 75，你已难以相信此般宽容之策。'
-                                : choice.description}
+                    {visibleChoices.map((choice) => {
+                      const lockedBySuspicion =
+                        Boolean(choice.blockedByHighSuspicion) && game.emperor.suspicion >= 75
+                      const isSecretaryPick = draftAdvice.recommendedChoiceId === choice.id
+                      const isPendingChoice = activeRemonstrance?.choice.id === choice.id
+                      const risksRemonstrance =
+                        draftAdvice.remonstranceChoiceIds.includes(choice.id) &&
+                        !choice.requiresAudited
+                      return (
+                        <button
+                          key={choice.id}
+                          id={`choice-${choice.id}`}
+                          type="button"
+                          disabled={lockedBySuspicion || isRescriptPending || Boolean(activeRemonstrance)}
+                          className={`choice-btn tone-${choice.tone} ${isSecretaryPick ? 'cabinet-recommended' : ''} ${
+                            choice.requiresAudited ? 'audit-unlocked' : ''
+                          } ${isPendingChoice ? 'remonstrance-pending' : ''}`}
+                          onClick={() => handleResolveChoice(activeMemorial.id, choice)}
+                        >
+                          <div className="choice-top-row">
+                            <span className="choice-label">
+                              {lockedBySuspicion && <Lock size={13} style={{ marginRight: 5 }} />}
+                              {choice.label}
                             </span>
-                          </button>
-                        )
-                      })}
+                            <div className="choice-badges-right">
+                              {choice.requiresAudited && (
+                                <span
+                                  className="audit-unlock-pill"
+                                  title="凭东厂暗访铁证解锁的雷霆诛心签条，直击要害且免遭六科封驳"
+                                >
+                                  <ShieldAlert size={10} />
+                                  东厂铁证解锁
+                                </span>
+                              )}
+                              {isSecretaryPick && (
+                                <span className="cabinet-pick-pill">首辅票拟</span>
+                              )}
+                              {risksRemonstrance && (
+                                <span
+                                  className="remonstrance-pill"
+                                  title="东林清议势大，行此策将遭六科言官封还诏书，需御前决断"
+                                >
+                                  <AlertTriangle size={10} />
+                                  六科封驳
+                                </span>
+                              )}
+                              <span className="choice-stamp">朱批「{choice.stampText}」</span>
+                            </div>
+                          </div>
+                          <span className="choice-desc">
+                            {lockedBySuspicion
+                              ? '【圣心多疑锁定】当前猜忌值 ≥ 75，你已难以相信此般宽容之策。'
+                              : choice.description}
+                          </span>
+                        </button>
+                      )
+                    })}
                   </div>
 
                   {/* Layer 1: Vermilion Inkwell Free-Form Rescript */}

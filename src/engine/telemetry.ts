@@ -1,6 +1,7 @@
 import {
   computeCorruptionRate,
   computeExecutionEfficiency,
+  getActiveAllySynergies,
   getActiveRivalConflicts,
 } from './actions'
 import { clamp, turnToDate } from './dateUtils'
@@ -298,6 +299,20 @@ export function buildEfficiencyBreakdown(state: GameState): TelemetryBreakdown {
       label: `同朝政敌内耗（${pairText}）`,
       value: fmtSignedPct(pen),
       tone: 'negative',
+    })
+  }
+
+  const allyPairs = getActiveAllySynergies(state)
+  if (allyPairs.length > 0) {
+    const bonus = Math.min(0.09, allyPairs.length * 0.03)
+    const pairText = allyPairs
+      .slice(0, 2)
+      .map((p) => `${p.a.name}🤝${p.b.name}`)
+      .join('、')
+    lines.push({
+      label: `同朝同党协同（${pairText}${allyPairs.length >= 2 ? '·慎防坐大' : ''}）`,
+      value: fmtSignedPct(bonus),
+      tone: 'positive',
     })
   }
 

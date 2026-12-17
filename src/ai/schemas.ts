@@ -152,7 +152,7 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     type: z.literal('DISCIPLINE_MINISTER'),
     ministerId: z.string().optional(),
     office: OfficeIdSchema.optional(),
-    measure: z.enum(['praise', 'reprimand', 'dismiss', 'imprison', 'execute', 'confiscate']),
+    measure: z.enum(['praise', 'reprimand', 'dismiss', 'imprison', 'execute', 'confiscate', 'pardon']),
   }),
   z.object({
     type: z.literal('APPOINT_MINISTER'),
@@ -204,6 +204,21 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('ADJUST_ZHANG_THREAT'),
     delta: z.number().min(-30).max(30),
+  }),
+  z.object({
+    type: z.literal('RESOLVE_REFORM_CRISIS'),
+    reform: ReformIdSchema,
+    mode: z.enum(['crackdown', 'concede', 'audit_escort']),
+  }),
+  z.object({
+    type: z.literal('FORTIFY_REGION'),
+    region: RegionIdSchema,
+    tier: ActionTierSchema,
+  }),
+  z.object({
+    type: z.literal('DRILL_ARMY'),
+    army: ArmyIdSchema,
+    tier: ActionTierSchema,
   }),
 ])
 

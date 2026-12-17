@@ -1,11 +1,15 @@
 import {
   Anchor,
   ArrowRight,
+  Coins,
   Compass,
   Flame,
+  Landmark,
   Navigation,
   Shield,
   Swords,
+  UserPlus,
+  Users,
   Waves,
   Wheat,
 } from 'lucide-react'
@@ -187,44 +191,175 @@ export function MilitaryWindow() {
             </button>
 
             {selectedRegionId === 'liaodong' && (
+              <>
+                <button
+                  id="btn-region-defend-qing"
+                  type="button"
+                  className="btn btn-sm btn-gold"
+                  disabled={game.actionPoints < 1}
+                  onClick={() =>
+                    executeImperialDecree(
+                      '巩固关宁防线',
+                      1,
+                      [{ type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'small' }],
+                      '帝严饬辽东诸将深沟高垒、凭大炮固守宁锦。',
+                      'military',
+                    )
+                  }
+                >
+                  <Shield size={13} />
+                  稳守宁锦 (1点)
+                </button>
+                <button
+                  id="btn-region-fortify-liaodong"
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+                  title="耗 1 政令点与太仓 18 万两修筑宁锦关防堡垒，辽东掌控 +10、后金压力 -5"
+                  onClick={() =>
+                    executeImperialDecree(
+                      '辽东筑垒固边',
+                      1,
+                      [{ type: 'FORTIFY_REGION', region: 'liaodong', tier: 'small' }],
+                      '帝敕辽东督师拨银修筑宁锦关隘墩台，深沟高垒以御后金铁骑。',
+                      'military',
+                    )
+                  }
+                >
+                  <Landmark size={13} />
+                  筑垒固边 (18万)
+                </button>
+              </>
+            )}
+
+            {selectedRegionId === 'jingji' && (
               <button
-                id="btn-region-defend-qing"
+                id="btn-region-fortify-jingji"
                 type="button"
                 className="btn btn-sm btn-gold"
-                disabled={game.actionPoints < 1}
+                disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+                title="耗 1 政令点与太仓 18 万两加固京师九门城防，京畿掌控 +10、京营士气 +6、缓京师贼锋"
                 onClick={() =>
                   executeImperialDecree(
-                    '巩固关宁防线',
+                    '加固京师九门城防',
                     1,
-                    [{ type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'small' }],
-                    '帝严饬辽东诸将深沟高垒、凭大炮固守宁锦。',
+                    [{ type: 'FORTIFY_REGION', region: 'jingji', tier: 'small' }],
+                    '帝敕兵部与京营总督拨银修缮京师九门城垣火炮，振奋京营守备士气。',
                     'military',
                   )
                 }
               >
-                <Shield size={13} />
-                稳守宁锦 (1点)
+                <Landmark size={13} />
+                加固九门城防 (18万)
               </button>
             )}
 
             {selectedRegionId === 'central' && (
+              <>
+                <button
+                  id="btn-region-attack-rebels"
+                  type="button"
+                  className="btn btn-sm btn-vermilion"
+                  disabled={game.actionPoints < 1}
+                  onClick={() =>
+                    executeImperialDecree(
+                      '中原进剿流寇',
+                      1,
+                      [{ type: 'MILITARY_OPERATION', target: 'rebels', stance: 'attack', tier: 'small' }],
+                      '帝命五省剿匪官军进击中原流寇。',
+                      'military',
+                    )
+                  }
+                >
+                  <Swords size={13} />
+                  督兵进剿 (1点)
+                </button>
+                <button
+                  id="btn-region-pacify-rebels"
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={game.actionPoints < 1}
+                  title={
+                    region.disaster < 55
+                      ? `耗 1 政令点招抚中原流民（当前灾荒 ${region.disaster}<55，可降流寇声势并增民心 +6）`
+                      : `警告：当前中原灾荒 ${region.disaster}≥55，饥荒未解时招抚恐致流寇借机坐大复叛！`
+                  }
+                  onClick={() =>
+                    executeImperialDecree(
+                      '中原招抚流民',
+                      1,
+                      [{ type: 'MILITARY_OPERATION', target: 'rebels', stance: 'pacify', tier: 'small' }],
+                      '帝敕中原督抚广布恩诏，招抚饥民流寇归农安业。',
+                      'military',
+                    )
+                  }
+                >
+                  <Users size={13} />
+                  {region.disaster < 55 ? '招抚流民 (1点)' : '招抚流民 (灾重慎)'}
+                </button>
+                <button
+                  id="btn-region-fortify-central"
+                  type="button"
+                  className="btn btn-sm btn-gold"
+                  disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+                  title="耗 1 政令点与太仓 18 万两行中原坚壁清野，陕豫掌控 +10、流寇势头 -4"
+                  onClick={() =>
+                    executeImperialDecree(
+                      '中原坚壁清野',
+                      1,
+                      [{ type: 'FORTIFY_REGION', region: 'central', tier: 'small' }],
+                      '帝敕陕豫郡县修筑堡寨、坚壁清野，断绝流寇粮草补给。',
+                      'military',
+                    )
+                  }
+                >
+                  <Landmark size={13} />
+                  坚壁清野 (18万)
+                </button>
+              </>
+            )}
+
+            {selectedRegionId === 'nanjing' && (
               <button
-                id="btn-region-attack-rebels"
+                id="btn-region-fortify-nanjing"
                 type="button"
-                className="btn btn-sm btn-vermilion"
-                disabled={game.actionPoints < 1}
+                className="btn btn-sm btn-gold"
+                disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+                title="耗 1 政令点与太仓 18 万两整备南京留都江防，南京掌控 +10、南迁筹备 +8%"
                 onClick={() =>
                   executeImperialDecree(
-                    '中原进剿流寇',
+                    '整备留都江防',
                     1,
-                    [{ type: 'MILITARY_OPERATION', target: 'rebels', stance: 'attack', tier: 'small' }],
-                    '帝命五省剿匪官军进击中原流寇。',
+                    [{ type: 'FORTIFY_REGION', region: 'nanjing', tier: 'small' }],
+                    '帝敕南京兵部整备长江防务、修缮留都城垣水寨，以固陪都根本。',
                     'military',
                   )
                 }
               >
-                <Swords size={13} />
-                督兵进剿 (1点)
+                <Landmark size={13} />
+                整备留都江防 (18万)
+              </button>
+            )}
+
+            {selectedRegionId === 'jiangnan' && (
+              <button
+                id="btn-region-fortify-jiangnan"
+                type="button"
+                className="btn btn-sm btn-gold"
+                disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+                title="耗 1 政令点与太仓 18 万两整饬江南乡勇并护卫漕道，江南掌控 +10、大运河漕运 +8"
+                onClick={() =>
+                  executeImperialDecree(
+                    '江南护漕清乡',
+                    1,
+                    [{ type: 'FORTIFY_REGION', region: 'jiangnan', tier: 'small' }],
+                    '帝敕应天抚按整饬团练、护卫大运河漕船并清查地方盗匪。',
+                    'military',
+                  )
+                }
+              >
+                <Waves size={13} />
+                护漕清乡 (18万)
               </button>
             )}
           </div>
@@ -290,24 +425,52 @@ export function MilitaryWindow() {
                   </div>
                 </div>
 
-                <button
-                  id={`btn-fund-${army.id}`}
-                  type="button"
-                  className="btn btn-sm btn-vermilion"
-                  style={{ width: '100%' }}
-                  disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                  onClick={() =>
-                    executeImperialDecree(
-                      `补发${army.shortName}军饷`,
-                      1,
-                      [{ type: 'FUND_ARMY', army: army.id, tier: 'small' }],
-                      `帝急拨太仓银补发${army.name}欠饷，以安军心。`,
-                      'military',
-                    )
-                  }
-                >
-                  太仓紧急补饷（耗 1 政令点 · 约 22 万两）
-                </button>
+                <div className="army-action-pair">
+                  <button
+                    id={`btn-fund-${army.id}`}
+                    type="button"
+                    className="btn btn-sm btn-vermilion"
+                    disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+                    title="耗 1 政令点与太仓约 22 万两紧急补发欠饷，削减欠饷月数并提振士气与忠诚"
+                    onClick={() =>
+                      executeImperialDecree(
+                        `补发${army.shortName}军饷`,
+                        1,
+                        [{ type: 'FUND_ARMY', army: army.id, tier: 'small' }],
+                        `帝急拨太仓银补发${army.name}欠饷，以安军心。`,
+                        'military',
+                      )
+                    }
+                  >
+                    <Coins size={12} />
+                    紧急补饷 (22万)
+                  </button>
+                  <button
+                    id={`btn-drill-${army.id}`}
+                    type="button"
+                    className="btn btn-sm btn-gold"
+                    disabled={
+                      game.actionPoints < 1 || game.fiscal.taicang < 10 || army.strength >= 98
+                    }
+                    title={
+                      army.strength >= 98
+                        ? `${army.shortName}战力已达 ${army.strength}/100，兵员已满编`
+                        : '耗 1 政令点与太仓 18 万两整训募兵，恢复兵团战力与士气（西学≥45 增效）'
+                    }
+                    onClick={() =>
+                      executeImperialDecree(
+                        `整训募兵${army.shortName}`,
+                        1,
+                        [{ type: 'DRILL_ARMY', army: army.id, tier: 'small' }],
+                        `帝敕兵部拨银十八万两整训扩募${army.name}，补足兵员军械。`,
+                        'military',
+                      )
+                    }
+                  >
+                    <UserPlus size={12} />
+                    {army.strength >= 98 ? '已满编' : '整训募兵 (18万)'}
+                  </button>
+                </div>
 
                 <div className="army-redeploy-block">
                   <div className="army-redeploy-row">
@@ -538,6 +701,14 @@ export function MilitaryWindow() {
                   style={{ width: `${zhangThreat}%` }}
                 />
               </div>
+              <div className="ext-milestone-row">
+                <span className={`ext-milestone-chip danger ${zhangThreat >= 45 ? 'reached' : ''}`}>
+                  {zhangThreat >= 45 ? '⚠ ' : ''}≥45 扰乱漕运
+                </span>
+                <span className={`ext-milestone-chip danger ${zhangThreat >= 70 ? 'reached' : ''}`}>
+                  {zhangThreat >= 70 ? '⚠ ' : ''}≥70 劫掠湖广江防
+                </span>
+              </div>
             </div>
             <button
               id="btn-suppress-zhang"
@@ -568,6 +739,16 @@ export function MilitaryWindow() {
               </div>
               <div className="stat-bar-track">
                 <div className="stat-bar-fill fill-jade" style={{ width: `${extPowers.koreaPidao}%` }} />
+              </div>
+              <div className="ext-milestone-row">
+                <span
+                  className={`ext-milestone-chip ${extPowers.koreaPidao >= 50 ? 'reached' : ''}`}
+                >
+                  {extPowers.koreaPidao >= 50 ? '✓ ' : ''}≥50 稳牵后金侧翼
+                </span>
+                <span className="ext-milestone-chip info">
+                  辽东决战加成 +{Math.round(extPowers.koreaPidao * 0.12)}
+                </span>
               </div>
             </div>
             <button
@@ -606,6 +787,18 @@ export function MilitaryWindow() {
               <div className="stat-bar-track">
                 <div className="stat-bar-fill fill-jade" style={{ width: `${extPowers.zhengFleet}%` }} />
               </div>
+              <div className="ext-milestone-row">
+                <span
+                  className={`ext-milestone-chip ${extPowers.zhengFleet >= 60 ? 'reached' : ''}`}
+                >
+                  {extPowers.zhengFleet >= 60 ? '✓ ' : ''}≥60 护漕 +5
+                </span>
+                <span
+                  className={`ext-milestone-chip ${extPowers.zhengFleet >= 65 ? 'reached' : ''}`}
+                >
+                  {extPowers.zhengFleet >= 65 ? '✓ ' : ''}≥65 解锁东宁水师退路
+                </span>
+              </div>
             </div>
             <button
               id="btn-engage-zheng"
@@ -639,6 +832,14 @@ export function MilitaryWindow() {
               </div>
               <div className="stat-bar-track">
                 <div className="stat-bar-fill fill-gold" style={{ width: `${extPowers.macauGuns}%` }} />
+              </div>
+              <div className="ext-milestone-row">
+                <span
+                  className={`ext-milestone-chip ${extPowers.macauGuns >= 55 ? 'reached' : ''}`}
+                >
+                  {extPowers.macauGuns >= 55 ? '✓ ' : ''}≥55 强化辽东防线
+                </span>
+                <span className="ext-milestone-chip info">每次购炮推升西学科技</span>
               </div>
             </div>
             <button

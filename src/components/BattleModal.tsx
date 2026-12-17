@@ -1,6 +1,15 @@
-import { Image as ImageIcon, Shield, ShieldAlert, Swords, Trophy, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  Crosshair,
+  Image as ImageIcon,
+  Shield,
+  ShieldAlert,
+  Swords,
+  Trophy,
+  X,
+} from 'lucide-react'
 import { useState } from 'react'
-import { TACTIC_METADATA } from '../engine/battles'
+import { previewDecisiveBattle, TACTIC_METADATA } from '../engine/battles'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { BattleTactic } from '../engine/types'
 import { REGION_LABELS } from '../engine/warfare'
@@ -26,6 +35,26 @@ export function BattleModal() {
     selectedCommanderId && battle.candidateCommanderIds.includes(selectedCommanderId)
       ? selectedCommanderId
       : battle.defaultCommanderId
+
+  const preview = !battle.resolved
+    ? previewDecisiveBattle(game, battle, {
+        commanderId: effectiveCommanderId,
+        tactic,
+        eunuchSupervised,
+      })
+    : null
+
+  const mingSharePct = preview
+    ? Math.max(
+        12,
+        Math.min(
+          88,
+          Math.round(
+            (preview.mingPower / Math.max(1, preview.mingPower + preview.enemyPower)) * 100,
+          ),
+        ),
+      )
+    : 50
 
   const handleLaunch = () => {
     commitActiveBattle({
@@ -75,6 +104,76 @@ export function BattleModal() {
 
           {!battle.resolved ? (
             <div className="battle-planning-stack">
+              {preview && (
+                <section
+                  id="battle-preview-sandbox"
+                  className={`battle-preview-sandbox tier-${preview.expectedTier}`}
+                  aria-label="战前兵力推演沙盘"
+                >
+                  <div className="battle-preview-head">
+                    <div className="battle-preview-title-group">
+                      <span className="battle-preview-title">
+                        <Crosshair size={14} />
+                        战前兵力推演
+                      </span>
+                      <span className="battle-preview-scores">
+                        明军预估 <strong className="battle-score-ming">{preview.mingPower}</strong>
+                        <span className="battle-score-vs">vs</span>
+                        敌军 <strong className="battle-score-enemy">{preview.enemyPower}</strong>
+                        <span
+                          className={`battle-preview-margin ${
+                            preview.margin > 0
+                              ? 'tone-positive'
+                              : preview.margin < 0
+                                ? 'tone-negative'
+                                : 'tone-neutral'
+                          }`}
+                        >
+                          ({preview.margin >= 0 ? `+${preview.margin}` : preview.margin})
+                        </span>
+                      </span>
+                    </div>
+                    <span className={`battle-tier-badge tier-${preview.expectedTier}`}>
+                      {preview.expectedLabel}
+                    </span>
+                  </div>
+
+                  <div
+                    className="battle-compare-bar"
+                    role="img"
+                    aria-label={`明军预估战力 ${preview.mingPower} 对比 敌军战力 ${preview.enemyPower}`}
+                  >
+                    <div className="battle-compare-ming" style={{ width: `${mingSharePct}%` }} />
+                    <div
+                      className="battle-compare-enemy"
+                      style={{ width: `${100 - mingSharePct}%` }}
+                    />
+                  </div>
+
+                  <div className="battle-breakdown-chips">
+                    {preview.items.map((item) => (
+                      <span key={item.label} className={`battle-breakdown-chip tone-${item.tone}`}>
+                        <span className="battle-chip-label">{item.label}</span>
+                        <strong className="battle-chip-value">
+                          {item.value > 0 ? `+${item.value}` : item.value}
+                        </strong>
+                      </span>
+                    ))}
+                  </div>
+
+                  {preview.warnings.length > 0 && (
+                    <div className="battle-preview-warnings" role="alert">
+                      {preview.warnings.map((warn, idx) => (
+                        <div key={idx} className="battle-preview-warning-line">
+                          <AlertTriangle size={12} />
+                          <span>{warn}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
               {/* Step 1: Select Commander */}
               <section className="battle-step-block">
                 <div className="section-subhead">

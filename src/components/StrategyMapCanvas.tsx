@@ -1,12 +1,28 @@
-import { Flame, Layers, LocateFixed, Shield, Swords, ZoomIn, ZoomOut } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Flame, Layers, LocateFixed, Navigation, Shield, Swords, ZoomIn, ZoomOut } from 'lucide-react'
+import { Fragment, useRef, useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
-import type { ArmyId, RebelNodeId, RegionId } from '../engine/types'
-import { REBEL_NODE_LABELS, REBEL_ROUTE_ORDER } from '../engine/warfare'
+import { BATTLE_TEMPLATES, type BattleTemplate } from '../engine/battles'
+import type { ArmyId, ArmyState, RebelNodeId, RegionId } from '../engine/types'
+import {
+  computeRegionGarrisonPower,
+  getStationedArmies,
+  REBEL_NODE_DESCRIPTIONS,
+  REBEL_NODE_LABELS,
+  REBEL_ROUTE_ORDER,
+  REGION_LABELS,
+} from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
 
 type MapLayerMode = 'politics' | 'disaster' | 'logistics' | 'warfare'
+
+type HoveredMapTarget =
+  | { kind: 'region'; id: RegionId }
+  | { kind: 'army'; id: ArmyId }
+  | { kind: 'rebel'; id: RebelNodeId }
+  | null
+
+type TacticalTone = 'stable' | 'strained' | 'critical' | 'gold'
 
 const MAP_LAYER_MODES: ReadonlyArray<{ id: MapLayerMode; label: string }> = [
   { id: 'politics', label: '政区掌控' },
@@ -42,15 +58,42 @@ const ARMY_OFFSETS: Record<ArmyId, { dx: number; dy: number }> = {
   militia: { dx: -6.5, dy: 5.5 },
 }
 
+function getSupplyStatusMeta(status: ArmyState['supplyStatus']): {
+  label: string
+  tone: TacticalTone
+} {
+  if (status === 'cut') {
+    return { label: '断绝', tone: 'critical' }
+  }
+  if (status === 'strained') {
+    return { label: '吃紧', tone: 'strained' }
+  }
+  return { label: '充足', tone: 'stable' }
+}
+
+function getHighGoodTone(value: number, goodThreshold = 65, warnThreshold = 38): TacticalTone {
+  if (value >= goodThreshold) return 'stable'
+  if (value >= warnThreshold) return 'strained'
+  return 'critical'
+}
+
+function getHighBadTone(value: number, critThreshold = 60, warnThreshold = 35): TacticalTone {
+  if (value >= critThreshold) return 'critical'
+  if (value >= warnThreshold) return 'strained'
+  return 'stable'
+}
+
 export function StrategyMapCanvas() {
   const game = useGameStore((s) => s.game)
   const selectedRegionId = useGameStore((s) => s.selectedRegionId)
   const selectRegion = useGameStore((s) => s.selectRegion)
+  const triggerDecisiveBattle = useGameStore((s) => s.triggerDecisiveBattle)
   const openWindow = useWindowStore((s) => s.openWindow)
 
   const [layerMode, setLayerMode] = useState<MapLayerMode>('politics')
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [hoveredTarget, setHoveredTarget] = useState<HoveredMapTarget>(null)
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   )
@@ -64,6 +107,20 @@ export function StrategyMapCanvas() {
   const currentRebelIdx = REBEL_ROUTE_ORDER.indexOf(game.rebelCampaign.currentNode)
   const regionIds = Object.keys(REGION_POINTS) as RegionId[]
   const armyIds = Object.keys(game.armies) as ArmyId[]
+  const allArmies = armyIds.map((id) => game.armies[id])
+
+  const resolvedBattleSet = new Set(game.resolvedBattleIds ?? [])
+  const availableBattlesByRegion: Partial<Record<RegionId, BattleTemplate[]>> = {}
+  if (!game.ending) {
+    for (const tpl of BATTLE_TEMPLATES) {
+      if (resolvedBattleSet.has(tpl.id)) continue
+      if (tpl.triggerCondition(game)) {
+        const list = availableBattlesByRegion[tpl.theater] ?? []
+        list.push(tpl)
+        availableBattlesByRegion[tpl.theater] = list
+      }
+    }
+  }
 
   const isWinterSnow = game.season === 'winter' || game.climateSeverity >= 4
   const isSevereDrought = game.season === 'summer' && game.regions.central.disaster >= 55
@@ -124,6 +181,276 @@ export function StrategyMapCanvas() {
     soundEngine.play('paper')
     selectRegion(regionId)
     openWindow('military')
+  }
+
+  const clearHoverIfMatch = (target: NonNullable<HoveredMapTarget>) => {
+    setHoveredTarget((cur) =>
+      cur && cur.kind === target.kind && cur.id === target.id ? null : cur,
+    )
+  }
+
+  const handleBattleBeaconClick = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    regionId: RegionId,
+    battle: BattleTemplate,
+  ) => {
+    e.stopPropagation()
+    setHoveredTarget(null)
+    if (game.actionPoints >= 1) {
+      triggerDecisiveBattle(battle.id)
+    } else {
+      handleSelectRegion(regionId)
+    }
+  }
+
+  const renderHoverCard = () => {
+    if (!hoveredTarget) return null
+
+    if (hoveredTarget.kind === 'region') {
+      const rId = hoveredTarget.id
+      const region = game.regions[rId]
+      const pt = REGION_POINTS[rId]
+      const stationedArmies = getStationedArmies(game, rId)
+      const garrisonPower = computeRegionGarrisonPower(game, rId)
+      const inboundArmies = allArmies.filter((a) => a.inTransitTo === rId)
+      const outboundArmies = allArmies.filter((a) => a.region === rId && Boolean(a.inTransitTo))
+      const regionBattles = availableBattlesByRegion[rId] ?? []
+      const statusBadge =
+        region.control < 38 || region.disaster >= 60
+          ? { label: '局势危急', tone: 'critical' as TacticalTone }
+          : region.control >= 65 && region.disaster < 45
+            ? { label: '防务稳固', tone: 'stable' as TacticalTone }
+            : { label: '边情吃紧', tone: 'strained' as TacticalTone }
+
+      return (
+        <aside
+          className="map-hover-card kind-region"
+          role="status"
+          aria-live="polite"
+          aria-label={`${region.name}战报`}
+        >
+          <div className="map-hover-header">
+            <div className="map-hover-title-group">
+              <span className="map-hover-kicker">大明战略区 · {pt.sub}</span>
+              <strong className="map-hover-title">{region.name}</strong>
+            </div>
+            <span className={`map-hover-pill tone-${statusBadge.tone}`}>{statusBadge.label}</span>
+          </div>
+
+          <div className="map-hover-metrics">
+            <div className="map-hover-metric">
+              <span className="map-hover-metric-label">朝廷掌控</span>
+              <strong className={`map-hover-metric-value tone-${getHighGoodTone(region.control)}`}>
+                {region.control}
+              </strong>
+            </div>
+            <div className="map-hover-metric">
+              <span className="map-hover-metric-label">灾荒烈度</span>
+              <strong className={`map-hover-metric-value tone-${getHighBadTone(region.disaster)}`}>
+                {region.disaster}
+              </strong>
+            </div>
+            <div className="map-hover-metric">
+              <span className="map-hover-metric-label">秋赋基准</span>
+              <strong className="map-hover-metric-value tone-gold">{region.taxBase} 万</strong>
+            </div>
+          </div>
+
+          <div className="map-hover-section">
+            <div className="map-hover-row">
+              <span>有效驻防战力</span>
+              <strong className={`tone-${getHighGoodTone(garrisonPower, 45, 22)}`}>
+                {garrisonPower}
+              </strong>
+            </div>
+            <div className="map-hover-armies">
+              {stationedArmies.length > 0 ? (
+                stationedArmies.map((army) => (
+                  <span
+                    key={army.id}
+                    className={`map-hover-chip ${army.arrearsMonths >= 6 ? 'tone-critical' : 'tone-gold'}`}
+                  >
+                    <Shield size={10} />
+                    {army.shortName} · 战力 {army.strength}
+                  </span>
+                ))
+              ) : (
+                <span className="map-hover-chip tone-critical">无主力驻防（防务空虚）</span>
+              )}
+            </div>
+
+            {inboundArmies.length > 0 && (
+              <div className="map-hover-inbound">
+                <Navigation size={11} />
+                <span>
+                  在途援军：
+                  {inboundArmies
+                    .map(
+                      (a) =>
+                        `${a.shortName}（自${REGION_LABELS[a.region]}，余 ${a.transitTurnsLeft ?? 1} 季抵）`,
+                    )
+                    .join('、')}
+                </span>
+              </div>
+            )}
+
+            {outboundArmies.length > 0 && (
+              <div className="map-hover-outbound">
+                <span>
+                  调离在途：
+                  {outboundArmies
+                    .map((a) => `${a.shortName} → ${REGION_LABELS[a.inTransitTo ?? rId]}`)
+                    .join('、')}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {regionBattles.length > 0 ? (
+            <div className="map-hover-battle-alert">
+              <div className="map-hover-battle-title">
+                <Swords size={12} />
+                <span>可发起决战：{regionBattles.map((b) => b.title).join(' / ')}</span>
+              </div>
+              <div className="map-hover-battle-sub">
+                {game.actionPoints >= 1
+                  ? '点击城标上方烽火徽标即可消耗 1 政令点御前点将开战'
+                  : '本季政令点不足，点击烽火徽标或城标进入兵部筹备'}
+              </div>
+            </div>
+          ) : (
+            <div className="map-hover-footer">当前无待决史实会战 · 点击城标打开兵部军机</div>
+          )}
+        </aside>
+      )
+    }
+
+    if (hoveredTarget.kind === 'army') {
+      const army = game.armies[hoveredTarget.id]
+      const supply = getSupplyStatusMeta(army.supplyStatus)
+      const inTransit = Boolean(army.inTransitTo)
+
+      return (
+        <aside
+          className="map-hover-card kind-army"
+          role="status"
+          aria-live="polite"
+          aria-label={`${army.name}军情战报`}
+        >
+          <div className="map-hover-header">
+            <div className="map-hover-title-group">
+              <span className="map-hover-kicker">
+                {inTransit ? '大明兵团 · 跨区驰援在途' : '大明主力兵团'}
+              </span>
+              <strong className="map-hover-title">{army.name}</strong>
+            </div>
+            <span className={`map-hover-pill tone-${supply.tone}`}>补给{supply.label}</span>
+          </div>
+
+          <div className="map-hover-section">
+            <div className="map-hover-row">
+              <span>{inTransit ? '调防航向' : '当前驻地'}</span>
+              <strong className={inTransit ? 'tone-gold' : undefined}>
+                {inTransit && army.inTransitTo
+                  ? `${REGION_LABELS[army.region]} → ${REGION_LABELS[army.inTransitTo]}（余 ${army.transitTurnsLeft ?? 1} 季）`
+                  : REGION_LABELS[army.region]}
+              </strong>
+            </div>
+          </div>
+
+          <div className="map-hover-metrics">
+            <div className="map-hover-metric">
+              <span className="map-hover-metric-label">整编战力</span>
+              <strong className={`map-hover-metric-value tone-${getHighGoodTone(army.strength)}`}>
+                {army.strength}
+              </strong>
+            </div>
+            <div className="map-hover-metric">
+              <span className="map-hover-metric-label">三军士气</span>
+              <strong className={`map-hover-metric-value tone-${getHighGoodTone(army.morale)}`}>
+                {army.morale}
+              </strong>
+            </div>
+            <div className="map-hover-metric">
+              <span className="map-hover-metric-label">效忠度</span>
+              <strong className={`map-hover-metric-value tone-${getHighGoodTone(army.loyalty)}`}>
+                {army.loyalty}
+              </strong>
+            </div>
+          </div>
+
+          <div className="map-hover-section">
+            <div className="map-hover-row">
+              <span>欠饷月数</span>
+              <strong className={`tone-${getHighBadTone(army.arrearsMonths, 6, 4)}`}>
+                {army.arrearsMonths} 个月
+                {army.arrearsMonths >= 6 ? '（哗变高危）' : army.arrearsMonths === 0 ? '（饷银足额）' : ''}
+              </strong>
+            </div>
+            <div className="map-hover-row">
+              <span>季饷开销</span>
+              <strong className="tone-gold">{army.quarterlyCost} 万两 / 季</strong>
+            </div>
+          </div>
+
+          <div className="map-hover-footer">点击军团旗帜进入兵部军机（补饷 · 整训 · 调防）</div>
+        </aside>
+      )
+    }
+
+    const nodeId = hoveredTarget.id
+    const nodeIdx = REBEL_ROUTE_ORDER.indexOf(nodeId)
+    const campaign = game.rebelCampaign
+    const isCurrent = campaign.currentNode === nodeId
+    const isFallen = campaign.nodesFallen.includes(nodeId)
+    const statusLabel = isCurrent
+      ? `当前主锋 · 进度 ${campaign.nodeProgress}%`
+      : isFallen
+        ? '已陷落'
+        : '尚未波及'
+    const statusTone: TacticalTone = isCurrent || isFallen ? 'critical' : 'stable'
+
+    return (
+      <aside
+        className="map-hover-card kind-rebel"
+        role="status"
+        aria-live="polite"
+        aria-label={`${REBEL_NODE_LABELS[nodeId]}流寇军情`}
+      >
+        <div className="map-hover-header">
+          <div className="map-hover-title-group">
+            <span className="map-hover-kicker">
+              流寇推进路线 · 第 {nodeIdx + 1}/{REBEL_ROUTE_ORDER.length} 隘口
+            </span>
+            <strong className="map-hover-title">{REBEL_NODE_LABELS[nodeId]}</strong>
+          </div>
+          <span className={`map-hover-pill tone-${statusTone}`}>{statusLabel}</span>
+        </div>
+
+        {isCurrent && (
+          <div className="map-hover-progress">
+            <div className="map-hover-progress-meta">
+              <span>攻陷推进进度</span>
+              <strong className="tone-critical">
+                {campaign.nodeProgress}% · 贼势动量 {campaign.momentum}
+              </strong>
+            </div>
+            <div className="map-hover-progress-track">
+              <div
+                className="map-hover-progress-fill"
+                style={{ width: `${Math.max(4, Math.min(100, campaign.nodeProgress))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <p className="map-hover-desc">{REBEL_NODE_DESCRIPTIONS[nodeId]}</p>
+
+        <div className="map-hover-footer">
+          点击节点查看{nodeId === 'beijing_gate' ? '京畿' : '陕豫中原'}战区防务与剿寇部署
+        </div>
+      </aside>
+    )
   }
 
   return (
@@ -408,12 +735,46 @@ export function StrategyMapCanvas() {
           })}
         </svg>
 
-        {/* Interactive Sculpted City Banners on the Map */}
+        {/* Interactive Sculpted City Banners, Rebel Hotspots & Army Tokens on the Map */}
         <div className="map-pins-layer">
+          {/* Lightweight Rebel Route Node Hover/Focus Hotspots (rendered beneath city pins) */}
+          {REBEL_ROUTE_ORDER.map((nodeId) => {
+            const pt = REBEL_POINTS[nodeId]
+            const isFallen = game.rebelCampaign.nodesFallen.includes(nodeId)
+            const isCurrent = game.rebelCampaign.currentNode === nodeId
+            const isHovered = hoveredTarget?.kind === 'rebel' && hoveredTarget.id === nodeId
+            const targetRegion: RegionId = nodeId === 'beijing_gate' ? 'jingji' : 'central'
+            const statusText = isCurrent
+              ? `当前主锋进度 ${game.rebelCampaign.nodeProgress}%`
+              : isFallen
+                ? '已陷落'
+                : '尚未波及'
+
+            return (
+              <button
+                key={`rebel-hit-${nodeId}`}
+                id={`map-rebel-${nodeId}`}
+                type="button"
+                className={`map-rebel-hotspot ${isCurrent ? 'current' : ''} ${isFallen ? 'fallen' : ''} ${isHovered ? 'hovered' : ''}`}
+                style={{ left: `${(pt.x / 1600) * 100}%`, top: `${(pt.y / 900) * 100}%` }}
+                aria-label={`流寇路线节点：${REBEL_NODE_LABELS[nodeId]}（${statusText}）`}
+                onClick={() => handleSelectRegion(targetRegion)}
+                onMouseEnter={() => setHoveredTarget({ kind: 'rebel', id: nodeId })}
+                onMouseLeave={() => clearHoverIfMatch({ kind: 'rebel', id: nodeId })}
+                onFocus={() => setHoveredTarget({ kind: 'rebel', id: nodeId })}
+                onBlur={() => clearHoverIfMatch({ kind: 'rebel', id: nodeId })}
+              >
+                <span className="map-rebel-hotspot-ring" aria-hidden="true" />
+              </button>
+            )
+          })}
+
           {regionIds.map((rId) => {
             const pt = REGION_POINTS[rId]
             const r = game.regions[rId]
             const isSelected = selectedRegionId === rId
+            const regionBattles = availableBattlesByRegion[rId] ?? []
+            const primaryBattle = regionBattles[0] ?? null
             const primaryNum =
               layerMode === 'disaster'
                 ? r.disaster
@@ -434,36 +795,66 @@ export function StrategyMapCanvas() {
                     : 'critical'
 
             return (
-              <button
-                key={rId}
-                id={`map-node-${rId}`}
-                type="button"
-                className={`map-city-pin tone-${statusTone} ${isSelected ? 'selected' : ''}`}
-                style={{ left: `${pt.xPct}%`, top: `${pt.yPct}%` }}
-                onClick={() => handleSelectRegion(rId)}
-                title={`${r.name} · 掌控 ${r.control} · 灾情 ${r.disaster} · 秋赋 ${r.taxBase} 万 · 点击打开兵部军机窗口`}
-              >
-                <div className="map-city-crest">
-                  <span className="map-city-ctrl">{primaryNum}</span>
-                </div>
-                <div className="map-city-info">
-                  <div className="map-city-name">{pt.title}</div>
-                  <div className="map-city-sub">
-                    <span>
-                      {layerMode === 'logistics'
-                        ? `秋赋 ${r.taxBase}万`
-                        : layerMode === 'disaster'
-                          ? `灾情 ${r.disaster}`
-                          : pt.sub}
-                    </span>
-                    {r.disaster >= 45 && layerMode !== 'disaster' && (
-                      <span className="map-city-fire">
-                        <Flame size={10} /> 灾{r.disaster}
-                      </span>
-                    )}
+              <Fragment key={rId}>
+                <button
+                  id={`map-node-${rId}`}
+                  type="button"
+                  className={`map-city-pin tone-${statusTone} ${isSelected ? 'selected' : ''} ${primaryBattle ? 'has-battle' : ''}`}
+                  style={{ left: `${pt.xPct}%`, top: `${pt.yPct}%` }}
+                  onClick={() => handleSelectRegion(rId)}
+                  onMouseEnter={() => setHoveredTarget({ kind: 'region', id: rId })}
+                  onMouseLeave={() => clearHoverIfMatch({ kind: 'region', id: rId })}
+                  onFocus={() => setHoveredTarget({ kind: 'region', id: rId })}
+                  onBlur={() => clearHoverIfMatch({ kind: 'region', id: rId })}
+                  title={`${r.name} · 掌控 ${r.control} · 灾情 ${r.disaster} · 秋赋 ${r.taxBase} 万 · 点击打开兵部军机窗口`}
+                >
+                  <div className="map-city-crest">
+                    <span className="map-city-ctrl">{primaryNum}</span>
                   </div>
-                </div>
-              </button>
+                  <div className="map-city-info">
+                    <div className="map-city-name">{pt.title}</div>
+                    <div className="map-city-sub">
+                      <span>
+                        {layerMode === 'logistics'
+                          ? `秋赋 ${r.taxBase}万`
+                          : layerMode === 'disaster'
+                            ? `灾情 ${r.disaster}`
+                            : pt.sub}
+                      </span>
+                      {r.disaster >= 45 && layerMode !== 'disaster' && (
+                        <span className="map-city-fire">
+                          <Flame size={10} /> 灾{r.disaster}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+
+                {primaryBattle && (
+                  <button
+                    id={`map-battle-beacon-${rId}`}
+                    type="button"
+                    className={`map-battle-beacon ${game.actionPoints < 1 ? 'low-ap' : ''}`}
+                    style={{ left: `${pt.xPct}%`, top: `${pt.yPct}%` }}
+                    onClick={(e) => handleBattleBeaconClick(e, rId, primaryBattle)}
+                    onMouseEnter={() => setHoveredTarget({ kind: 'region', id: rId })}
+                    onMouseLeave={() => clearHoverIfMatch({ kind: 'region', id: rId })}
+                    onFocus={() => setHoveredTarget({ kind: 'region', id: rId })}
+                    onBlur={() => clearHoverIfMatch({ kind: 'region', id: rId })}
+                    title={
+                      game.actionPoints >= 1
+                        ? `可发起史实决战：${primaryBattle.title} · 点击消耗 1 政令点直接点将开战`
+                        : `${primaryBattle.title} · 政令点不足，点击前往兵部军机查看战区`
+                    }
+                  >
+                    <span className="map-battle-beacon-pulse" aria-hidden="true" />
+                    <span className="map-battle-beacon-label">⚔ 决战：{primaryBattle.title}</span>
+                    {regionBattles.length > 1 && (
+                      <span className="map-battle-beacon-extra">+{regionBattles.length - 1}</span>
+                    )}
+                  </button>
+                )}
+              </Fragment>
             )
           })}
 
@@ -485,6 +876,10 @@ export function StrategyMapCanvas() {
                 className={`map-army-token ${inTransit ? 'in-transit' : ''} ${army.arrearsMonths >= 6 ? 'arrears-danger' : ''}`}
                 style={{ left: `${leftPct}%`, top: `${topPct}%` }}
                 onClick={() => handleSelectRegion(army.inTransitTo ?? army.region)}
+                onMouseEnter={() => setHoveredTarget({ kind: 'army', id: aId })}
+                onMouseLeave={() => clearHoverIfMatch({ kind: 'army', id: aId })}
+                onFocus={() => setHoveredTarget({ kind: 'army', id: aId })}
+                onBlur={() => clearHoverIfMatch({ kind: 'army', id: aId })}
                 title={`${army.name} · 战力 ${army.strength} · 欠饷 ${army.arrearsMonths} 月`}
               >
                 {inTransit ? <Swords size={12} /> : <Shield size={12} />}
@@ -498,6 +893,9 @@ export function StrategyMapCanvas() {
           })}
         </div>
       </div>
+
+      {/* Floating Tactical Hover Report Card (Fixed to Map Viewport, Unaffected by Zoom/Pan) */}
+      {renderHoverCard()}
 
       {/* Floating Strategic Threat Legend in Top-Right Map Corner */}
       <div className="map-threat-legend">

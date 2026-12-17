@@ -4,6 +4,7 @@ import type {
   ActiveAudience,
   AIConfig,
   ArmyId,
+  AudienceBreakthroughDecree,
   AudienceMessage,
   FactionId,
   GameState,
@@ -200,8 +201,23 @@ function evolveMinisterStance(
   return { label, pressure: nextPressure, side }
 }
 
+export type AudienceDecreeValidity = 'valid' | 'overreach_fiscal' | 'absurd_magic'
+
 const AUDIENCE_MAGIC_CHEAT_PATTERN =
   /(一亿|十亿|千万两|无限银|无限钱|凭空变|核弹|原子弹|机关枪|加特林|坦克|飞机|导弹|航母|火箭炮|手枪|步枪|ak47|天雷劈死|原地暴毙|皇太极死|李自成死|作弊|开挂|外挂|修改器)/i
+
+const AUDIENCE_FISCAL_SPEND_PATTERN =
+  /(大额拨银|大举拨银|大肆拨银|拨银|拨款|拨饷|发饷|补饷|加饷|发银|赏银|赐银|重赏|厚赏|大赏|犒赏|赏赐|大举赈|赈济|赈灾|大兴土木|拨付|拨给|数十万两|百万两|五十万两|十万两)/
+
+const AUDIENCE_FISCAL_COLLECT_OR_CUT_PATTERN =
+  /(停拨|不拨|停发|不发|核减|削减|减半|追缴|追赃|抄家|籍没|捐银|捐饷|募捐|征税)/
+
+const BREAKTHROUGH_PRIORITY: Record<AudienceBreakthroughDecree['kind'], number> = {
+  confess_seize: 0,
+  yield_reform: 1,
+  forced_donation: 2,
+  sworn_loyalty: 3,
+}
 
 function collectAudienceFocusIds(state: GameState, audience: ActiveAudience): string[] {
   const focus = new Set<string>(audience.participantIds)
@@ -227,6 +243,158 @@ function getActiveTroubledReforms(state: GameState): ReformState[] {
   return (Object.values(state.reforms) as ReformState[])
     .filter((r) => r.status === 'pushing' || r.status === 'stalled')
     .sort((a, b) => b.resistance - a.resistance)
+}
+
+export function computeAudienceBreakthroughs(
+  state: GameState,
+  audience: ActiveAudience,
+): AudienceBreakthroughDecree[] {
+  const stances = audience.ministerStances
+  if (!stances) return []
+
+  const troubledReforms = getActiveTroubledReforms(state)
+  const seenMinisterIds = new Set<string>()
+  const candidates: Array<{
+    decree: AudienceBreakthroughDecree
+    pressure: number
+    dedupeKey: string
+  }> = []
+
+  for (const id of audience.participantIds) {
+    if (seenMinisterIds.has(id)) continue
+    seenMinisterIds.add(id)
+
+    const stance = stances[id]
+    if (!stance || stance.pressure < 75) continue
+
+    const m = state.ministers[id]
+    if (!m || (m.status !== 'active' && m.status !== 'idle')) continue
+
+    const perMinister: Array<{
+      decree: AudienceBreakthroughDecree
+      pressure: number
+      dedupeKey: string
+    }> = []
+
+    const hasExposedFlag = Boolean(state.flags[`saboteur_exposed_${m.id}`])
+    if (m.integrity < 55 || hasExposedFlag) {
+      perMinister.push({
+        pressure: stance.pressure,
+        dedupeKey: `confess_seize:${m.id}`,
+        decree: {
+          id: `brk_confess_seize_${m.id}`,
+          ministerId: m.id,
+          ministerName: m.name,
+          kind: 'confess_seize',
+          label: `御前逼供画押 · 铁证抄没${m.name}`,
+          description: hasExposedFlag
+            ? `${m.name}已有铁证在案又于殿前承压破防（${stance.pressure}%），当即抄没家产入内帑（追赃 +25%、寒心仅 +4、威望 +3）。`
+            : `趁${m.name}承压破防（${stance.pressure}%）当殿逼供画押，凭铁证抄没家产入内帑（追赃 +25%、寒心仅 +4、威望 +3）。`,
+          actions: [
+            { type: 'SET_FLAG', flag: `saboteur_exposed_${m.id}`, value: true },
+            { type: 'DISCIPLINE_MINISTER', ministerId: m.id, measure: 'confiscate' },
+          ],
+          outcomeText: `天威骤降，${m.name}在御前高压逼问下额汗如浆、语无伦次，终于伏地画押招认贪墨实情！陛下当即凭铁证敕令厂卫抄没其府邸并拿问下狱，满朝见罪证确凿无敢置喙。`,
+        },
+      })
+    }
+
+    const opposedReform = troubledReforms.find((r) => r.opposingFaction === m.faction)
+    if (opposedReform) {
+      perMinister.push({
+        pressure: stance.pressure,
+        dedupeKey: `yield_reform:${opposedReform.id}`,
+        decree: {
+          id: `brk_yield_reform_${m.id}_${opposedReform.id}`,
+          ministerId: m.id,
+          ministerName: m.name,
+          kind: 'yield_reform',
+          label: `迫${m.name}撤回异议 · 顺推「${opposedReform.shortName}」`,
+          description: `${m.name}（${FACTION_LABELS[m.faction]}）在殿前气势尽挫（承压 ${stance.pressure}%），迫其撤回异议护航新政，顺推「${opposedReform.shortName}」并化减阻力。`,
+          actions: [
+            { type: 'ADVANCE_REFORM', reform: opposedReform.id, stance: 'push', tier: 'small' },
+            {
+              type: 'ADVANCE_REFORM',
+              reform: opposedReform.id,
+              stance: 'compromise',
+              tier: 'tiny',
+            },
+          ],
+          outcomeText: `见圣意已决、威压难挡，${m.name}只得叩首改口，当庭撤回对「${opposedReform.shortName}」之异议！${FACTION_LABELS[m.faction]}一时噤声，新政进度顺势前推、阻力大松。`,
+        },
+      })
+    }
+
+    if (m.faction === 'nobles' || m.integrity < 65) {
+      perMinister.push({
+        pressure: stance.pressure,
+        dedupeKey: `forced_donation:${m.id}`,
+        decree: {
+          id: `brk_forced_donation_${m.id}`,
+          ministerId: m.id,
+          ministerName: m.name,
+          kind: 'forced_donation',
+          label: `趁势勒令${m.name}捐银助饷`,
+          description: `趁${m.name}心虚露怯（承压 ${stance.pressure}%），免其下狱而迫令认捐银两入太仓（太仓收银小额、威望 +3、${FACTION_LABELS[m.faction]}满意微降）。`,
+          actions: [
+            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
+            {
+              type: 'FACTION_SHIFT',
+              faction: m.faction,
+              stat: 'satisfaction',
+              sign: -1,
+              tier: 'tiny',
+            },
+          ],
+          outcomeText: `${m.name}被御前天威震得面色发白，深恐祸及身家，只得咬牙伏地认捐家财助饷！户部随即领旨点收银两归入太仓，诸臣见圣上恩威并用莫敢敷衍。`,
+        },
+      })
+    }
+
+    if (m.integrity >= 78 && m.loyalty >= 68) {
+      perMinister.push({
+        pressure: stance.pressure,
+        dedupeKey: `sworn_loyalty:${m.id}`,
+        decree: {
+          id: `brk_sworn_loyalty_${m.id}`,
+          ministerId: m.id,
+          ministerName: m.name,
+          kind: 'sworn_loyalty',
+          label: `直臣见诚 · 赐御墨抚慰${m.name}`,
+          description: `${m.name}虽受御前重压（${stance.pressure}%）仍不改清正赤诚，趁势赐御墨嘉奖抚慰（忠心 +14、朝野寒心 -5、威望 +3）。`,
+          actions: [
+            { type: 'DISCIPLINE_MINISTER', ministerId: m.id, measure: 'praise' },
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
+          ],
+          outcomeText: `${m.name}顶着雷霆重压仍沥胆直言、毫无私心，陛下霁颜动容，亲赐御墨嘉奖抚慰！${m.name}叩首泣谢誓死效忠，满殿文武寒意稍解。`,
+        },
+      })
+    }
+
+    // Cap per minister to the 2 most representative breakthroughs to avoid clutter
+    perMinister.sort(
+      (a, b) => BREAKTHROUGH_PRIORITY[a.decree.kind] - BREAKTHROUGH_PRIORITY[b.decree.kind],
+    )
+    candidates.push(...perMinister.slice(0, 2))
+  }
+
+  candidates.sort((a, b) => {
+    const prioDiff = BREAKTHROUGH_PRIORITY[a.decree.kind] - BREAKTHROUGH_PRIORITY[b.decree.kind]
+    if (prioDiff !== 0) return prioDiff
+    return b.pressure - a.pressure
+  })
+
+  const deduped: AudienceBreakthroughDecree[] = []
+  const seenKeys = new Set<string>()
+  for (const item of candidates) {
+    if (seenKeys.has(item.dedupeKey)) continue
+    seenKeys.add(item.dedupeKey)
+    deduped.push(item.decree)
+    if (deduped.length >= 3) break
+  }
+
+  return deduped
 }
 
 function formatParticipants(state: GameState, participantIds: string[]): string {
@@ -638,6 +806,7 @@ function buildOfflineAudienceDecree(
   audience: ActiveAudience,
   finalDecreeText: string,
 ): {
+  validity: AudienceDecreeValidity
   outcomeSummary: string
   actions: WhitelistedAction[]
   chronicleNote: string
@@ -647,6 +816,7 @@ function buildOfflineAudienceDecree(
 
   if (AUDIENCE_MAGIC_CHEAT_PATTERN.test(txt)) {
     return {
+      validity: 'absurd_magic',
       outcomeSummary:
         '乾清宫一时死寂，诸臣面面相觑，半晌方战战兢兢齐声叩首：“陛下此谕惊世骇俗，非臣等凡胎所能奉行！太仓如洗，神兵天银无处可寻，伏乞陛下保重龙体、另颁可行方略！”',
       actions: [
@@ -657,6 +827,12 @@ function buildOfflineAudienceDecree(
       usedAI: false,
     }
   }
+
+  const totalTreasury = state.fiscal.taicang + state.fiscal.neitang
+  const isFiscalOverreach =
+    totalTreasury < 25 &&
+    AUDIENCE_FISCAL_SPEND_PATTERN.test(txt) &&
+    !AUDIENCE_FISCAL_COLLECT_OR_CUT_PATTERN.test(txt)
 
   const relationships = analyzeParticipantRelationships(state, audience.participantIds)
   const { participants, rivalPairs, allyPairs } = relationships
@@ -787,7 +963,25 @@ function buildOfflineAudienceDecree(
     reactionNotes.push('漕运总督火速领旨疏浚运道、增兵护卫粮船。')
   }
 
+  if (isFiscalOverreach && parsedActions.length === 0) {
+    return {
+      validity: 'overreach_fiscal',
+      outcomeSummary: `户部尚书捧着空荡荡的库册伏地痛哭：“陛下明鉴！如今太仓仅余 ${Math.round(state.fiscal.taicang)} 万两、内帑亦不过 ${Math.round(state.fiscal.neitang)} 万两，两库合计不足二十五万两，实乃巧妇难为无米之炊，臣万死亦凑不出此番大额拨赏！”满殿重臣默然叹息。`,
+      actions: [
+        { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -3 },
+        { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' },
+      ],
+      chronicleNote: `乾清宫廷议「${audience.topic.slice(0, 14)}」，帝欲大额拨赏，然两库空虚莫能行。`,
+      usedAI: false,
+    }
+  }
+
   if (parsedActions.length > 0) {
+    if (isFiscalOverreach) {
+      reactionNotes.push(
+        `户部叩首泣告：太仓与内帑合计仅余 ${Math.round(totalTreasury)} 万两，巧妇难为无米之炊，大额拨赏实难足额兑现。`,
+      )
+    }
     const courtTail =
       allyPairs.length > 0
         ? `退班之际，${allyPairs[0].a.name}与${allyPairs[0].b.name}交换了一个讳莫如深的眼神。`
@@ -795,6 +989,7 @@ function buildOfflineAudienceDecree(
           ? `满殿重臣犹记${topMemory.dateLabel}旧事，领旨退班时步履格外沉重。`
           : '诸臣齐声山呼领旨，各自怀着心事退出乾清宫。'
     return {
+      validity: isFiscalOverreach ? 'overreach_fiscal' : 'valid',
       outcomeSummary: `${reactionNotes.join(' ')} ${courtTail}`,
       actions: parsedActions.slice(0, 6),
       chronicleNote: `乾清宫廷议「${audience.topic.slice(0, 14)}」，帝亲断「${txt.slice(0, 22)}」。`,
@@ -820,6 +1015,7 @@ function buildOfflineAudienceDecree(
         : ''
 
   return {
+    validity: 'valid',
     outcomeSummary: `${baseOutcome}${memoryPostscript}`,
     actions: matchedPreset?.actions ?? [{ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 }],
     chronicleNote: `乾清宫廷议「${audience.topic.slice(0, 14)}」，帝亲断施行。`,
@@ -1255,6 +1451,7 @@ export async function concludeAudienceByDecree(
   audience: ActiveAudience,
   finalDecreeText: string,
 ): Promise<{
+  validity: AudienceDecreeValidity
   outcomeSummary: string
   actions: WhitelistedAction[]
   chronicleNote: string
@@ -1322,6 +1519,7 @@ ${transcript}
     )
     const parsed = AudienceDecreeSchema.parse(extractJsonObject(raw))
     return {
+      validity: parsed.validity,
       outcomeSummary: parsed.outcomeSummary,
       actions: parsed.actions,
       chronicleNote: parsed.chronicleNote,

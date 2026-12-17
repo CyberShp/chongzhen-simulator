@@ -1,8 +1,12 @@
-import { clamp, formatImperialDate } from './dateUtils'
+import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
 import type {
   ActionTier,
   GameState,
   MemoryRecord,
+  Minister,
+  OfficeId,
+  ReformCrisis,
+  ReformCrisisMode,
   ReformId,
   ReformState,
 } from './types'
@@ -23,6 +27,17 @@ export const REFORM_LABELS: Record<ReformId, string> = {
   jingying_overhaul: '整顿京师三大营',
 }
 
+export interface ReformSponsorInfo {
+  officeId: OfficeId
+  officeLabel: string
+  ministerId: string | null
+  ministerName: string
+  speedMultiplier: number // e.g. 0.80 ~ 1.28
+  resistanceDelta: number // e.g. -5 ~ +5 per push/quarter
+  bonusLabel: string
+  tone: 'positive' | 'neutral' | 'negative'
+}
+
 const PROGRESS_BY_TIER: Record<ActionTier, number> = {
   tiny: 10,
   small: 16,
@@ -34,7 +49,7 @@ const RESISTANCE_BY_TIER: Record<ActionTier, number> = {
   tiny: 8,
   small: 14,
   medium: 22,
-  large: 30,
+  large: 33,
 }
 
 const SILVER_COST_BY_TIER: Record<ActionTier, number> = {
@@ -42,6 +57,321 @@ const SILVER_COST_BY_TIER: Record<ActionTier, number> = {
   small: 8,
   medium: 14,
   large: 22,
+}
+
+const MARITIME_SPECIALISTS = ['zheng_zhilong', 'xu_guangqi', 'song_yingxing', 'bi_ziyan'] as const
+const WESTERN_SPECIALISTS = ['xu_guangqi', 'song_yingxing'] as const
+const COMMERCIAL_SPECIALISTS = new Set<string>(['bi_ziyan', 'ni_yuanlu'])
+const COMMERCIAL_DRAGS = new Set<string>(['qian_qianyi', 'zhou_kui'])
+const WESTERN_CONSERVATIVES = new Set<string>(['liu_zongzhou', 'qian_qianyi'])
+const JINGYING_SPECIALISTS = new Set<string>([
+  'li_guozhen',
+  'lu_xiangsheng',
+  'sun_chuanting',
+  'yuan_chonghuan',
+  'sun_chengzong',
+])
+const JINGYING_DRAGS = new Set<string>(['zhu_chunchen', 'gao_qiqian', 'cui_chengxiu'])
+
+const REFORM_CRISIS_TEMPLATES: Record<ReformId, { title: string; summary: string }> = {
+  commercial_tax: {
+    title: '苏松罢市风潮',
+    summary: '苏松缙绅暗唆商贾闭门罢市、围殴清丈书吏，江南税课受阻，亟待圣裁破局。',
+  },
+  maritime_trade: {
+    title: '言官联名死谏',
+    summary: '科道言官伏阙联名死谏，斥开海“坏祖宗海禁、勾连海盗”，沿海有司借机观望停办。',
+  },
+  clan_stipend_cut: {
+    title: '诸藩宗室哭庙',
+    summary: '诸藩亲王遣使诣太庙泣诉祖制，勋贵称病不朝以相逼迫，裁禄新政一时停顿。',
+  },
+  jingying_overhaul: {
+    title: '京营空饷藏册',
+    summary: '提督勋贵与监军太监联手藏匿兵籍空饷名册、暗煽营卒喧哗，三大营核查受阻。',
+  },
+  western_firearms: {
+    title: '工部断供铜铁',
+    summary: '守旧清流弹劾火器局糜费巨万，工部胥吏趁机克扣断供熟铁精铜，铸炮农政停摆。',
+  },
+}
+
+function isUsableOfficeMinister(minister: Minister | undefined): minister is Minister {
+  return Boolean(minister && (minister.status === 'active' || minister.status === 'idle'))
+}
+
+function getOfficeMinister(state: GameState, officeId: OfficeId): Minister | null {
+  const mid = state.offices?.[officeId]
+  if (!mid) return null
+  const minister = state.ministers?.[mid]
+  return isUsableOfficeMinister(minister) ? minister : null
+}
+
+function findActiveSpecialist(
+  state: GameState,
+  candidateIds: readonly string[],
+): { officeId: OfficeId; minister: Minister } | null {
+  const offices = state.offices
+  if (!offices) return null
+  const activeById = new Map<string, { officeId: OfficeId; minister: Minister }>()
+  for (const officeId of Object.keys(offices) as OfficeId[]) {
+    const minister = getOfficeMinister(state, officeId)
+    if (minister) {
+      activeById.set(minister.id, { officeId, minister })
+    }
+  }
+  for (const cid of candidateIds) {
+    const hit = activeById.get(cid)
+    if (hit) return hit
+  }
+  return null
+}
+
+function makeSponsorInfo(
+  officeId: OfficeId,
+  minister: Minister | null,
+  speedMultiplier: number,
+  resistanceDelta: number,
+  bonusLabel: string,
+  tone: ReformSponsorInfo['tone'],
+): ReformSponsorInfo {
+  return {
+    officeId,
+    officeLabel: OFFICE_LABELS[officeId],
+    ministerId: minister ? minister.id : null,
+    ministerName: minister ? minister.name : '悬缺',
+    speedMultiplier,
+    resistanceDelta,
+    bonusLabel,
+    tone,
+  }
+}
+
+export function evaluateReformSponsor(state: GameState, reformId: ReformId): ReformSponsorInfo {
+  switch (reformId) {
+    case 'maritime_trade': {
+      const specialist = findActiveSpecialist(state, MARITIME_SPECIALISTS)
+      if (specialist) {
+        return makeSponsorInfo(
+          specialist.officeId,
+          specialist.minister,
+          1.2,
+          -4,
+          '专才主理：加速 +20%、阻力 -4',
+          'positive',
+        )
+      }
+      const rev = getOfficeMinister(state, 'revenue')
+      if (!rev) {
+        return makeSponsorInfo('revenue', null, 0.85, 3, '户部悬缺：降速 -15%、阻力 +3', 'negative')
+      }
+      if (rev.faction === 'donglin' && rev.id !== 'ni_yuanlu') {
+        return makeSponsorInfo('revenue', rev, 0.86, 4, '清流掣肘：降速 -14%、阻力 +4', 'negative')
+      }
+      if (rev.ability >= 80 || rev.faction === 'pragmatists') {
+        return makeSponsorInfo('revenue', rev, 1.12, -2, '干臣协理：加速 +12%、阻力 -2', 'positive')
+      }
+      return makeSponsorInfo('revenue', rev, 1.0, 0, '循例承办：常规推进', 'neutral')
+    }
+
+    case 'commercial_tax': {
+      const rev = getOfficeMinister(state, 'revenue')
+      if (!rev) {
+        return makeSponsorInfo('revenue', null, 0.85, 3, '户部悬缺：降速 -15%、阻力 +3', 'negative')
+      }
+      if (COMMERCIAL_SPECIALISTS.has(rev.id)) {
+        return makeSponsorInfo('revenue', rev, 1.22, -4, '专才主理：加速 +22%、阻力 -4', 'positive')
+      }
+      if (COMMERCIAL_DRAGS.has(rev.id) || rev.faction === 'donglin') {
+        return makeSponsorInfo('revenue', rev, 0.82, 5, '既得利益掣肘：降速 -18%、阻力 +5', 'negative')
+      }
+      if (rev.ability >= 80 || rev.faction === 'pragmatists') {
+        return makeSponsorInfo('revenue', rev, 1.12, -2, '干臣理税：加速 +12%、阻力 -2', 'positive')
+      }
+      if (rev.ability < 60) {
+        return makeSponsorInfo('revenue', rev, 0.9, 2, '才力不足：降速 -10%、阻力 +2', 'negative')
+      }
+      return makeSponsorInfo('revenue', rev, 1.0, 0, '循例承办：常规推进', 'neutral')
+    }
+
+    case 'western_firearms': {
+      const specialist = findActiveSpecialist(state, WESTERN_SPECIALISTS)
+      if (specialist) {
+        return makeSponsorInfo(
+          specialist.officeId,
+          specialist.minister,
+          1.25,
+          -5,
+          '专才主理：加速 +25%、阻力 -5',
+          'positive',
+        )
+      }
+      const gs = getOfficeMinister(state, 'grand_secretary')
+      const war = getOfficeMinister(state, 'war')
+      if (gs && (gs.faction === 'pragmatists' || gs.ability >= 80)) {
+        return makeSponsorInfo(
+          'grand_secretary',
+          gs,
+          1.12,
+          -2,
+          '首辅协理：加速 +12%、阻力 -2',
+          'positive',
+        )
+      }
+      if (gs && WESTERN_CONSERVATIVES.has(gs.id)) {
+        return makeSponsorInfo(
+          'grand_secretary',
+          gs,
+          0.85,
+          4,
+          '守旧掣肘：降速 -15%、阻力 +4',
+          'negative',
+        )
+      }
+      if (war && (war.faction === 'pragmatists' || war.ability >= 80)) {
+        return makeSponsorInfo('war', war, 1.12, -2, '兵部协理：加速 +12%、阻力 -2', 'positive')
+      }
+      if (!gs) {
+        return makeSponsorInfo(
+          'grand_secretary',
+          null,
+          0.85,
+          3,
+          '首辅悬缺：降速 -15%、阻力 +3',
+          'negative',
+        )
+      }
+      return makeSponsorInfo('grand_secretary', gs, 1.0, 0, '循例承办：常规推进', 'neutral')
+    }
+
+    case 'clan_stipend_cut': {
+      const gs = getOfficeMinister(state, 'grand_secretary')
+      if (!gs) {
+        return makeSponsorInfo(
+          'grand_secretary',
+          null,
+          0.84,
+          4,
+          '首辅悬缺：降速 -16%、阻力 +4',
+          'negative',
+        )
+      }
+      if (gs.faction === 'nobles') {
+        return makeSponsorInfo(
+          'grand_secretary',
+          gs,
+          0.84,
+          4,
+          '勋贵掣肘：降速 -16%、阻力 +4',
+          'negative',
+        )
+      }
+      if (gs.integrity >= 80 || gs.faction === 'pragmatists') {
+        return makeSponsorInfo(
+          'grand_secretary',
+          gs,
+          1.15,
+          -3,
+          '清正主政：加速 +15%、阻力 -3',
+          'positive',
+        )
+      }
+      return makeSponsorInfo('grand_secretary', gs, 1.0, 0, '循例承办：常规推进', 'neutral')
+    }
+
+    case 'jingying_overhaul': {
+      const war = getOfficeMinister(state, 'war')
+      if (!war) {
+        return makeSponsorInfo('war', null, 0.85, 3, '兵部悬缺：降速 -15%、阻力 +3', 'negative')
+      }
+      if (JINGYING_SPECIALISTS.has(war.id)) {
+        return makeSponsorInfo('war', war, 1.22, -5, '专才主理：加速 +22%、阻力 -5', 'positive')
+      }
+      if (JINGYING_DRAGS.has(war.id)) {
+        return makeSponsorInfo('war', war, 0.8, 5, '贪将掣肘：降速 -20%、阻力 +5', 'negative')
+      }
+      if (war.ability >= 80 || war.faction === 'pragmatists') {
+        return makeSponsorInfo('war', war, 1.1, -2, '干臣整军：加速 +10%、阻力 -2', 'positive')
+      }
+      if (war.faction === 'nobles') {
+        return makeSponsorInfo('war', war, 0.86, 4, '勋贵护短：降速 -14%、阻力 +4', 'negative')
+      }
+      return makeSponsorInfo('war', war, 1.0, 0, '循例承办：常规推进', 'neutral')
+    }
+  }
+}
+
+function formatSponsorSummarySuffix(sponsor: ReformSponsorInfo): string {
+  const actor = sponsor.ministerId
+    ? `${sponsor.officeLabel}${sponsor.ministerName}`
+    : `${sponsor.officeLabel}悬缺`
+  if (sponsor.tone === 'positive') {
+    return ` · ${actor}主理助推`
+  }
+  if (sponsor.tone === 'negative') {
+    return ` · ${actor}掣肘拖累`
+  }
+  return ` · ${actor}循例承办`
+}
+
+function buildReformCrisis(reformId: ReformId, turn: number): ReformCrisis {
+  const tpl = REFORM_CRISIS_TEMPLATES[reformId]
+  return {
+    title: tpl.title,
+    summary: tpl.summary,
+    triggeredTurn: turn,
+  }
+}
+
+export function getEnactedReformLedger(state: GameState, reformId: ReformId): string {
+  const jiangnanControl = Math.round(state.regions?.jiangnan?.control ?? 80)
+  const revId = state.offices?.revenue
+  const revAbility = revId && state.ministers?.[revId] ? state.ministers[revId].ability : 50
+  const efficiency = clamp(state.executionEfficiency || 0.85, 0.45, 1.05)
+  const adminFactor =
+    (0.82 + (revAbility / 100) * 0.36) * clamp(0.76 + efficiency * 0.26, 0.84, 1.05)
+  const corruption = clamp(state.fiscal?.corruptionRate ?? 0.25, 0.05, 0.55)
+  const inflationDrag = 1 - (state.fiscal?.paperMoneyInflation ?? 0) * 0.003
+  const netYieldFactor = adminFactor * Math.max(0.2, inflationDrag - corruption)
+
+  switch (reformId) {
+    case 'maritime_trade': {
+      const quarterlyNet = Math.max(
+        1,
+        Math.round(18 * (jiangnanControl / 100) * netYieldFactor),
+      )
+      return `市舶关税当前每季实入约 +${quarterlyNet} 万两（江南掌控 ${jiangnanControl}%）· 漕运 +7`
+    }
+
+    case 'commercial_tax': {
+      const quarterlyNet = Math.max(
+        1,
+        Math.round(22 * (jiangnanControl / 100) * netYieldFactor),
+      )
+      return `江南商税当前每季实入约 +${quarterlyNet} 万两（江南掌控 ${jiangnanControl}%，扣贪腐漏银后净入）`
+    }
+
+    case 'western_firearms': {
+      const tech = Math.round(state.westernTech ?? 0)
+      const drillNote = tech >= 45 ? '整训 +15%' : '满 45 启整训加成'
+      return `西学科技 ${tech}/100（每季 +4 · 关宁战力 +2 · 灾荒减免 25% · ${drillNote} · 季耗 10 万两）`
+    }
+
+    case 'clan_stipend_cut': {
+      const res = state.reforms?.clan_stipend_cut?.resistance ?? 0
+      return `宗室禄米常例裁减：每季稳省太仓 +12 万两（岁省 48 万两 · 残余阻力 ${res}）`
+    }
+
+    case 'jingying_overhaul': {
+      const jy = state.armies.jingying
+      const saved = Math.max(0, 18 - jy.quarterlyCost)
+      const moraleNote =
+        jy.arrearsMonths <= 3
+          ? '每季士气 +2'
+          : `欠饷 ${jy.arrearsMonths} 月（≤3 月恢复每季士气加成）`
+      return `京营季饷降至 ${jy.quarterlyCost} 万两（季省 ${saved} 万两）· 战力 ${jy.strength} · 整训 +20% · ${moraleNote}`
+    }
+  }
 }
 
 function pushReformMemory(
@@ -89,6 +419,7 @@ export function createInitialReforms(): Record<ReformId, ReformState> {
       quartersActive: 0,
       quarterlyCost: 4,
       opposingFaction: 'donglin',
+      pendingCrisis: null,
     },
     commercial_tax: {
       id: 'commercial_tax',
@@ -101,6 +432,7 @@ export function createInitialReforms(): Record<ReformId, ReformState> {
       quartersActive: 0,
       quarterlyCost: 5,
       opposingFaction: 'donglin',
+      pendingCrisis: null,
     },
     western_firearms: {
       id: 'western_firearms',
@@ -113,6 +445,7 @@ export function createInitialReforms(): Record<ReformId, ReformState> {
       quartersActive: 0,
       quarterlyCost: 8,
       opposingFaction: 'donglin',
+      pendingCrisis: null,
     },
     clan_stipend_cut: {
       id: 'clan_stipend_cut',
@@ -125,6 +458,7 @@ export function createInitialReforms(): Record<ReformId, ReformState> {
       quartersActive: 0,
       quarterlyCost: 3,
       opposingFaction: 'nobles',
+      pendingCrisis: null,
     },
     jingying_overhaul: {
       id: 'jingying_overhaul',
@@ -137,6 +471,7 @@ export function createInitialReforms(): Record<ReformId, ReformState> {
       quartersActive: 0,
       quarterlyCost: 6,
       opposingFaction: 'nobles',
+      pendingCrisis: null,
     },
   }
 }
@@ -167,6 +502,7 @@ export function activateReformBenefits(state: GameState, reformId: ReformId): st
   reform.progress = 100
   reform.status = 'enacted'
   reform.resistance = clamp(reform.resistance - 25, 0, 100)
+  reform.pendingCrisis = null
 
   switch (reformId) {
     case 'maritime_trade': {
@@ -301,9 +637,12 @@ export function advanceReform(
 
   const opposingFaction = state.factions[reform.opposingFaction]
   const efficiency = clamp(state.executionEfficiency || 0.85, 0.45, 1.05)
+  const sponsor = evaluateReformSponsor(state, reformId)
+  const sponsorSuffix = formatSponsorSummarySuffix(sponsor)
 
   // Handle already enacted reform
   if (reform.status === 'enacted') {
+    reform.pendingCrisis = null
     if (stance === 'suspend') {
       reform.status = 'aborted'
       reform.progress = 50
@@ -320,7 +659,7 @@ export function advanceReform(
       )
     } else {
       reform.resistance = clamp(reform.resistance - 10, 0, 100)
-      effectSummaries.push(`「${reform.name}」业已成法行世，再降御旨巩固成例`)
+      effectSummaries.push(`「${reform.name}」业已成法行世，再降御旨巩固成例（残余阻力余 ${reform.resistance}）`)
     }
     return { effectSummaries, warnings }
   }
@@ -329,6 +668,7 @@ export function advanceReform(
     reform.status = reform.progress >= 25 ? 'stalled' : 'aborted'
     reform.progress = Math.max(0, reform.progress - 10)
     reform.resistance = clamp(reform.resistance - 30, 0, 100)
+    reform.pendingCrisis = null
     opposingFaction.satisfaction = clamp(opposingFaction.satisfaction + 10, 0, 100)
     state.factions.pragmatists.satisfaction = clamp(
       state.factions.pragmatists.satisfaction - 6,
@@ -348,13 +688,25 @@ export function advanceReform(
     state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
 
     const resistDrop = Math.round(RESISTANCE_BY_TIER[tier] * 1.15)
-    const progGain = Math.max(4, Math.round(PROGRESS_BY_TIER[tier] * 0.45 * efficiency))
+    const progGain = Math.max(
+      4,
+      Math.round(PROGRESS_BY_TIER[tier] * 0.45 * efficiency * sponsor.speedMultiplier),
+    )
     reform.resistance = clamp(reform.resistance - resistDrop, 0, 100)
     reform.progress = clamp(reform.progress + progGain, 0, 100)
-    if (reform.status === 'idle' || reform.status === 'aborted' || (reform.status === 'stalled' && reform.resistance < 65)) {
+    reform.pendingCrisis = null
+    if (
+      reform.status === 'idle' ||
+      reform.status === 'aborted' ||
+      (reform.status === 'stalled' && reform.resistance < 65)
+    ) {
       reform.status = 'pushing'
     }
-    opposingFaction.satisfaction = clamp(opposingFaction.satisfaction + Math.round(resistDrop * 0.35), 0, 100)
+    opposingFaction.satisfaction = clamp(
+      opposingFaction.satisfaction + Math.round(resistDrop * 0.35),
+      0,
+      100,
+    )
     if (tier === 'medium' || tier === 'large') {
       state.emperor.prestige = clamp(state.emperor.prestige - 2, 0, 100)
     }
@@ -363,7 +715,7 @@ export function advanceReform(
       effectSummaries.push(activateReformBenefits(state, reformId))
     } else {
       effectSummaries.push(
-        `怀柔疏通「${reform.name}」（耗银 ${paid} 万两）：进度 +${progGain}%（达 ${reform.progress}%），阻力 -${resistDrop}（余 ${reform.resistance}）`,
+        `怀柔疏通「${reform.name}」（耗银 ${paid} 万两）：进度 +${progGain}%（达 ${reform.progress}%），阻力 -${resistDrop}（余 ${reform.resistance}）${sponsorSuffix}`,
       )
     }
     return { effectSummaries, warnings }
@@ -378,9 +730,15 @@ export function advanceReform(
     warnings.push(`太仓银不足，推进「${reform.shortName}」经费短缺，成效受限`)
   }
 
-  const progGain = Math.max(6, Math.round(PROGRESS_BY_TIER[tier] * fundingRatio * efficiency))
+  const progGain = Math.max(
+    6,
+    Math.round(PROGRESS_BY_TIER[tier] * fundingRatio * efficiency * sponsor.speedMultiplier),
+  )
   const factionPushback = opposingFaction.influence >= 60 ? 6 : 0
-  const resistGain = RESISTANCE_BY_TIER[tier] + factionPushback
+  const resistGain = Math.max(
+    2,
+    RESISTANCE_BY_TIER[tier] + factionPushback + sponsor.resistanceDelta,
+  )
 
   reform.progress = clamp(reform.progress + progGain, 0, 100)
   reform.resistance = clamp(reform.resistance + resistGain, 0, 100)
@@ -391,7 +749,9 @@ export function advanceReform(
   state.factions.pragmatists.satisfaction = clamp(state.factions.pragmatists.satisfaction + 3, 0, 100)
 
   if (reform.resistance >= 75) {
-    warnings.push(`「${reform.shortName}」阻力飙升至 ${reform.resistance}！朝野暗潮汹涌，随时恐爆发罢市死谏！`)
+    warnings.push(
+      `「${reform.shortName}」阻力飙升至 ${reform.resistance}！朝野暗潮汹涌，随时恐爆发罢市死谏！`,
+    )
     pushReformMemory(
       state,
       [reform.opposingFaction],
@@ -404,10 +764,124 @@ export function advanceReform(
     effectSummaries.push(activateReformBenefits(state, reformId))
   } else {
     effectSummaries.push(
-      `强力推进「${reform.name}」（耗银 ${paid} 万两）：进度 +${progGain}%（达 ${reform.progress}%），阻力 +${resistGain}（达 ${reform.resistance}）`,
+      `强力推进「${reform.name}」（耗银 ${paid} 万两）：进度 +${progGain}%（达 ${reform.progress}%），阻力 +${resistGain}（达 ${reform.resistance}）${sponsorSuffix}`,
     )
   }
 
+  return { effectSummaries, warnings }
+}
+
+/**
+ * Resolves an interactive high-resistance crisis (`pendingCrisis`) on a stalled reform.
+ */
+export function resolveReformCrisis(
+  state: GameState,
+  reformId: ReformId,
+  mode: ReformCrisisMode,
+): { effectSummaries: string[]; warnings: string[] } {
+  const effectSummaries: string[] = []
+  const warnings: string[] = []
+  const reform = state.reforms?.[reformId]
+  if (!reform) {
+    warnings.push('所指变法条目不存在')
+    return { effectSummaries, warnings }
+  }
+
+  if (reform.status === 'enacted') {
+    reform.pendingCrisis = null
+    warnings.push(`「${reform.shortName}」业已颁行成法，无须再处置危机`)
+    return { effectSummaries, warnings }
+  }
+
+  if (!reform.pendingCrisis && reform.status !== 'stalled') {
+    warnings.push(`「${reform.shortName}」当前并无待处置之停滞危机`)
+    return { effectSummaries, warnings }
+  }
+
+  const opposingFaction = state.factions[reform.opposingFaction]
+  const crisisTitle = reform.pendingCrisis?.title ?? `${reform.shortName}受阻危机`
+
+  if (mode === 'crackdown') {
+    reform.pendingCrisis = null
+    reform.status = 'pushing'
+    reform.progress = clamp(reform.progress + 12, 0, 100)
+    reform.resistance = clamp(reform.resistance - 14, 0, 100)
+    opposingFaction.satisfaction = clamp(opposingFaction.satisfaction - 10, 0, 100)
+    state.chillingEffect = clamp(state.chillingEffect + 6, 0, 100)
+    state.emperor.prestige = clamp(state.emperor.prestige + 3, 0, 100)
+    pushReformMemory(
+      state,
+      [reform.opposingFaction],
+      `陛下严办「${crisisTitle}」为首阻挠之人，强行重启「${reform.name}」，${opposingFaction.shortName}慑服而怨积。`,
+      7,
+    )
+
+    if (reform.progress >= 100) {
+      effectSummaries.push(activateReformBenefits(state, reformId))
+    } else {
+      effectSummaries.push(
+        `铁腕严办「${crisisTitle}」：解除停滞、进度 +12%（达 ${reform.progress}%）、阻力 -14（余 ${reform.resistance}），寒心 +6、威望 +3`,
+      )
+    }
+    return { effectSummaries, warnings }
+  }
+
+  if (mode === 'concede') {
+    const cost = 10
+    const paid = Math.min(cost, Math.max(0, Math.round(state.fiscal.taicang)))
+    state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - paid))
+    const scale = paid >= cost ? 1 : Math.max(0.25, paid / cost)
+    const resistDrop = paid >= cost ? 26 : Math.max(6, Math.round(26 * scale))
+    const progGain = paid >= cost ? 5 : Math.max(1, Math.round(5 * scale))
+    const satGain = paid >= cost ? 8 : Math.max(2, Math.round(8 * scale))
+
+    if (paid < cost) {
+      warnings.push(
+        `太仓银不足 ${cost} 万两，仅拨 ${paid} 万两疏通「${crisisTitle}」，降阻与安抚成效按比例折减`,
+      )
+    }
+
+    reform.pendingCrisis = null
+    reform.status = 'pushing'
+    reform.resistance = clamp(reform.resistance - resistDrop, 0, 100)
+    reform.progress = clamp(reform.progress + progGain, 0, 100)
+    opposingFaction.satisfaction = clamp(opposingFaction.satisfaction + satGain, 0, 100)
+
+    if (reform.progress >= 100) {
+      effectSummaries.push(activateReformBenefits(state, reformId))
+    } else {
+      effectSummaries.push(
+        `让利疏通「${crisisTitle}」（太仓支出 ${paid} 万两）：解除停滞、阻力 -${resistDrop}（余 ${reform.resistance}）、进度 +${progGain}%（达 ${reform.progress}%），${opposingFaction.shortName}满意 +${satGain}`,
+      )
+    }
+    return { effectSummaries, warnings }
+  }
+
+  // mode === 'audit_escort' (厂卫督办)
+  const neitangCost = 8
+  if (state.fiscal.neitang < neitangCost) {
+    warnings.push(
+      `内帑不足 ${neitangCost} 万两（现余 ${Math.round(state.fiscal.neitang)} 万两），无法遣厂卫督办「${crisisTitle}」`,
+    )
+    return { effectSummaries, warnings }
+  }
+
+  state.fiscal.neitang = Math.round(state.fiscal.neitang - neitangCost)
+  reform.pendingCrisis = null
+  reform.status = 'pushing'
+  reform.progress = clamp(reform.progress + 14, 0, 100)
+  reform.resistance = clamp(reform.resistance - 18, 0, 100)
+  state.emperor.suspicion = clamp(state.emperor.suspicion + 5, 0, 100)
+  state.factions.eunuch.influence = clamp(state.factions.eunuch.influence + 4, 0, 100)
+  state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 6, 0, 100)
+
+  if (reform.progress >= 100) {
+    effectSummaries.push(activateReformBenefits(state, reformId))
+  } else {
+    effectSummaries.push(
+      `遣厂卫督办「${crisisTitle}」（内帑支出 ${neitangCost} 万两）：解除停滞、进度 +14%（达 ${reform.progress}%）、阻力 -18（余 ${reform.resistance}），猜忌 +5、厂卫势力 +4`,
+    )
+  }
   return { effectSummaries, warnings }
 }
 
@@ -429,6 +903,7 @@ export function applyLegacyPolicyToggleToReform(
   if (!value) {
     reform.status = 'aborted'
     reform.resistance = clamp(reform.resistance - 28, 0, 100)
+    reform.pendingCrisis = null
     deactivateReformBenefits(state, reformId)
     opposingFaction.satisfaction = clamp(opposingFaction.satisfaction + 8, 0, 100)
     if (reformId === 'maritime_trade') {
@@ -500,6 +975,7 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
       reform.resistance = clamp(reform.resistance - 6, 0, 100)
       if (reform.resistance < 50) {
         reform.status = 'pushing'
+        reform.pendingCrisis = null
         events.push(`「${reform.name}」阻力渐平，有司重新恢复推进（当前进度 ${reform.progress}%）。`)
       }
       continue
@@ -509,6 +985,9 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
 
     reform.quartersActive += 1
     const opposingFaction = state.factions[reform.opposingFaction]
+    const sponsor = evaluateReformSponsor(state, id)
+    const sponsorTickSpeed = 1 + (sponsor.speedMultiplier - 1) * 0.5
+    const sponsorTickResist = Math.round(sponsor.resistanceDelta * 0.4)
 
     // Natural friction drift from political balance
     const oppDrag = opposingFaction.influence >= 60 ? 5 : opposingFaction.influence >= 45 ? 3 : 1
@@ -517,18 +996,24 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
 
     // High resistance crisis check (>= 65)
     if (reform.resistance >= 65) {
-      const roll = (state.turn * 23 + reform.progress * 7 + reform.resistance * 3 + id.length * 11) % 100
+      const roll =
+        (state.turn * 23 + reform.progress * 7 + reform.resistance * 3 + id.length * 11) % 100
       const crisisThreshold = Math.min(82, reform.resistance - 15)
 
       if (roll < crisisThreshold) {
         reform.status = 'stalled'
         reform.progress = Math.max(0, reform.progress - 6)
         reform.resistance = clamp(reform.resistance - 8, 0, 100)
+        reform.pendingCrisis = buildReformCrisis(id, state.turn)
 
         switch (id) {
           case 'commercial_tax':
             state.regions.jiangnan.control = clamp(state.regions.jiangnan.control - 5, 0, 100)
-            state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 6, 0, 100)
+            state.factions.donglin.satisfaction = clamp(
+              state.factions.donglin.satisfaction - 6,
+              0,
+              100,
+            )
             events.push('江南商税阻力爆表！苏松士绅暗唆商贾罢市、围殴清丈书吏，商税变法被迫停滞！')
             pushReformMemory(
               state,
@@ -540,8 +1025,14 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
 
           case 'maritime_trade':
             state.emperor.prestige = clamp(state.emperor.prestige - 4, 0, 100)
-            state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 5, 0, 100)
-            events.push('东南开海阻力过高！科道言官联名死谏斥其“坏祖宗海禁、勾连海盗”，市舶筹办陷入停滞！')
+            state.factions.donglin.satisfaction = clamp(
+              state.factions.donglin.satisfaction - 5,
+              0,
+              100,
+            )
+            events.push(
+              '东南开海阻力过高！科道言官联名死谏斥其“坏祖宗海禁、勾连海盗”，市舶筹办陷入停滞！',
+            )
             pushReformMemory(
               state,
               ['donglin'],
@@ -551,7 +1042,11 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
             break
 
           case 'clan_stipend_cut':
-            state.factions.nobles.satisfaction = clamp(state.factions.nobles.satisfaction - 8, 0, 100)
+            state.factions.nobles.satisfaction = clamp(
+              state.factions.nobles.satisfaction - 8,
+              0,
+              100,
+            )
             state.emperor.prestige = clamp(state.emperor.prestige - 5, 0, 100)
             events.push('裁减宗禄引发轩然大波！诸藩宗室联名遣使哭庙、勋贵称病不朝，变法被迫停顿！')
             pushReformMemory(
@@ -564,9 +1059,19 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
 
           case 'jingying_overhaul':
             state.armies.jingying.morale = clamp(state.armies.jingying.morale - 6, 0, 100)
-            state.factions.nobles.satisfaction = clamp(state.factions.nobles.satisfaction - 6, 0, 100)
-            state.factions.eunuch.satisfaction = clamp(state.factions.eunuch.satisfaction - 5, 0, 100)
-            events.push('京营清核遭猛烈反噬！勋贵与监军藏匿空饷名册、暗煽营卒喧哗，三大营整顿陷入停滞！')
+            state.factions.nobles.satisfaction = clamp(
+              state.factions.nobles.satisfaction - 6,
+              0,
+              100,
+            )
+            state.factions.eunuch.satisfaction = clamp(
+              state.factions.eunuch.satisfaction - 5,
+              0,
+              100,
+            )
+            events.push(
+              '京营清核遭猛烈反噬！勋贵与监军藏匿空饷名册、暗煽营卒喧哗，三大营整顿陷入停滞！',
+            )
             pushReformMemory(
               state,
               ['nobles', 'eunuch'],
@@ -577,14 +1082,20 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
 
           case 'western_firearms':
             state.westernTech = clamp(state.westernTech - 2, 0, 100)
-            state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 4, 0, 100)
-            events.push('守旧清流借端弹劾火器局“耗银糜费”，工部胥吏趁机拖延铜铁供给，西学改制受阻！')
+            state.factions.donglin.satisfaction = clamp(
+              state.factions.donglin.satisfaction - 4,
+              0,
+              100,
+            )
+            events.push(
+              '守旧清流借端弹劾火器局“耗银糜费”，工部胥吏趁机拖延铜铁供给，西学改制受阻！',
+            )
             break
         }
         continue
       } else {
         // Crawls slowly under heavy resistance
-        const crawl = Math.max(2, Math.round(5 * efficiency))
+        const crawl = Math.max(2, Math.round(5 * efficiency * sponsorTickSpeed))
         reform.progress = clamp(reform.progress + crawl, 0, 100)
         events.push(
           `「${reform.name}」阻力高企（${reform.resistance}），有司敷衍拖延，本季仅缓进 +${crawl}%（宜妥协降阻或铁腕破局）。`,
@@ -592,11 +1103,17 @@ export function tickReformsQuarterly(state: GameState, events: string[]): void {
       }
     } else {
       // Healthy quarterly momentum: takes ~4-5 quarters combined with decrees
-      const activePushingCount = Object.values(state.reforms).filter((r) => r.status === 'pushing').length
+      const activePushingCount = Object.values(state.reforms).filter(
+        (r) => r.status === 'pushing',
+      ).length
       const multiReformDrag = Math.max(0, activePushingCount - 1) * 3
-      const gain = Math.max(4, Math.round(8 * efficiency))
+      const gain = Math.max(4, Math.round(8 * efficiency * sponsorTickSpeed))
       reform.progress = clamp(reform.progress + gain, 0, 100)
-      reform.resistance = clamp(reform.resistance + 3 + multiReformDrag, 0, 100)
+      reform.resistance = clamp(
+        reform.resistance + Math.max(0, 3 + multiReformDrag + sponsorTickResist),
+        0,
+        100,
+      )
     }
 
     if (reform.progress >= 100) {

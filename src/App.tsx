@@ -1,5 +1,7 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Component, type ErrorInfo, lazy, type ReactNode, Suspense, useEffect } from 'react'
 import { soundEngine } from './audio/soundEngine'
+import { AudienceModal } from './components/AudienceModal'
+import { BattleModal } from './components/BattleModal'
 import { CourtWindow } from './components/CourtWindow'
 import { EmperorWindow } from './components/EmperorWindow'
 import { MemorialDesk } from './components/MemorialDesk'
@@ -17,12 +19,6 @@ import { useWindowStore } from './store/windowStore'
 const AISettingsModal = lazy(() =>
   import('./components/AISettingsModal').then((m) => ({ default: m.AISettingsModal })),
 )
-const AudienceModal = lazy(() =>
-  import('./components/AudienceModal').then((m) => ({ default: m.AudienceModal })),
-)
-const BattleModal = lazy(() =>
-  import('./components/BattleModal').then((m) => ({ default: m.BattleModal })),
-)
 const CodexModal = lazy(() =>
   import('./components/CodexModal').then((m) => ({ default: m.CodexModal })),
 )
@@ -35,6 +31,51 @@ const SaveManagerModal = lazy(() =>
 const ScrollExportModal = lazy(() =>
   import('./components/ScrollExportModal').then((m) => ({ default: m.ScrollExportModal })),
 )
+
+interface ModalBoundaryState {
+  hasError: boolean
+}
+
+class ModalErrorBoundary extends Component<{ children: ReactNode }, ModalBoundaryState> {
+  state: ModalBoundaryState = { hasError: false }
+
+  static getDerivedStateFromError(): ModalBoundaryState {
+    return { hasError: true }
+  }
+
+  componentDidCatch(_err: Error, _info: ErrorInfo) {
+    // Gracefully contain chunk or modal errors instead of blanking the whole viewport
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="modal-backdrop" role="alertdialog" aria-label="窗口加载异常">
+          <div className="modal-window" style={{ maxWidth: 420 }}>
+            <div className="modal-header">
+              <h2 className="modal-title">内阁卷宗加载异常</h2>
+            </div>
+            <div className="modal-body">
+              <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--ink-secondary)' }}>
+                网络波动或资源分包未能及时拉取，已保护当前朝局进度未丢失。请点击重试或刷新页面。
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-sm btn-gold"
+                onClick={() => this.setState({ hasError: false })}
+              >
+                重试加载
+              </button>
+            </div>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export function App() {
   const screen = useGameStore((s) => s.screen)
@@ -90,25 +131,27 @@ export function App() {
           </div>
 
           {/* Cinematic & Narrative Modals */}
-          <Suspense fallback={null}>
-            {hasActiveAudience && <AudienceModal />}
-            {hasActiveBattle && <BattleModal />}
-          </Suspense>
+          {hasActiveAudience && <AudienceModal />}
+          {hasActiveBattle && <BattleModal />}
           <QuarterModal />
           <ChronicleModal />
-          <Suspense fallback={null}>
-            {hasEnding && <EndingScroll />}
-          </Suspense>
+          <ModalErrorBoundary>
+            <Suspense fallback={null}>
+              {hasEnding && <EndingScroll />}
+            </Suspense>
+          </ModalErrorBoundary>
           <OnboardingTour />
         </div>
       )}
 
-      <Suspense fallback={null}>
-        {showSaveManager && <SaveManagerModal />}
-        {showAISettings && <AISettingsModal />}
-        {showCodex && <CodexModal />}
-        {showScrollExport && <ScrollExportModal />}
-      </Suspense>
+      <ModalErrorBoundary>
+        <Suspense fallback={null}>
+          {showSaveManager && <SaveManagerModal />}
+          {showAISettings && <AISettingsModal />}
+          {showCodex && <CodexModal />}
+          {showScrollExport && <ScrollExportModal />}
+        </Suspense>
+      </ModalErrorBoundary>
 
       {toasts.length > 0 && (
         <div className="toast-stack" aria-live="polite">

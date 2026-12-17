@@ -6143,6 +6143,9 @@ select {
 
 .map-hover-title-group {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .map-hover-kicker {
@@ -6249,6 +6252,9 @@ select {
 }
 
 .map-hover-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 1px 6px;
   border-radius: 3px;
   background: rgba(34, 27, 21, 0.92);
@@ -6258,6 +6264,9 @@ select {
 }
 
 .map-hover-inbound {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 0.71rem;
   color: #93ecc7;
 }
@@ -6275,6 +6284,9 @@ select {
 }
 
 .map-hover-battle-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 0.76rem;
   font-weight: 700;
   color: #ffc2ba;

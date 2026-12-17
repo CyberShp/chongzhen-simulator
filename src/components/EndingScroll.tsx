@@ -1,4 +1,4 @@
-import { Download, Loader2, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react'
+import { Download, Image as ImageIcon, Loader2, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
 
@@ -6,6 +6,7 @@ export function EndingScroll() {
   const game = useGameStore((s) => s.game)
   const isStreamingBiography = useGameStore((s) => s.isStreamingBiography)
   const regenerateBiography = useGameStore((s) => s.regenerateBiography)
+  const openScrollExport = useGameStore((s) => s.openScrollExport)
   const startNewGame = useGameStore((s) => s.startNewGame)
   const returnToTitle = useGameStore((s) => s.returnToTitle)
 
@@ -97,8 +98,8 @@ export function EndingScroll() {
           </div>
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               id="btn-regen-bio"
               type="button"
@@ -110,13 +111,22 @@ export function EndingScroll() {
               重纂史传
             </button>
             <button
+              id="btn-export-ending-png"
+              type="button"
+              className="btn btn-sm btn-gold"
+              onClick={() => openScrollExport('ending')}
+            >
+              <ImageIcon size={14} />
+              导出本纪长图 (PNG)
+            </button>
+            <button
               id="btn-download-bio"
               type="button"
               className="btn btn-sm"
               onClick={handleDownloadBiography}
             >
               <Download size={14} />
-              导出本纪 Markdown
+              导出 Markdown
             </button>
           </div>
 

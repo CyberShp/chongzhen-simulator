@@ -1,4 +1,4 @@
-import { OFFICE_LABELS } from '../engine/dateUtils'
+import { clamp, OFFICE_LABELS } from '../engine/dateUtils'
 import type {
   ActionTier,
   ActiveAudience,
@@ -7,8 +7,10 @@ import type {
   AudienceMessage,
   FactionId,
   GameState,
+  InterjectionTone,
   MemoryRecord,
   Minister,
+  MinisterDebateStance,
   ReformId,
   ReformState,
   RegionId,
@@ -37,6 +39,165 @@ const FACTION_LABELS: Record<FactionId, string> = {
   eunuch: '司礼厂卫',
   nobles: '勋贵宗室',
   pragmatists: '实干边军',
+}
+
+export const INTERJECTION_TONE_META: Record<
+  InterjectionTone,
+  {
+    label: string
+    shortLabel: string
+    hint: string
+    tensionDelta: number
+    pressureDelta: number
+    promptDirective: string
+  }
+> = {
+  normal: {
+    label: '沉声垂询',
+    shortLabel: '垂询',
+    hint: '端坐垂询，令诸臣依序奏对',
+    tensionDelta: 4,
+    pressureDelta: 6,
+    promptDirective: '陛下沉声垂询，诸臣应试探圣意、各陈利弊并暗中维护派系利益。',
+  },
+  slam_table: {
+    label: '拍案震怒',
+    shortLabel: '拍案',
+    hint: '骤然拍案施压！殿堂张力大涨，胆怯之臣易当场失态让步',
+    tensionDelta: 18,
+    pressureDelta: 22,
+    promptDirective:
+      '陛下勃然大怒、重拍龙案！殿中气氛骤冷，胆怯贪腐之臣须汗流浃背叩头推责或松口服软，唯极刚直者仍敢顶撞抗辩。',
+  },
+  provoke: {
+    label: '挑拨互咬',
+    shortLabel: '挑拨',
+    hint: '借力打力，故意点破矛盾激怒政敌互相揭老底',
+    tensionDelta: 14,
+    pressureDelta: 14,
+    promptDirective:
+      '陛下故意挑拨殿中派系与政敌矛盾！在场政敌必须立刻互相攻讦、互相揭短甩锅、甚至爆出对方私心把柄！',
+  },
+  soothe: {
+    label: '温言套话',
+    shortLabel: '温言',
+    hint: '暂收天威温言抚慰，降低殿堂戾气以套取实情',
+    tensionDelta: -10,
+    pressureDelta: -8,
+    promptDirective:
+      '陛下放缓语气、温言安抚诸臣。紧张气氛稍缓，忠直实干之臣会吐露几分真心实情，奸猾者则借机圆滑邀宠。',
+  },
+  whisper_probe: {
+    label: '冷笑试探',
+    shortLabel: '冷笑',
+    hint: '绵里藏针步步紧逼，直戳破绽与旧账令奸臣心慌露怯',
+    tensionDelta: 12,
+    pressureDelta: 18,
+    promptDirective:
+      '陛下嘴角冷笑、绵里藏针地步步紧逼试探！涉事或心虚之臣须如坐针毡、语无伦次或急于找同党圆场。',
+  },
+  observe: {
+    label: '纵臣互辩',
+    shortLabel: '旁听',
+    hint: '天子默然冷眼旁观，任诸臣自相争锋，随时可拍案打断',
+    tensionDelta: 8,
+    pressureDelta: 6,
+    promptDirective:
+      '陛下端坐御案一言不发、冷眼旁观！请安排 2-3 位在场重臣彼此直接对话争辩（不要只对着皇帝背书，要直接反驳彼此的上一句发言，展开真刀真枪的朝堂激辩）！',
+  },
+}
+
+export interface AudienceRoundOptions {
+  tone?: InterjectionTone
+  targetMinisterId?: string | null
+  interruptedMinisterName?: string | null
+  autonomousClash?: boolean
+}
+
+export interface AudienceRoundResult {
+  newMessages: AudienceMessage[]
+  usedAI: boolean
+  errorNote?: string
+  stanceUpdates: Record<string, MinisterDebateStance>
+  tensionDelta: number
+  debateNote?: string
+}
+
+export function buildInitialMinisterStances(
+  state: GameState,
+  participantIds: string[],
+): Record<string, MinisterDebateStance> {
+  const stances: Record<string, MinisterDebateStance> = {}
+  const baseFear = Math.round(state.chillingEffect * 0.3 + state.emperor.suspicion * 0.25)
+
+  for (const id of participantIds) {
+    const m = state.ministers[id]
+    if (!m) continue
+    const hasRivalPresent = participantIds.some(
+      (other) => other !== id && (m.rivals?.includes(other) || state.ministers[other]?.rivals?.includes(id)),
+    )
+    const initialPressure = clamp(
+      baseFear + (hasRivalPresent ? 12 : 0) + Math.round((100 - m.loyalty) * 0.22) - Math.round(m.integrity * 0.14),
+      14,
+      68,
+    )
+
+    let label = '观望圣意'
+    let side: MinisterDebateStance['side'] = 'neutral'
+    if (m.faction === 'pragmatists' && m.loyalty >= 65) {
+      label = '实务建言'
+      side = 'support'
+    } else if (m.faction === 'donglin' && m.integrity >= 75) {
+      label = '清议直谏'
+      side = state.factions.donglin.satisfaction < 42 ? 'oppose' : 'neutral'
+    } else if (m.faction === 'eunuch') {
+      label = '揣摩圣心'
+      side = 'evade'
+    } else if (m.integrity < 45) {
+      label = '明哲推诿'
+      side = 'evade'
+    } else if (m.faction === 'nobles') {
+      label = '护持宗勋'
+      side = 'oppose'
+    }
+
+    stances[id] = { label, pressure: initialPressure, side }
+  }
+  return stances
+}
+
+function evolveMinisterStance(
+  minister: Minister,
+  prev: MinisterDebateStance | undefined,
+  pressureDelta: number,
+  explicitLabel?: string,
+  explicitSide?: MinisterDebateStance['side'],
+): MinisterDebateStance {
+  const nextPressure = clamp((prev?.pressure ?? 30) + pressureDelta, 5, 100)
+  const bold = minister.integrity >= 78 || minister.loyalty >= 82
+
+  let label = explicitLabel?.trim() || prev?.label || '观望圣意'
+  let side: MinisterDebateStance['side'] = explicitSide ?? prev?.side ?? 'neutral'
+
+  if (!explicitLabel) {
+    if (nextPressure >= 78) {
+      if (bold) {
+        label = '犯颜死谏'
+        side = 'oppose'
+      } else {
+        label = '额汗松口'
+        side = 'support'
+      }
+    } else if (nextPressure >= 58) {
+      label = bold ? '慷慨抗辩' : '急于甩锅'
+      side = bold ? 'neutral' : 'evade'
+    } else if (nextPressure <= 24) {
+      label = minister.loyalty >= 70 ? '竭诚献策' : '从容试探'
+      side = minister.loyalty >= 70 ? 'support' : 'neutral'
+    }
+  }
+
+  return { label, pressure: nextPressure, side }
 }
 
 const AUDIENCE_MAGIC_CHEAT_PATTERN =
@@ -666,25 +827,266 @@ function buildOfflineAudienceDecree(
   }
 }
 
+function buildOfflineDebateRoundResult(
+  state: GameState,
+  audience: ActiveAudience,
+  emperorSpeech: string,
+  options?: AudienceRoundOptions,
+): AudienceRoundResult {
+  const tone: InterjectionTone = options?.autonomousClash
+    ? 'observe'
+    : (options?.tone ?? 'normal')
+  const toneMeta = INTERJECTION_TONE_META[tone]
+  const participants = audience.participantIds
+    .map((id) => state.ministers[id])
+    .filter((m): m is Minister => Boolean(m))
+  const existingStances =
+    audience.ministerStances ?? buildInitialMinisterStances(state, audience.participantIds)
+  const stanceUpdates: Record<string, MinisterDebateStance> = { ...existingStances }
+
+  const targetMinister = options?.targetMinisterId
+    ? participants.find((p) => p.id === options.targetMinisterId) ?? null
+    : null
+  const interruptedName = options?.interruptedMinisterName ?? null
+  const baseTs = Date.now()
+
+  const makeMsg = (m: Minister, idx: number, mood: string, content: string): AudienceMessage => ({
+    id: `fb_aud_v32_${baseTs}_${idx}`,
+    role: 'minister',
+    speakerId: m.id,
+    speakerName: m.name,
+    speakerTitle: m.office ? OFFICE_LABELS[m.office] : '殿前重臣',
+    faction: m.faction,
+    mood,
+    content,
+  })
+
+  // Handle targeted interrogation, mid-debate interruption, or autonomous clash with bespoke vivid drama
+  if (participants.length > 0 && (targetMinister || interruptedName || options?.autonomousClash || tone !== 'normal')) {
+    const messages: AudienceMessage[] = []
+    const primary =
+      targetMinister ??
+      (interruptedName ? participants.find((p) => p.name === interruptedName) : undefined) ??
+      participants[audience.round % participants.length]
+    const secondary =
+      participants.find(
+        (p) =>
+          p.id !== primary.id &&
+          (primary.rivals?.includes(p.id) || p.rivals?.includes(primary.id)),
+      ) ?? participants.find((p) => p.id !== primary.id)
+    const tertiary = participants.find((p) => p.id !== primary.id && p.id !== secondary?.id)
+
+    const primaryBold = primary.integrity >= 78 || primary.loyalty >= 82
+    const speechSnippet = clipText(emperorSpeech || audience.topic, 18)
+
+    if (options?.autonomousClash && secondary) {
+      // Ministers clash directly with each other while Emperor observes silently
+      const isRival =
+        Boolean(primary.rivals?.includes(secondary.id)) ||
+        Boolean(secondary.rivals?.includes(primary.id))
+      messages.push(
+        makeMsg(
+          primary,
+          0,
+          isRival ? '拂袖转向政敌，声色俱厉' : '侧身质询同僚，暗藏机锋',
+          `（见圣上默坐不语，忽转头盯向${secondary.name}）${secondary.name}大人！方才所议「${clipText(audience.topic, 12)}」，满殿谁不知你${FACTION_LABELS[secondary.faction]}处处掣肘？如今太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，你倒说说这窟窿该由谁填！`,
+        ),
+      )
+      messages.push(
+        makeMsg(
+          secondary,
+          1,
+          '冷笑抢白，寸步不让',
+          `（冷哼一声，竟不看龙椅直斥${primary.name}）好个倒打一耙！${primary.name}你口口声声以${primary.agenda.slice(0, 18)}自诩，可曾问过天下士民受不受得起？若今日贸然行险误了国事，莫非要拉满朝文武替你陪葬不成！`,
+        ),
+      )
+      if (tertiary) {
+        const backsPrimary =
+          Boolean(tertiary.allies?.includes(primary.id)) ||
+          Boolean(primary.allies?.includes(tertiary.id))
+        messages.push(
+          makeMsg(
+            tertiary,
+            2,
+            backsPrimary ? '急忙出班替同党解围' : '抱笏叹息，偷窥天子脸色',
+            backsPrimary
+              ? `（趋步插言）${secondary.name}此言未免太苛！${primary.name}亦是为国分忧，二位在御前如此争执成何体统，还请静听圣裁！`
+              : `（斜睨龙颜低声提醒）二位大人莫再声高！陛下正冷眼听着呢……眼下政令通达仅 ${Math.round((state.executionEfficiency ?? 1) * 100)}%，再吵下去只怕都要吃挂落！`,
+          ),
+        )
+      }
+      messages.push({
+        id: `fb_hint_obs_${baseTs}`,
+        role: 'narrator',
+        speakerName: '殿前见闻',
+        content: `陛下端坐冷眼旁观，${primary.name}与${secondary.name}果然当庭短兵相接；此刻拍案插话可直击要害！`,
+      })
+    } else if (interruptedName) {
+      // Mid-debate interruption shock!
+      messages.push(
+        makeMsg(
+          primary,
+          0,
+          primaryBold ? '话音戛然而止，俯首肃然' : '面如土色，扑通跪伏金砖',
+          primaryBold
+            ? `（话音骤停，整衣重叩）陛下息雷霆之怒！臣方才言未尽意，闻陛下「${speechSnippet}」一喝，臣敢沥胆直言：实情确非纸上那般轻巧，愿以项上人头保奏实策！`
+            : `（被惊堂拍案震得浑身一颤，额汗滚落）臣、臣失言！万死不敢在陛下面前巧辩！陛下既已点破「${speechSnippet}」，臣……臣愿听圣裁，绝不敢再行推诿！`,
+        ),
+      )
+      if (secondary) {
+        const isRival =
+          Boolean(primary.rivals?.includes(secondary.id)) ||
+          Boolean(secondary.rivals?.includes(primary.id))
+        messages.push(
+          makeMsg(
+            secondary,
+            1,
+            isRival ? '眼中闪过喜色，落井下石' : '连忙伏地帮腔打圆场',
+            isRival
+              ? `（顺势出班补刀）陛下圣明如镜！臣早料${primary.name}支吾其词另有隐情，幸蒙陛下当殿喝断，否则险些又被其蒙混过关！`
+              : `（急忙叩首替${primary.name}缓颊）陛下息怒！${primary.name}仓促受惊词不达意，实非有意欺君，伏乞陛下容其细陈始末！`,
+          ),
+        )
+      }
+      messages.push({
+        id: `fb_hint_int_${baseTs}`,
+        role: 'narrator',
+        speakerName: '殿前见闻',
+        content: `陛下骤然插话喝断${interruptedName}之词，满殿文武噤若寒蝉，${primary.name}气势顿挫。`,
+      })
+    } else {
+      // Targeted or toned interjection
+      const targetPrefix = targetMinister ? `（遭陛下点名直视，急忙出班叩首）` : ''
+      if (tone === 'slam_table') {
+        messages.push(
+          makeMsg(
+            primary,
+            0,
+            primaryBold ? '迎着天威昂首死谏' : '浑身发抖，连连叩首求饶',
+            primaryBold
+              ? `${targetPrefix}陛下纵然拍案震怒，臣仍不敢顺旨欺君！就「${speechSnippet}」而言，太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，若不从${primary.agenda.slice(0, 22)}着手，纵斩臣首亦无济于事！`
+              : `${targetPrefix}陛下息怒！龙体为重！臣万死不敢怠慢「${speechSnippet}」，只是下边州县阳奉阴违……若陛下执意严办，臣这就画押领命，绝不敢再推脱！`,
+          ),
+        )
+      } else if (tone === 'provoke' && secondary) {
+        messages.push(
+          makeMsg(
+            primary,
+            0,
+            '顺着圣意反咬同僚',
+            `${targetPrefix}陛下既问到此节，臣便不再替同僚遮掩！此事延宕至今，全因${secondary.name}暗中阻挠推诿、只顾${FACTION_LABELS[secondary.faction]}私利，陛下尽可当殿对质！`,
+          ),
+        )
+      } else if (tone === 'soothe') {
+        messages.push(
+          makeMsg(
+            primary,
+            0,
+            '神色稍霁，吐露几分实情',
+            `${targetPrefix}感蒙陛下宽仁垂询，臣敢说一句肺腑实话：「${speechSnippet}」看似棘手，实则症结在${primary.agenda.slice(0, 24)}。若陛下肯保臣不受言官诬劾，臣愿放手一搏！`,
+          ),
+        )
+      } else if (tone === 'whisper_probe') {
+        messages.push(
+          makeMsg(
+            primary,
+            0,
+            '喉结滚动，眼神闪躲',
+            `${targetPrefix}（听出天子话中带刺，冷汗涔涔）陛下此言……臣、臣岂敢怀有二心？前番虽有微瑕，实系部中经手胥吏玩忽，臣愿立刻复核清查，断不敢欺瞒圣听！`,
+          ),
+        )
+      } else {
+        messages.push(
+          makeMsg(
+            primary,
+            0,
+            '抱笏出班，切题奏对',
+            `${targetPrefix}回禀陛下，就「${speechSnippet}」一节，臣以为当务之急乃${primary.agenda.slice(0, 26)}，不可因循坐误战机。`,
+          ),
+        )
+      }
+
+      if (secondary) {
+        messages.push(
+          makeMsg(
+            secondary,
+            1,
+            tone === 'provoke' ? '面色铁青，当庭反噬' : '侧目审视，顺势补言',
+            tone === 'provoke'
+              ? `（怒极反笑，抢步出班）${primary.name}好一张毒口！你在御前借圣问泼臣脏水，却不提你自家门生侵吞银粮的旧账！请陛下遣厂卫一并严查！`
+              : `（微躬身补奏）陛下明鉴，${primary.name}所言固然有理，然眼下清压 ${state.qingPressure}、寇势 ${state.rebelStrength}，臣以为仍须兼顾${secondary.agenda.slice(0, 22)}，方免顾此失彼！`,
+          ),
+        )
+      }
+    }
+
+    // Evolve live minister stances & pressures
+    const extraTargetBoost = targetMinister ? 14 : 0
+    const interruptBoost = interruptedName ? 16 : 0
+    for (const msg of messages) {
+      if (msg.role !== 'minister' || !msg.speakerId) continue
+      const m = state.ministers[msg.speakerId]
+      if (!m) continue
+      const isPrimary = m.id === primary.id
+      const delta =
+        toneMeta.pressureDelta +
+        (isPrimary ? extraTargetBoost + interruptBoost : Math.round(toneMeta.pressureDelta * 0.45))
+      stanceUpdates[m.id] = evolveMinisterStance(m, stanceUpdates[m.id], delta)
+    }
+
+    const debateNote = interruptedName
+      ? `天子中途喝断${interruptedName}，殿中气压骤升，${primary.name}已显动摇。`
+      : targetMinister
+        ? `点名逼问${targetMinister.name}（当前承压 ${stanceUpdates[targetMinister.id]?.pressure ?? 50}/100），诸臣反应尽露端倪。`
+        : options?.autonomousClash
+          ? `诸臣在御前自行激辩，派系裂痕与各自算盘已暴露无遗。`
+          : `经此轮「${toneMeta.label}」，殿中立场分化愈发明朗。`
+
+    return {
+      newMessages: messages,
+      usedAI: false,
+      stanceUpdates,
+      tensionDelta: toneMeta.tensionDelta + (interruptedName ? 12 : 0),
+      debateNote,
+    }
+  }
+
+  // Standard fallback with full rival/ally/grudge rich generator
+  const baseMessages = buildOfflineAudienceRound(state, audience, emperorSpeech)
+  for (const msg of baseMessages) {
+    if (msg.role !== 'minister' || !msg.speakerId) continue
+    const m = state.ministers[msg.speakerId]
+    if (!m) continue
+    stanceUpdates[m.id] = evolveMinisterStance(m, stanceUpdates[m.id], toneMeta.pressureDelta)
+  }
+  return {
+    newMessages: baseMessages,
+    usedAI: false,
+    stanceUpdates,
+    tensionDelta: toneMeta.tensionDelta,
+    debateNote: `第 ${audience.round} 轮廷议完毕，诸臣各执一词，静候陛下追问或拍板。`,
+  }
+}
+
 export async function runAudienceRound(
   config: AIConfig,
   state: GameState,
   audience: ActiveAudience,
   emperorSpeech: string,
-): Promise<{
-  newMessages: AudienceMessage[]
-  usedAI: boolean
-  errorNote?: string
-}> {
+  options?: AudienceRoundOptions,
+): Promise<AudienceRoundResult> {
   const participants = audience.participantIds
     .map((id) => state.ministers[id])
     .filter((m): m is Minister => Boolean(m))
+  const tone: InterjectionTone = options?.autonomousClash
+    ? 'observe'
+    : (options?.tone ?? 'normal')
+  const toneMeta = INTERJECTION_TONE_META[tone]
+  const existingStances =
+    audience.ministerStances ?? buildInitialMinisterStances(state, audience.participantIds)
 
   if (!isAIConfigured(config) || !config.layers.audience) {
-    return {
-      newMessages: buildOfflineAudienceRound(state, audience, emperorSpeech),
-      usedAI: false,
-    }
+    return buildOfflineDebateRoundResult(state, audience, emperorSpeech, options)
   }
 
   const focusIds = collectAudienceFocusIds(state, audience)
@@ -693,20 +1095,52 @@ export async function runAudienceRound(
   const relationshipsSection = formatRelationshipsForPrompt(state, audience.participantIds)
 
   const transcript = audience.messages
-    .slice(-10)
-    .map((m) => `${m.speakerName}${m.mood ? `（${m.mood}）` : ''}：${m.content}`)
+    .slice(-12)
+    .map(
+      (m) =>
+        `${m.speakerName}${m.mood ? `（${m.mood}）` : ''}${m.interrupted ? '【遭陛下拍案打断】' : ''}：${m.content}`,
+    )
     .join('\n')
 
-  const systemPrompt = `你是《崇祯模拟器》的【乾清宫御前廷议多角色导演】。
-你要同时精准扮演在场的 2–4 位明末历史重臣，在陛下（玩家）质询后，安排 2–3 位大臣轮番出班发言、暗中交锋、互相甩锅、暗中帮腔或犯颜直谏。
+  const targetMinister = options?.targetMinisterId
+    ? state.ministers[options.targetMinisterId]
+    : null
+  const currentTension = audience.courtTension ?? 40
+
+  const stanceLines = participants
+    .map((m) => {
+      const st = existingStances[m.id]
+      return `- ${m.name}(id:${m.id})：当前姿态「${st?.label ?? '观望圣意'}」，承压 ${st?.pressure ?? 30}/100`
+    })
+    .join('\n')
+
+  const stageDirectives: string[] = [`【陛下本轮插话姿态】：${toneMeta.label} — ${toneMeta.promptDirective}`]
+  if (options?.interruptedMinisterName) {
+    stageDirectives.push(
+      `【⚡ 中途拍案打断事件】：陛下刚刚不等 ${options.interruptedMinisterName} 说完便骤然拍案插话喝断！第一位发言者必须直接对“被天子中途打断”做出震惊、慌乱或刚烈反击的即时反应！`,
+    )
+  }
+  if (targetMinister) {
+    stageDirectives.push(
+      `【🎯 靶向点名质询】：陛下此刻目光如炬直指 ${targetMinister.name}（id:${targetMinister.id}）！必须由 ${targetMinister.name} 率先出班接招，其余大臣可趁机补刀或圆场。`,
+    )
+  }
+  if (options?.autonomousClash) {
+    stageDirectives.push(
+      `【纵臣互辩模式】：陛下本轮未发一言、冷眼旁观，请让 2–3 位大臣直接互相点名辩驳、揭短甩锅、针锋相对，呈现真实明末朝堂“群臣互咬”名场面！`,
+    )
+  }
+
+  const systemPrompt = `你是《崇祯模拟器》的【乾清宫御前廷议多角色自由辩论导演】。
+你要同时精准扮演在场的 2–4 位明末历史重臣，在陛下（玩家）随时插话质询、打断或纵臣互辩后，安排 2–3 位大臣轮番出班交锋、互相甩锅、暗中帮腔或犯颜直谏。
 
 【扮演与戏剧冲突铁律】：
-1. 文风：半文言白话，有明末朝堂窒息感与刀光剑影，但不拗口；可适度穿插官场冷幽默（例如东林爱惜羽毛绝不背黑锅、勋贵哭穷、奸滑首辅打太极）。
-2. **必须翻旧账（长期记忆联动）**：仔细阅读【君臣旧账与朝野长期记忆】及【故友蒙难心结】。若陛下往年曾诛杀良将重臣（如袁崇焕、陈新甲等）、令大臣替罪顶缸、食言毁约、强推高阻力变法惹怒在场派系，或当前朝野寒心值偏高，在场大臣**必须隐晦或尖锐地翻旧账**！圆滑怯懦者借“前车之鉴”“臣不敢忘昔年旧案”阴阳敲打、借故推责；刚直忠烈者（如刘宗周、卢象升、孙传庭、倪元璐等）或故友蒙难者要直指君心、质问前事！
-3. **政敌必须互相拆台甩锅**：仔细阅读【在场重臣政敌与同党关系网】。凡互为政敌宿怨（rivals）者同列殿前，**必须互相拆台、冷嘲热讽、借题发挥、互相甩锅**，绝不让对方在御前轻易揽功或脱身。
-4. **同党必须暗中帮腔**：凡互为同党渊源（allies）者，一方遭陛下逼问或被政敌攻讦时，另一方须**适时圆场、暗中帮腔、递台阶或合力游说**。
-5. **政令通达与性格还原**：每位大臣严格忠实于自己的性格、派系、廉洁度、隐藏私心与惯用口吻。若皇帝猜忌值或寒心值高、或政令通达率低于 72%，怯懦/贪腐大臣会疯狂磕头打太极、阳奉阴违、报喜不报忧；唯极忠廉者才敢顶撞说实话。
-6. 严禁替皇帝说话，也不要直接念出系统数值标签；speakerId 必须严格选自当前在场重臣的 id 列表。
+1. 文风：半文言白话，有明末朝堂窒息感与刀光剑影，但不拗口；可适度穿插官场冷幽默。
+2. **即时响应插话与打断**：严格执行【陛下本轮插话姿态】、【中途拍案打断事件】、【靶向点名质询】与【纵臣互辩模式】；对话要紧扣前一句辩论内容针锋相对，绝不自说自话！
+3. **必须翻旧账（长期记忆联动）**：若【君臣旧账与朝野长期记忆】或【故友蒙难心结】存在诛杀良将、替罪顶缸、毁约或变法激变，在场大臣须隐晦或尖锐地翻旧账。
+4. **政敌互咬 & 同党帮腔**：互为政敌（rivals）者必互相拆台甩锅；互为同党（allies）者必适时圆场递台阶。
+5. **动态评估立场与承压**：为每位发言大臣返回简短的 stanceLabel（4字立场标签，如“汗流松口”“死谏不屈”“借势甩锅”“竭诚建言”）、stanceSide（support|oppose|evade|neutral）与 pressureDelta（-25 到 35）。
+6. 严禁替皇帝说话；speakerId 必须严格选自当前在场重臣的 id 列表。
 
 输出单个 JSON 对象：
 {
@@ -714,14 +1148,20 @@ export async function runAudienceRound(
     {
       "speakerId": "在场某位大臣的id",
       "mood": "4-14字神态动作描写，如：额头渗汗，偷瞥首辅",
-      "content": "35-150字极具个性的半文言白话朝堂发言"
+      "content": "35-150字极具个性的半文言白话朝堂发言",
+      "stanceLabel": "4字当前廷议姿态",
+      "stanceSide": "support" | "oppose" | "evade" | "neutral",
+      "pressureDelta": 10
     }
   ],
-  "narratorHint": "可选：一句话点破殿中政敌暗流、同党默契或旧账余波"
+  "narratorHint": "可选：一句话点破殿中政敌暗流、同党默契或旧账余波",
+  "tensionDelta": 8,
+  "debateNote": "一句话总结当前辩论焦灼点供陛下裁断参考"
 }`
 
   const userPrompt = `【廷议议题】：${audience.topic}
 【背景】：${audience.context}
+【当前殿堂张力】：${currentTension}/100（第 ${audience.round} 轮交锋）
 【当前大明朝局】：
 ${summarizeStateForPrompt(state)}
 
@@ -732,13 +1172,21 @@ ${relationshipsSection}
 【在场重臣档案】：
 ${formatParticipants(state, audience.participantIds)}
 
+【诸臣当前辩论承压】：
+${stanceLines}
+
 【此前殿中对话】：
 ${transcript || '（廷议甫开，群臣静候圣问）'}
 
-【陛下刚刚开口发问/斥责】：
-「${emperorSpeech}」
+${stageDirectives.join('\n')}
 
-请导演本轮 2–3 位重臣的精彩交锋（切记落实翻旧账、政敌互怼与同党帮腔），严格输出 JSON。`
+${
+  options?.autonomousClash
+    ? '【陛下举动】：端坐御案冷眼旁观，示意诸臣继续争辩。'
+    : `【陛下刚刚开口发问/插话】：\n「${emperorSpeech}」`
+}
+
+请导演本轮 2–3 位重臣的精彩交锋，严格输出 JSON。`
 
   try {
     const raw = await callChatCompletion(
@@ -747,15 +1195,24 @@ ${transcript || '（廷议甫开，群臣静候圣问）'}
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      { jsonMode: true, temperature: 0.82, maxTokens: 1100 },
+      { jsonMode: true, temperature: 0.84, maxTokens: 1200 },
     )
     const parsed = AudienceRoundSchema.parse(extractJsonObject(raw))
+    const stanceUpdates: Record<string, MinisterDebateStance> = { ...existingStances }
     const newMessages: AudienceMessage[] = parsed.speeches
       .map((sp, i): AudienceMessage | null => {
         const m =
           state.ministers[sp.speakerId] ??
           (participants.length > 0 ? participants[i % participants.length] : undefined)
         if (!m) return null
+        const delta = sp.pressureDelta ?? toneMeta.pressureDelta
+        stanceUpdates[m.id] = evolveMinisterStance(
+          m,
+          stanceUpdates[m.id],
+          delta,
+          sp.stanceLabel,
+          sp.stanceSide,
+        )
         return {
           id: `ai_aud_${Date.now()}_${i}`,
           role: 'minister',
@@ -776,11 +1233,17 @@ ${transcript || '（廷议甫开，群臣静候圣问）'}
         content: parsed.narratorHint,
       })
     }
-    return { newMessages, usedAI: true }
-  } catch (err) {
     return {
-      newMessages: buildOfflineAudienceRound(state, audience, emperorSpeech),
-      usedAI: false,
+      newMessages,
+      usedAI: true,
+      stanceUpdates,
+      tensionDelta: parsed.tensionDelta ?? toneMeta.tensionDelta,
+      debateNote: parsed.debateNote ?? parsed.narratorHint,
+    }
+  } catch (err) {
+    const fallback = buildOfflineDebateRoundResult(state, audience, emperorSpeech, options)
+    return {
+      ...fallback,
       errorNote: err instanceof Error ? err.message : 'AI 廷议调用失败，已切换本地对话',
     }
   }

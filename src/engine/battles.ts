@@ -439,11 +439,27 @@ export function resolveDecisiveBattle(
     resolved: true,
     result: outcome,
   }
+  const dateLabel = formatImperialDate(state.turn)
+  state.battleReports = [
+    {
+      id: `rep_${battle.id}_${state.turn}`,
+      battleId: battle.id,
+      turn: state.turn,
+      dateLabel,
+      title: battle.title,
+      subtitle: battle.subtitle,
+      theater: battle.theater,
+      enemyType: battle.enemyType,
+      enemyName: battle.enemyName,
+      outcome,
+    },
+    ...(state.battleReports ?? []),
+  ].slice(0, 12)
   state.chronicle = [
     {
       id: `bat_${battle.id}_${state.turn}`,
       turn: state.turn,
-      dateLabel: formatImperialDate(state.turn),
+      dateLabel,
       category: 'military' as const,
       text: `【${battle.title}】${summary}`,
     },

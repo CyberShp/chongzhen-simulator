@@ -1,5 +1,10 @@
 import { buildFallbackMemorialFromSeed } from '../data/fallbackMemorials'
 import { OFFICE_LABELS } from '../engine/dateUtils'
+import {
+  buildChainMemorialOffline,
+  createAIEmergentChain,
+  getDueEventChains,
+} from '../engine/eventChains'
 import { buildGroundTruthSeed } from '../engine/truthFactory'
 import type {
   AIConfig,
@@ -9,6 +14,7 @@ import type {
   GameState,
   GroundTruthFact,
   Memorial,
+  MemorialEventChain,
   Minister,
   ReformId,
   ReformState,
@@ -217,24 +223,186 @@ function formatSenderProfile(state: GameState, sender: Minister, involvedId?: st
 }
 
 /**
- * Layer 3 AI: Truth-First Dynamic Memorial Generator.
- * First builds a deterministic GroundTruthFact from the real GameState,
- * enriches it with ongoing high-resistance reforms, Grain Canal lifeline,
- * rebel campaign trajectory, and high-weight long-term court memories for
- * serialized cross-quarter drama, then asks the LLM to craft authentic Ming
- * bureaucratic rhetoric ("春秋笔法") plus an East Depot secret audit report.
+ * Layer 3b AI: Dynamic Memorial Event Chain Sequel Generator.
+ * Takes an active multi-quarter MemorialEventChain with the player's FULL decision history
+ * (including exact handwritten Custom Rescripts!) and generates the branching next chapter
+ * (Stage 2/3 or Climax 3/3) with authentic Ming court continuity.
+ */
+export async function generateAIChainFollowUpMemorial(
+  config: AIConfig,
+  state: GameState,
+  chain: MemorialEventChain,
+  salt = 1,
+): Promise<Memorial> {
+  if (!isAIConfigured(config) || !config.layers.memorials) {
+    return buildChainMemorialOffline(state, chain)
+  }
+
+  const sender =
+    state.ministers[chain.leadMinisterId] ??
+    Object.values(state.ministers).find((m) => m.status === 'active') ??
+    Object.values(state.ministers)[0]
+  const senderTitle = sender.office ? OFFICE_LABELS[sender.office] : '朝廷重臣'
+  const antagonist = chain.antagonistMinisterId
+    ? state.ministers[chain.antagonistMinisterId]
+    : undefined
+
+  const focusIds = [
+    sender.id,
+    sender.faction,
+    ...(antagonist ? [antagonist.id, antagonist.faction] : []),
+  ]
+  const relevantMemories = selectRelevantMemories(state, focusIds, 5)
+  const memoriesSection = formatMemoriesForPrompt(relevantMemories)
+  const continuitySection = buildContinuityHotspotsSection(state)
+
+  const historyText =
+    chain.history.length > 0
+      ? chain.history
+          .map(
+            (h) =>
+              `- 第 ${h.stage} 回（${h.dateLabel}）《${h.memorialTitle}》\n  陛下圣裁/朱批：「${h.playerDecision}」（分支标签：${h.branchTag}）\n  朝局结果：${h.outcomeSummary}`,
+          )
+          .join('\n')
+      : '（本事件链刚刚开启第一回）'
+
+  const isClimax = chain.currentStage >= chain.maxStages
+  const prevStep = chain.history[chain.history.length - 1]
+
+  const systemPrompt = `你是《崇祯模拟器》的【AI 动态奏折事件链总编剧】。
+你正在续写一部跨季连载的大明政局连环大案——《${chain.title}》的第 ${chain.currentStage}/${chain.maxStages} 回${isClimax ? '（终章大结局）' : '（危机深化/分支演化）'}。
+
+【事件链续写铁律】：
+1. **必须正面承接玩家上一回的具体抉择或亲笔朱批！** 绝不另起炉灶，必须把上一回的决策后果、反噬、伏笔或意外收获自然展开，让玩家产生强烈的“蝴蝶效应”沉浸感！
+2. 文风：半文言白话奏折（有晚明公文质感但畅达好读），结合【事件链前情记录】【大明朝局】【君臣长期记忆】与在场政敌派系关系。
+3. 提供 2–3 个高博弈选项（每个选项带 1–4 条合法白名单动作与 \`chainBranch\` 分支标识如 "iron_fist"|"compromise"|"secret_probe"|"audit_reveal"|"resolved_legacy"），若本折藏有幕后隐情，请附 1 个 \`requiresAudited: true\` 的【密查解锁】选项！
+4. ${isClimax ? '本回为事件链终章，请给出足以一锤定音、彻底解决或惨烈收场的终极抉择。' : '本回为中段承转，请将矛盾推向更高张力，为终章埋下明确悬念。'}
+
+${ACTION_CATALOG_PROMPT}
+
+请严格输出单个 JSON 对象（字段与动态奏折规范一致）：
+{
+  "title": "【连环案·${isClimax ? '终章' : `第${chain.currentStage}回`}】10-26字古风题名",
+  "content": "140-300字半文言白话奏折正文（明确呼应前情抉择与当前分支）",
+  "auditReport": "55-140字东厂/锦衣卫密折真相",
+  "choices": [
+    {
+      "id": "ch_s${chain.currentStage}_1",
+      "label": "简明选项标题",
+      "stampText": "4-16字朱砂短批",
+      "description": "一句话说明代价、收益与对后续分支的影响",
+      "tone": "rational" | "harsh" | "compromise" | "impulsive" | "audit_reveal",
+      "requiresAudited": false,
+      "chainBranch": "分支标识",
+      "actions": [ ... ],
+      "responseText": "45-120字接旨反应",
+      "chronicleText": "15-45字史官记述"
+    }
+  ]
+}`
+
+  const userPrompt = `【事件链档案】：《${chain.title}》（当前第 ${chain.currentStage}/${chain.maxStages} 回，当前分支：${chain.branchTag}，事件张力：${chain.tension}/100）
+${chain.nextStagePrompt ? `【上回预埋悬念】：${chain.nextStagePrompt}` : ''}
+
+【前情抉择脉络（务必直接承接！）】：
+${historyText}
+
+【当前大明朝局】：
+${summarizeStateForPrompt(state)}
+
+${continuitySection}
+
+${memoriesSection}
+
+【本折上奏官员】：
+${formatSenderProfile(state, sender, antagonist?.id)}
+
+请严格输出 JSON。`
+
+  try {
+    const raw = await callChatCompletion(
+      config,
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      { useFastModel: true, jsonMode: true, temperature: 0.8, maxTokens: 1500 },
+    )
+    const parsed = DynamicMemorialSchema.parse(extractJsonObject(raw))
+    return {
+      id: `ai_chain_${chain.id}_s${chain.currentStage}_${Date.now()}_${salt}`,
+      turn: state.turn,
+      title: parsed.title,
+      senderId: sender.id,
+      senderName: sender.name,
+      senderTitle,
+      senderFaction: sender.faction,
+      category: chain.category,
+      urgency: isClimax ? 'crisis' : 'urgent',
+      isHistorical: false,
+      isAiGenerated: true,
+      content: parsed.content,
+      groundTruth: {
+        distortion: isClimax ? 'honest' : 'partisan_slander',
+        summary: `AI 事件链「${chain.title}」第 ${chain.currentStage}/${chain.maxStages} 回（承接分支：${chain.branchTag}）。`,
+        region: chain.region,
+        army: chain.army,
+        involvedMinisterId: antagonist?.id ?? sender.id,
+        severity: isClimax ? 'large' : 'medium',
+        recommendedActionHint: '结合前情抉择与东厂密查定案，续写后续分支。',
+      },
+      audited: false,
+      auditReport: parsed.auditReport,
+      choices: parsed.choices,
+      chainMeta: {
+        chainId: chain.id,
+        chainTitle: chain.title,
+        stage: chain.currentStage,
+        maxStages: chain.maxStages,
+        previousSummary: prevStep
+          ? `[${prevStep.dateLabel} · 第 ${prevStep.stage} 回] 圣裁「${prevStep.playerDecision}」→ ${prevStep.outcomeSummary}`
+          : undefined,
+        branchTag: chain.branchTag,
+      },
+      resolved: false,
+    }
+  } catch {
+    return buildChainMemorialOffline(state, chain)
+  }
+}
+
+export interface DynamicMemorialGenerationOutput {
+  memorial: Memorial | null
+  emergentChain?: MemorialEventChain
+}
+
+/**
+ * Layer 3 AI: Truth-First Dynamic Memorial & Event Chain Generator.
+ * Prioritizes continuing any due active MemorialEventChain; otherwise builds a fresh
+ * Truth-First memorial that may optionally emit a `chainHook` to spawn an emergent multi-quarter arc.
  */
 export async function generateAIDynamicMemorial(
   config: AIConfig,
   state: GameState,
   salt = 1,
 ): Promise<Memorial | null> {
-  const seed = buildGroundTruthSeed(state, salt * 23)
-
   if (!isAIConfigured(config) || !config.layers.memorials) {
     return null
   }
 
+  // 1. Prioritize continuing an active event chain due next quarter (or now)
+  const upcomingChains = getDueEventChains(state, state.turn + 1)
+  if (upcomingChains.length > 0) {
+    const nextChain = upcomingChains[0]
+    const alreadyQueued = state.pregeneratedMemorials.some(
+      (m) => m.chainMeta?.chainId === nextChain.id && m.chainMeta?.stage === nextChain.currentStage,
+    )
+    if (!alreadyQueued) {
+      return generateAIChainFollowUpMemorial(config, state, nextChain, salt)
+    }
+  }
+
+  const seed = buildGroundTruthSeed(state, salt * 23)
   const senderTitle = seed.sender.office ? OFFICE_LABELS[seed.sender.office] : '朝廷重臣'
   const troubledReforms = getTroubledReforms(state)
   const leadReform = troubledReforms[0]
@@ -294,6 +462,8 @@ export async function generateAIDynamicMemorial(
       '满口仁义礼法实则党同伐异、恶意弹劾政敌或借旧账攻讦新政，将公事夹杂私人恩怨，措辞捕风捉影。',
   }
 
+  const canSuggestEmergentChain = (state.activeEventChains ?? []).filter((c) => !c.resolved).length < 2
+
   const systemPrompt = `你是《崇祯模拟器》的【明末春秋笔法连续剧奏折生成器】。
 根据规则引擎给定的【真实底层事实包】、【失真策略】以及【变法/漕运/流寇战线/君臣长期记忆】，用**半文言白话**（有古风疏奏味但通顺易读，偶带克制的明末官场冷幽默）撰写一本与玩家过往抉择环环相扣的明末支线奏折，并配套东厂密查报告与 3 个高策略抉择。
 
@@ -305,10 +475,15 @@ export async function generateAIDynamicMemorial(
    - 第 2 个为折中/另辟蹊径或代价迥异的策略；
    - 若失真策略不是 honest，第 3 个必须是 requiresAudited: true、tone: "audit_reveal" 的【密查解锁】雷霆揭穿选项！
 4. **善用新版高阶白名单动作**（每个 choice 的 actions 1–4 条，严禁编造字段）：
-   - 当本折类别为「变法拉锯 (reform)」或涉及五大变法时，务必在选项中使用 ADVANCE_REFORM（合理给出 push 强推 / compromise 妥协降阻 / suspend 暂缓的策略分化）！
-   - 当本折涉及前线空虚、流寇逼近重镇或关外告急时，可在合理选项中使用 REDEPLOY_ARMY（并在 description 中提醒“调兵耗时一季，原驻地防务暂空”）！
+   - 当本折类别为「变法拉锯 (reform)」或涉及五大变法时，务必在选项中使用 ADVANCE_REFORM！
+   - 当本折涉及前线空虚、流寇逼近重镇或关外告急时，可在合理选项中使用 REDEPLOY_ARMY！
    - 当本折涉及大运河淤塞、粮船被劫或江南护漕时，使用 ADJUST_GLOBAL (stat: "grainCanalHealth")！
-   - 当某个严苛/阴险/戏剧化选项会引发君臣失信、替罪顶缸、强推变法宿怨或党争清算时，可附带 1 条 RECORD_GRUDGE（weight 5–9），为后续乾清宫廷议大臣翻旧账埋下长线伏笔！
+   - 当某个严苛/阴险/戏剧化选项会引发君臣失信、替罪顶缸或强推变法宿怨时，可附带 1 条 RECORD_GRUDGE（weight 5–9）！
+${
+  canSuggestEmergentChain
+    ? '5. **可选事件链钩子 (chainHook)**：若本折牵扯极佳的跨季悬念（如走私黑幕、贪腐窝案、变法串联），可附带 `chainHook: { title, nextStagePrompt }`，引擎将自动把它升级为三季连载的动态事件链！'
+    : ''
+}
 
 ${ACTION_CATALOG_PROMPT}
 
@@ -317,6 +492,7 @@ ${ACTION_CATALOG_PROMPT}
   "title": "10-28字古风奏折题名，如：江南巡按奏报商税清丈罢市疏",
   "content": "130-280字半文言白话奏折正文（自然承接旧账/变法/战线脉络）",
   "auditReport": "50-130字东厂/锦衣卫密折真相",
+  "chainHook": { "title": "可选：12字以内连环案总标题", "nextStagePrompt": "可选：下一回悬念提示" },
   "choices": [
     {
       "id": "c1",
@@ -325,6 +501,7 @@ ${ACTION_CATALOG_PROMPT}
       "description": "一句话说明代价与效果",
       "tone": "rational" | "harsh" | "compromise" | "impulsive" | "audit_reveal",
       "requiresAudited": false,
+      "chainBranch": "可选分支标签",
       "actions": [ ... ],
       "responseText": "40-110字接旨反应",
       "chronicleText": "15-45字史官记述"
@@ -360,10 +537,10 @@ ${formatSenderProfile(state, seed.sender, effectiveGroundTruth.involvedMinisterI
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      { useFastModel: true, jsonMode: true, temperature: 0.78, maxTokens: 1450 },
+      { useFastModel: true, jsonMode: true, temperature: 0.78, maxTokens: 1500 },
     )
     const parsed = DynamicMemorialSchema.parse(extractJsonObject(raw))
-    return {
+    const built: Memorial = {
       id: `ai_mem_${state.turn}_${Date.now()}_${salt}`,
       turn: state.turn,
       title: parsed.title,
@@ -382,7 +559,25 @@ ${formatSenderProfile(state, seed.sender, effectiveGroundTruth.involvedMinisterI
       choices: parsed.choices,
       resolved: false,
     }
+    if (canSuggestEmergentChain && parsed.chainHook) {
+      const emergent = createAIEmergentChain(state, built, parsed.chainHook)
+      built.chainMeta = {
+        chainId: emergent.id,
+        chainTitle: emergent.title,
+        stage: 1,
+        maxStages: emergent.maxStages,
+        branchTag: 'initial',
+      }
+      // Attach emergent chain metadata via non-enumerable or helper? Better: keep pure on Memorial
+      // and store emergent hook in groundTruth.recommendedActionHint if needed, OR let caller call extractEmergentChainFromMemorial!
+      ;(built as Memorial & { _emergentChain?: MemorialEventChain })._emergentChain = emergent
+    }
+    return built
   } catch {
     return buildFallbackMemorialFromSeed(state, seed, salt)
   }
+}
+
+export function extractEmergentChain(memorial: Memorial): MemorialEventChain | undefined {
+  return (memorial as Memorial & { _emergentChain?: MemorialEventChain })._emergentChain
 }

@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Feather,
+  Link2,
   Loader2,
   Lock,
   MessageSquareQuote,
@@ -146,7 +147,13 @@ export function MemorialDesk() {
                 <div className="memorial-tab-top">
                   <span>
                     卷 {idx + 1} ·{' '}
-                    {m.isHistorical ? '史实要案' : m.isAiGenerated ? 'AI 密奏' : '通政急递'}
+                    {m.chainMeta
+                      ? `事件链 ${m.chainMeta.stage}/${m.chainMeta.maxStages}`
+                      : m.isHistorical
+                        ? '史实要案'
+                        : m.isAiGenerated
+                          ? 'AI 密奏'
+                          : '通政急递'}
                   </span>
                   {m.resolved ? (
                     <span className="seal-stamp seal-stamp-jade" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
@@ -155,6 +162,10 @@ export function MemorialDesk() {
                   ) : m.urgency === 'crisis' ? (
                     <span className="seal-stamp seal-stamp-solid" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
                       十万火急
+                    </span>
+                  ) : m.chainMeta ? (
+                    <span className="seal-stamp seal-stamp-gold" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
+                      连环案
                     </span>
                   ) : (
                     <span className="seal-stamp" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
@@ -172,6 +183,9 @@ export function MemorialDesk() {
         {activeMemorial ? (() => {
           const draftAdvice = evaluateCabinetDraft(game, activeMemorial)
           const senderMinister = game.ministers[activeMemorial.senderId]
+          const linkedChain = activeMemorial.chainMeta
+            ? (game.activeEventChains ?? []).find((c) => c.id === activeMemorial.chainMeta?.chainId)
+            : undefined
           return (
           <article key={activeMemorial.id} className="memorial-sheet paper-surface">
             <div className="memorial-sheet-inner">
@@ -185,11 +199,13 @@ export function MemorialDesk() {
                   />
                   <div>
                     <div className="memorial-eyebrow">
-                      {activeMemorial.isHistorical
-                        ? '内阁封进 · 崇祯朝史实要案'
-                        : activeMemorial.isAiGenerated
-                          ? '通政司急递 · AI 春秋笔法动态折'
-                          : '通政司封进 · 地方章奏'}
+                      {activeMemorial.chainMeta
+                        ? `跨季连环事件链 · 《${activeMemorial.chainMeta.chainTitle}》 第 ${activeMemorial.chainMeta.stage}/${activeMemorial.chainMeta.maxStages} 回`
+                        : activeMemorial.isHistorical
+                          ? '内阁封进 · 崇祯朝史实要案'
+                          : activeMemorial.isAiGenerated
+                            ? '通政司急递 · AI 春秋笔法动态折'
+                            : '通政司封进 · 地方章奏'}
                     </div>
                     <h1 className="memorial-title">{activeMemorial.title}</h1>
                     <div className="memorial-sender">
@@ -202,10 +218,62 @@ export function MemorialDesk() {
                       {activeMemorial.isHistorical && (
                         <span className="seal-stamp seal-stamp-gold">正史节点</span>
                       )}
+                      {activeMemorial.chainMeta && (
+                        <span className="seal-stamp seal-stamp-solid">
+                          连环案 {activeMemorial.chainMeta.stage}/{activeMemorial.chainMeta.maxStages}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
+
+              {/* V3.2 Event Chain Continuity Recap Box */}
+              {activeMemorial.chainMeta && (
+                <div className="event-chain-recap" role="region" aria-label="连环事件链前情脉络">
+                  <div className="event-chain-recap-head">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 700 }}>
+                      <Link2 size={13} color="#9d2820" />
+                      连环事件链 · 《{activeMemorial.chainMeta.chainTitle}》
+                    </span>
+                    <div className="event-chain-stage-dots">
+                      {Array.from({ length: activeMemorial.chainMeta.maxStages }, (_, i) => {
+                        const s = i + 1
+                        const done = s < activeMemorial.chainMeta!.stage
+                        const current = s === activeMemorial.chainMeta!.stage
+                        return (
+                          <span
+                            key={s}
+                            className={`chain-dot ${done ? 'done' : current ? 'current' : ''}`}
+                          >
+                            {s === activeMemorial.chainMeta!.maxStages ? '终' : `第${s}回`}
+                          </span>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  {linkedChain && linkedChain.history.length > 0 ? (
+                    <div className="event-chain-history-list">
+                      {linkedChain.history.map((step) => (
+                        <div key={step.stage} className="event-chain-history-item">
+                          <strong>
+                            [{step.dateLabel} · 第 {step.stage} 回]
+                          </strong>{' '}
+                          圣裁「{step.playerDecision}」→ {step.outcomeSummary}
+                        </div>
+                      ))}
+                    </div>
+                  ) : activeMemorial.chainMeta.previousSummary ? (
+                    <div className="event-chain-history-item">
+                      {activeMemorial.chainMeta.previousSummary}
+                    </div>
+                  ) : (
+                    <div className="event-chain-history-item">
+                      本折系三季连环大案开篇，你今日之朱批或选项将直接决定次季分支走向。
+                    </div>
+                  )}
+                </div>
+              )}
 
               <p className="memorial-body-text">{activeMemorial.content}</p>
 

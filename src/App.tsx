@@ -13,6 +13,7 @@ import { OnboardingTour } from './components/OnboardingTour'
 import { ChronicleModal, QuarterModal } from './components/QuarterModal'
 import { ReformsWindow } from './components/ReformsWindow'
 import { SaveManagerModal } from './components/SaveManagerModal'
+import { ScrollExportModal } from './components/ScrollExportModal'
 import { StrategyMapCanvas } from './components/StrategyMapCanvas'
 import { SystemDock } from './components/SystemDock'
 import { TitleScreen } from './components/TitleScreen'
@@ -80,6 +81,7 @@ export function App() {
       <SaveManagerModal />
       <AISettingsModal />
       <CodexModal />
+      <ScrollExportModal />
 
       {toasts.length > 0 && (
         <div className="toast-stack" aria-live="polite">

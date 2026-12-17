@@ -1,6 +1,12 @@
 import { OFFICE_LABELS } from '../engine/dateUtils'
+import {
+  buildChainMemorialOffline,
+  getDueEventChains,
+  pickEligibleChainTemplate,
+  spawnEventChain,
+} from '../engine/eventChains'
 import { buildGroundTruthSeed, type TruthGenerationSeed } from '../engine/truthFactory'
-import type { GameState, Memorial, MemorialChoice } from '../engine/types'
+import type { GameState, Memorial, MemorialChoice, MemorialEventChain } from '../engine/types'
 import { HISTORICAL_EVENTS } from './historicalEvents'
 import { PALACE_MEMORIALS } from './palaceEvents'
 import { SIDE_MEMORIALS, type SideMemorialDef } from './sideMemorials'
@@ -446,11 +452,14 @@ export function assembleTurnMemorials(state: GameState): {
   memorials: Memorial[]
   newlyTriggeredEventIds: string[]
   newlyTriggeredSideMemorialIds: string[]
+  newlySpawnedChains: MemorialEventChain[]
   consumedPregeneratedCount: number
 } {
   const memorials: Memorial[] = []
   const newlyTriggeredEventIds: string[] = []
   const newlyTriggeredSideMemorialIds: string[] = []
+  const newlySpawnedChains: MemorialEventChain[] = []
+  const coveredChainIds = new Set<string>()
 
   // 1. Due historical events (at most 1 major historical event per quarter to keep pacing tight)
   for (const evt of HISTORICAL_EVENTS) {
@@ -464,16 +473,42 @@ export function assembleTurnMemorials(state: GameState): {
     break
   }
 
-  // 2. Consume pre-generated AI memorials if queued
+  // 2. Consume pre-generated AI memorials if queued (may already include AI-written chain sequels)
   let consumedPregeneratedCount = 0
   const targetCount = memorials.length > 0 ? 2 : 3
   for (const pre of state.pregeneratedMemorials) {
     if (memorials.length >= targetCount) break
     memorials.push({ ...pre, turn: state.turn })
+    if (pre.chainMeta?.chainId) {
+      coveredChainIds.add(pre.chainMeta.chainId)
+    }
     consumedPregeneratedCount++
   }
 
-  // 3. Fill with handcrafted, non-repeating side memorials tailored to current imperial dynamics
+  // 3. Emit at most 1 due active Event Chain sequel not yet covered by AI queue
+  if (memorials.length < targetCount) {
+    const dueChains = getDueEventChains(state, state.turn).filter((c) => !coveredChainIds.has(c.id))
+    if (dueChains.length > 0) {
+      const chain = dueChains[0]
+      memorials.push(buildChainMemorialOffline(state, chain))
+      coveredChainIds.add(chain.id)
+    } else if (
+      (state.activeEventChains ?? []).filter((c) => !c.resolved).length === 0 &&
+      state.turn >= 3 &&
+      state.turn % 3 === 0
+    ) {
+      // Seed 1 fresh state-reactive multi-quarter Event Chain when desk has no active arc
+      const tpl = pickEligibleChainTemplate(state)
+      if (tpl) {
+        const spawned = spawnEventChain(state, tpl)
+        newlySpawnedChains.push(spawned)
+        memorials.push(buildChainMemorialOffline(state, spawned))
+        coveredChainIds.add(spawned.id)
+      }
+    }
+  }
+
+  // 4. Fill with handcrafted, non-repeating side memorials tailored to current imperial dynamics
   const triggeredSideSet = new Set<string>(state.triggeredSideMemorialIds ?? [])
   while (memorials.length < targetCount) {
     const picked = pickNextSideMemorial(state, triggeredSideSet, memorials)
@@ -483,7 +518,7 @@ export function assembleTurnMemorials(state: GameState): {
     triggeredSideSet.add(picked.def.id)
   }
 
-  // 4. Fill any remaining slot with Truth-First local fallback memorials
+  // 5. Fill any remaining slot with Truth-First local fallback memorials
   let salt = 1
   while (memorials.length < targetCount) {
     const seed = buildGroundTruthSeed(state, salt * 19)
@@ -495,6 +530,7 @@ export function assembleTurnMemorials(state: GameState): {
     memorials,
     newlyTriggeredEventIds,
     newlyTriggeredSideMemorialIds,
+    newlySpawnedChains,
     consumedPregeneratedCount,
   }
 }

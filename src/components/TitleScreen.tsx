@@ -48,7 +48,7 @@ export function TitleScreen() {
         <div className="title-era-line">
           <span>天启七年 · 丁卯仲秋</span>
           <span>·</span>
-          <span>大明十七年危局政略 · V3.0</span>
+          <span>大明十七年危局政略 · V3.2</span>
         </div>
 
         <div className="title-heading-row">
@@ -273,16 +273,16 @@ export function TitleScreen() {
 
         <div className="title-features">
           <div>
-            <b>御笔亲批 · 长期记忆</b>：手写任意朱批由 AI 转译，朝堂重臣铭记历次杀臣、毁约与变法旧账。
+            <b>御前廷议 · 自由插话</b>：点名质询、纵臣互辩并随时拍案打断，实时牵动大臣承压与殿堂张力。
           </div>
           <div>
-            <b>平台召对 · 多臣廷议</b>：直面袁崇焕、孙传庭、温体仁、王承恩实时辩论甩锅，套话逼问并当庭拍板。
+            <b>动态奏折 · 跨季事件链</b>：三季连环大案紧扣你的朱批与密查演化分支，AI 续写因果余波。
           </div>
           <div>
-            <b>变法拉锯 · 跨区调兵</b>：推进五项中兴变法化解派系反扑，拆东补西调度关宁秦军、死守江南漕运。
+            <b>起居注长图 · 决战战报</b>：一键生成 2x 高清锦绫起居注、兵部急递战报与《毅宗本纪》收藏长卷。
           </div>
           <div>
-            <b>十重终局 · 大明图鉴</b>：收录十重结局、三十位晚明名臣录与十二项功过勋章，局末纂修《毅宗本纪》。
+            <b>十重终局 · 三剧本开局</b>：天启七年 / 崇祯九年 / 甲申百日三剧本，收录 30 名臣工笔画像与铁人鉴证。
           </div>
         </div>
 
@@ -297,7 +297,7 @@ export function TitleScreen() {
           }}
         >
           <BookOpen size={14} />
-          支持 DeepSeek / Gemini / OpenAI / 本地 Ollama 自带 Key 接入；不填 Key 亦可 100% 完整单机游玩。
+          支持 DeepSeek / 硅基流动 / 通义 / 智谱 / Kimi / Gemini / OpenAI / Ollama / LM Studio 及自定义 CORS 代理；无 Key 亦可 100% 单机游玩。
         </p>
       </section>
     </main>

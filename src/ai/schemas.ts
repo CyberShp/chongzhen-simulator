@@ -224,11 +224,16 @@ export const AudienceRoundSchema = z.object({
         speakerId: z.string(),
         mood: z.string().max(32),
         content: z.string().min(4).max(260),
+        stanceLabel: z.string().max(18).optional(),
+        stanceSide: z.enum(['support', 'oppose', 'evade', 'neutral']).optional(),
+        pressureDelta: z.number().min(-25).max(35).optional(),
       }),
     )
     .min(1)
     .max(4),
   narratorHint: z.string().max(120).optional(),
+  tensionDelta: z.number().min(-25).max(30).optional(),
+  debateNote: z.string().max(90).optional(),
 })
 
 export const AudienceDecreeSchema = z.object({
@@ -242,6 +247,12 @@ export const DynamicMemorialSchema = z.object({
   title: z.string().min(4).max(50),
   content: z.string().min(30).max(560),
   auditReport: z.string().min(16).max(300),
+  chainHook: z
+    .object({
+      title: z.string().min(3).max(28),
+      nextStagePrompt: z.string().min(8).max(180),
+    })
+    .optional(),
   choices: z
     .array(
       z.object({
@@ -251,6 +262,7 @@ export const DynamicMemorialSchema = z.object({
         description: z.string().min(4).max(100),
         tone: z.enum(['rational', 'harsh', 'compromise', 'impulsive', 'audit_reveal']),
         requiresAudited: z.boolean().optional(),
+        chainBranch: z.string().max(24).optional(),
         actions: z.array(WhitelistedActionSchema).min(1).max(4),
         responseText: z.string().min(6).max(220),
         chronicleText: z.string().min(4).max(120),

@@ -274,5 +274,16 @@ export function migrateGameState(raw: GameState): GameState {
     state.activeBattle = null
   }
 
+  // Backfill V3.2 event chains & battle reports onto older saves
+  if (!Array.isArray(state.activeEventChains)) {
+    state.activeEventChains = []
+  }
+  if (!Array.isArray(state.completedEventChainIds)) {
+    state.completedEventChainIds = []
+  }
+  if (!Array.isArray(state.battleReports)) {
+    state.battleReports = []
+  }
+
   return state
 }

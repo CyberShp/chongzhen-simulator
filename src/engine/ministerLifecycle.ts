@@ -20,6 +20,15 @@ const ELDER_RETIRE_WINDOWS: ReadonlyArray<{ id: string; turn: number; note: stri
   },
 ]
 
+const MIDGAME_TALENT_NOTICE_IDS: ReadonlyArray<string> = [
+  'lu_xiangsheng',
+  'hong_chengchou',
+  'sun_chuanting',
+  'song_yingxing',
+  'zheng_zhilong',
+  'yang_sichang',
+]
+
 function vacateOfficeOfMinister(state: GameState, ministerId: string): OfficeId | null {
   for (const officeId of Object.keys(state.offices) as OfficeId[]) {
     if (state.offices[officeId] === ministerId) {
@@ -32,13 +41,17 @@ function vacateOfficeOfMinister(state: GameState, ministerId: string): OfficeId 
 
 /**
  * Evaluates living minister lifecycle arcs every quarter:
- * 1) Frontier commander defection / mutiny under severe arrears + low loyalty + high chillingEffect
- * 2) Upright scholar resignation / dead-remonstrance under extreme suspicion & Donglin collapse
- * 3) Saboteur corruption exposure when sabotageCount >= 3
- * 4) Natural passing of elder statesmen unless well-cared-for (high loyalty & gentle court)
+ * 1) Frontier & central commander defection / mutiny under severe arrears + low loyalty + high chillingEffect
+ * 2) Upright scholar / able pragmatist resignation under extreme terror & collapse
+ * 3) Nobles passive boycott when clan stipend reform triggers severe noble backlash
+ * 4) Saboteur corruption exposure when sabotageCount >= 3
+ * 5) Natural passing / retirement of elder statesmen unless well-cared-for
+ * 6) Mid-game historical talent availability notices
  */
 export function tickMinisterLifecycle(state: GameState, events: string[]): void {
-  // 1. Frontier commander defection risk (e.g., 祖大寿 / 洪承畴 / 吴三桂 under crushing arrears & distrust)
+  let majorCrisisTriggered = false
+
+  // 1a. Frontier commander defection risk (e.g., 祖大寿 / 洪承畴 / 吴三桂 under crushing arrears & distrust)
   const liaodongCmdId = state.offices.liaodong_commander
   const liaodongCmd = liaodongCmdId ? state.ministers[liaodongCmdId] : undefined
   const guanning = state.armies.guanning
@@ -67,11 +80,48 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
       summary: `辽东督师${liaodongCmd.name}因久欠边饷与圣心多疑而叛降后金，满朝震骇、互相指责误国。`,
       weight: 10,
     })
-    return
+    majorCrisisTriggered = true
   }
 
-  // 2. Upright Donglin / scholar resignation under extreme royal terror
-  if (state.emperor.suspicion >= 82 && state.factions.donglin.satisfaction <= 18 && state.turn >= 8) {
+  // 1b. Central anti-rebel commander mutiny / defection risk under crushing arrears & chilling terror
+  const rebelCmdId = state.offices.rebel_commander
+  const rebelCmd = rebelCmdId ? state.ministers[rebelCmdId] : undefined
+  const qinjun = state.armies.qinjun
+  if (
+    !majorCrisisTriggered &&
+    rebelCmd &&
+    rebelCmd.status === 'active' &&
+    rebelCmd.loyalty <= 28 &&
+    qinjun.arrearsMonths >= 9 &&
+    state.chillingEffect >= 52 &&
+    state.turn >= 14
+  ) {
+    rebelCmd.status = 'defected'
+    rebelCmd.office = null
+    vacateOfficeOfMinister(state, rebelCmd.id)
+    state.rebelStrength = clamp(state.rebelStrength + 10, 0, 100)
+    state.regions.central.control = clamp(state.regions.central.control - 10, 0, 100)
+    qinjun.strength = clamp(qinjun.strength - 14, 10, 100)
+    state.emperor.prestige = clamp(state.emperor.prestige - 7, 0, 100)
+
+    const msg = `【中军兵变】五省剿匪督师${rebelCmd.name}久遭欠饷且寒心于朝廷严苛，麾下兵变溃散、竟倒戈附贼！中原防线大震！`
+    events.push(msg)
+    appendCourtMemory(state, {
+      kind: 'broken_promise',
+      involvedIds: [rebelCmd.id, rebelCmd.faction, 'pragmatists'],
+      summary: `五省剿匪督师${rebelCmd.name}因久欠秦军粮饷与朝野寒心，麾下兵变溃散倒戈，中原战局骤恶。`,
+      weight: 9,
+    })
+    majorCrisisTriggered = true
+  }
+
+  // 2a. Upright Donglin / scholar resignation under extreme royal terror
+  if (
+    !majorCrisisTriggered &&
+    state.emperor.suspicion >= 82 &&
+    state.factions.donglin.satisfaction <= 18 &&
+    state.turn >= 8
+  ) {
     const sittingUpright = (Object.values(state.offices) as Array<string | null>)
       .map((id) => (id ? state.ministers[id] : undefined))
       .find(
@@ -100,8 +150,55 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
         summary: `直臣${sittingUpright.name}痛陈圣上苛察寡恩，挂印辞官而去，士林为之寒心。`,
         weight: 8,
       })
-      return
+      majorCrisisTriggered = true
     }
+  }
+
+  // 2b. Able pragmatist resignation under extreme chilling terror
+  if (!majorCrisisTriggered && state.chillingEffect >= 72 && state.turn >= 10) {
+    const sittingPragmatist = (Object.values(state.offices) as Array<string | null>)
+      .map((id) => (id ? state.ministers[id] : undefined))
+      .find(
+        (m): m is Minister =>
+          Boolean(
+            m &&
+              m.status === 'active' &&
+              m.faction === 'pragmatists' &&
+              m.ability >= 78 &&
+              m.loyalty <= 30,
+          ),
+      )
+
+    if (sittingPragmatist) {
+      sittingPragmatist.status = 'dismissed'
+      sittingPragmatist.office = null
+      vacateOfficeOfMinister(state, sittingPragmatist.id)
+      events.push(
+        `【能臣挂印】实干重臣${sittingPragmatist.name}见朝堂严苛寒心、任事愈多获咎愈重，黯然挂印辞官归田！`,
+      )
+      appendCourtMemory(state, {
+        kind: 'factional_purge',
+        involvedIds: [sittingPragmatist.id, 'pragmatists'],
+        summary: `实干能臣${sittingPragmatist.name}因朝野寒心彻骨而挂印辞官，务实诸臣无不心灰意冷。`,
+        weight: 8,
+      })
+      majorCrisisTriggered = true
+    }
+  }
+
+  // 2c. Nobles passive boycott when clan stipend reform provokes furious noble backlash
+  if (
+    state.factions.nobles.satisfaction <= 20 &&
+    state.reforms?.clan_stipend_cut &&
+    state.reforms.clan_stipend_cut.status !== 'idle' &&
+    !state.flags.nobles_strike_warned &&
+    state.turn >= 10
+  ) {
+    state.flags.nobles_strike_warned = true
+    state.armies.jingying.morale = clamp(state.armies.jingying.morale - 8, 0, 100)
+    events.push(
+      '【勋贵抵制】裁减宗禄触动勋贵根本，京师诸公侯闭门称病、怠慢京营操演，京师三大营士气受挫（-8）！',
+    )
   }
 
   // 3. Chronic saboteur exposure (triggers once per culprit when sabotageCount reaches 3)
@@ -121,7 +218,7 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
     }
   }
 
-  // 4. Natural passing of elder late-Ming statesmen (can be delayed +8 quarters if high loyalty >= 85 & low chillingEffect <= 35)
+  // 4a. Natural passing of elder late-Ming statesmen (can be delayed +8 quarters if high loyalty >= 85 & low chillingEffect <= 35)
   for (const elder of ELDER_RETIRE_WINDOWS) {
     const m = state.ministers[elder.id]
     if (!m || m.status === 'dead' || m.status === 'executed') continue
@@ -132,6 +229,39 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
       vacateOfficeOfMinister(state, m.id)
       events.push(`【老臣凋零】${elder.note}`)
       break
+    }
+  }
+
+  // 4b. Elder Donglin statesman Han Kuang retires voluntarily at Turn 22 unless deeply loyal (>= 88)
+  const hanKuang = state.ministers.han_kuang
+  if (
+    state.turn === 22 &&
+    hanKuang &&
+    hanKuang.status === 'active' &&
+    hanKuang.loyalty < 88
+  ) {
+    hanKuang.status = 'dismissed'
+    hanKuang.office = null
+    vacateOfficeOfMinister(state, hanKuang.id)
+    events.push(
+      '【老臣致仕】东林宿老韩爌年迈体衰，上疏乞骸骨告老还乡，已辞去在任官职。',
+    )
+  }
+
+  // 5. Mid-game historical talent availability notices (non-blocking)
+  for (const talentId of MIDGAME_TALENT_NOTICE_IDS) {
+    const m = state.ministers[talentId]
+    if (!m) continue
+    const noticeKey = `talent_notice_${m.id}`
+    if (
+      state.turn === m.availableFromTurn &&
+      m.status === 'idle' &&
+      !state.flags[noticeKey]
+    ) {
+      state.flags[noticeKey] = true
+      events.push(
+        `【才俊候补】${m.name}（${m.bio.slice(0, 22)}…）已可于【六部朝堂】简拔任用！`,
+      )
     }
   }
 }

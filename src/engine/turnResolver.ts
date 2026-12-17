@@ -3,6 +3,7 @@ import {
   cloneGameState,
   computeCorruptionRate,
   computeExecutionEfficiency,
+  getActiveAllySynergies,
   getActiveRivalConflicts,
 } from './actions'
 import { checkEligibleDecisiveBattle } from './battles'
@@ -17,6 +18,7 @@ import {
 import type {
   ArmyId,
   ChronicleEntry,
+  FactionId,
   GameState,
   GazetteItem,
   QuarterSummary,
@@ -231,7 +233,7 @@ export function resolveQuarter(baseState: GameState): GameState {
   const { season } = turnToDate(state.turn)
   const climate = getClimateForTurn(state.turn)
 
-  // 0. Refresh corruption & execution efficiency, warn on severe rival gridlock
+  // 0. Refresh corruption & execution efficiency, warn on severe rival gridlock & ally clique expansion
   state.fiscal.corruptionRate = computeCorruptionRate(state)
   state.executionEfficiency = computeExecutionEfficiency(state)
   if (state.executionEfficiency < 0.72) {
@@ -248,6 +250,50 @@ export function resolveQuarter(baseState: GameState): GameState {
       events.push(
         `【政令壅塞】朝野寒心、派系离心，政令通达率仅余 ${Math.round(state.executionEfficiency * 100)}%，赈灾催饷屡遭敷衍！`,
       )
+    }
+  }
+
+  const allyPairs = getActiveAllySynergies(state)
+  if (allyPairs.length >= 2) {
+    const factionCounts: Record<FactionId, number> = {
+      donglin: 0,
+      eunuch: 0,
+      nobles: 0,
+      pragmatists: 0,
+    }
+    for (const pair of allyPairs) {
+      factionCounts[pair.a.faction] += 1
+      factionCounts[pair.b.faction] += 1
+    }
+    const dominantFactionId = (Object.keys(factionCounts) as FactionId[]).sort((fa, fb) => {
+      const diff = factionCounts[fb] - factionCounts[fa]
+      if (diff !== 0) return diff
+      return state.factions[fb].influence - state.factions[fa].influence
+    })[0]
+    if (dominantFactionId && factionCounts[dominantFactionId] > 0) {
+      const dominantFaction = state.factions[dominantFactionId]
+      dominantFaction.influence = clamp(dominantFaction.influence + 2, 0, 100)
+      const warnKey = `ally_clique_warned_${dominantFactionId}`
+      if (dominantFaction.influence >= 72 && !state.flags[warnKey]) {
+        state.flags[warnKey] = true
+        const dominantAllyNames = Array.from(
+          new Set(
+            allyPairs
+              .flatMap((p) => [p.a, p.b])
+              .filter((m) => m.faction === dominantFactionId)
+              .map((m) => m.name),
+          ),
+        )
+        const displayNames =
+          dominantAllyNames.length > 0
+            ? dominantAllyNames.slice(0, 3).join('、')
+            : Array.from(new Set(allyPairs.flatMap((p) => [p.a.name, p.b.name])))
+                .slice(0, 3)
+                .join('、')
+        events.push(
+          `【同党坐大】${displayNames}等同党连袂在朝，虽一时增效，却助长${dominantFaction.shortName}势力升至 ${dominantFaction.influence}，朝堂渐生门户坐大之忧！`,
+        )
+      }
     }
   }
 
@@ -439,7 +485,13 @@ export function resolveQuarter(baseState: GameState): GameState {
         ? 'reform'
         : ev.includes('太仓') || ev.includes('漕运')
           ? 'fiscal'
-          : 'military'
+          : ev.includes('同党坐大') ||
+              ev.includes('才俊候补') ||
+              ev.includes('挂印') ||
+              ev.includes('老臣') ||
+              ev.includes('厂卫暗报')
+            ? 'personnel'
+            : 'military'
     state.chronicle = [
       {
         id: `qev_${state.turn}_${Math.random().toString(36).slice(2, 7)}`,

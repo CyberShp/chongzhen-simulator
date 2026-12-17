@@ -94,6 +94,37 @@ export function getActiveRivalConflicts(
   return pairs
 }
 
+/**
+ * Finds all pairs of active office-holders who are mutual or declared political allies.
+ */
+export function getActiveAllySynergies(
+  state: GameState,
+): Array<{ a: Minister; b: Minister }> {
+  const officeMinisters: Minister[] = []
+  const seenIds = new Set<string>()
+  for (const officeId of Object.keys(state.offices) as OfficeId[]) {
+    const mid = state.offices[officeId]
+    if (!mid || seenIds.has(mid)) continue
+    const minister = state.ministers[mid]
+    if (minister && minister.status === 'active') {
+      seenIds.add(mid)
+      officeMinisters.push(minister)
+    }
+  }
+
+  const pairs: Array<{ a: Minister; b: Minister }> = []
+  for (let i = 0; i < officeMinisters.length; i += 1) {
+    const a = officeMinisters[i]
+    for (let j = i + 1; j < officeMinisters.length; j += 1) {
+      const b = officeMinisters[j]
+      if (a.allies?.includes(b.id) || b.allies?.includes(a.id)) {
+        pairs.push({ a, b })
+      }
+    }
+  }
+  return pairs
+}
+
 export function computeCorruptionRate(state: GameState): number {
   const activeOfficeIds = Object.keys(state.offices) as OfficeId[]
   let totalIntegrity = 0
@@ -118,7 +149,7 @@ export function computeCorruptionRate(state: GameState): number {
 /**
  * Computes imperial decree execution efficiency (0.45 - 1.05).
  * Driven by Grand Secretary loyalty & ability, minimum faction satisfaction,
- * global chillingEffect, and active political rival conflicts within the cabinet.
+ * global chillingEffect, active political rival conflicts, and active ally synergies within the cabinet.
  */
 export function computeExecutionEfficiency(state: GameState): number {
   let eff = 0.91
@@ -152,6 +183,10 @@ export function computeExecutionEfficiency(state: GameState): number {
   // 4. Active rival conflicts among sitting office-holders
   const rivalPairs = getActiveRivalConflicts(state)
   eff -= Math.min(0.24, rivalPairs.length * 0.06)
+
+  // 5. Active ally synergies among sitting office-holders (+3% per pair, capped at +9%)
+  const allyPairs = getActiveAllySynergies(state)
+  eff += Math.min(0.09, allyPairs.length * 0.03)
 
   return Number(clamp(eff, 0.45, 1.05).toFixed(2))
 }
@@ -547,7 +582,14 @@ export function executeActions(
           break
         }
         const faction = state.factions[minister.faction]
-        const priorOfficeLabel = minister.office ? OFFICE_LABELS[minister.office] : faction.shortName
+        const wasImprisoned = minister.status === 'imprisoned'
+        const priorOfficeLabel = minister.office
+          ? OFFICE_LABELS[minister.office]
+          : wasImprisoned
+            ? '诏狱在押旧臣'
+            : faction.shortName
+        const evidenceKey = `saboteur_exposed_${minister.id}`
+        const hasEvidence = Boolean(state.flags[evidenceKey])
 
         if (action.measure === 'praise') {
           minister.loyalty = clamp(minister.loyalty + 14, 0, 100)
@@ -566,9 +608,18 @@ export function executeActions(
           }
           minister.status = 'dismissed'
           minister.loyalty = clamp(minister.loyalty - 18, 0, 100)
-          faction.satisfaction = clamp(faction.satisfaction - 10, 0, 100)
-          state.chillingEffect = clamp(state.chillingEffect + 9, 0, 100)
-          effectSummaries.push(`罢免${minister.name}官职（朝野寒心 +9）`)
+          if (hasEvidence) {
+            faction.satisfaction = clamp(faction.satisfaction - 4, 0, 100)
+            state.chillingEffect = clamp(state.chillingEffect + 2, 0, 100)
+            state.emperor.prestige = clamp(state.emperor.prestige + 2, 0, 100)
+            state.flags[evidenceKey] = false
+            minister.sabotageCount = 0
+            effectSummaries.push(`凭东厂铁证罢免${minister.name}官职（朝野寒心 +2、威望 +2）`)
+          } else {
+            faction.satisfaction = clamp(faction.satisfaction - 10, 0, 100)
+            state.chillingEffect = clamp(state.chillingEffect + 9, 0, 100)
+            effectSummaries.push(`罢免${minister.name}官职（朝野寒心 +9）`)
+          }
         } else if (action.measure === 'imprison') {
           if (minister.office) {
             state.offices[minister.office] = null
@@ -597,33 +648,94 @@ export function executeActions(
           }
           faction.satisfaction = clamp(faction.satisfaction - 22, 0, 100)
           faction.influence = clamp(faction.influence - 10, 0, 100)
-          state.chillingEffect = clamp(state.chillingEffect + 22, 0, 100)
           state.emperor.suspicion = clamp(state.emperor.suspicion + 10, 0, 100)
-          state.emperor.prestige = clamp(state.emperor.prestige + 4, 0, 100)
-          effectSummaries.push(`敕令处决${minister.name}以正国法！满朝噤若寒蝉（寒心 +22）`)
-          appendCourtMemory(state, {
-            kind: 'execution',
-            involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 4)],
-            summary: `陛下敕令处决${priorOfficeLabel}${minister.name}，满朝噤若寒蝉，其旧部同党铭记此血债。`,
-            weight: minister.ability >= 80 || minister.integrity >= 75 ? 10 : 8,
-          })
+          if (hasEvidence) {
+            state.chillingEffect = clamp(state.chillingEffect + 10, 0, 100)
+            state.emperor.prestige = clamp(state.emperor.prestige + 6, 0, 100)
+            state.flags[evidenceKey] = false
+            minister.sabotageCount = 0
+            effectSummaries.push(
+              wasImprisoned
+                ? `凭东厂铁证将诏狱在押之${minister.name}明正典刑！罪证确凿（寒心 +10、威望 +6）`
+                : `凭东厂铁证处决${minister.name}以正国法！罪证确凿（寒心 +10、威望 +6）`,
+            )
+            appendCourtMemory(state, {
+              kind: 'execution',
+              involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 4)],
+              summary: `陛下凭东厂铁证敕令处决${priorOfficeLabel}${minister.name}，虽罪证确凿，其同党仍暗自悚然。`,
+              weight: minister.ability >= 80 || minister.integrity >= 75 ? 8 : 6,
+            })
+          } else {
+            state.chillingEffect = clamp(state.chillingEffect + 22, 0, 100)
+            state.emperor.prestige = clamp(state.emperor.prestige + 4, 0, 100)
+            effectSummaries.push(
+              wasImprisoned
+                ? `敕令将诏狱在押之${minister.name}押赴西市处斩！满朝噤若寒蝉（寒心 +22）`
+                : `敕令处决${minister.name}以正国法！满朝噤若寒蝉（寒心 +22）`,
+            )
+            appendCourtMemory(state, {
+              kind: 'execution',
+              involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 4)],
+              summary: `陛下敕令处决${priorOfficeLabel}${minister.name}，满朝噤若寒蝉，其旧部同党铭记此血债。`,
+              weight: minister.ability >= 80 || minister.integrity >= 75 ? 10 : 8,
+            })
+          }
         } else if (action.measure === 'confiscate') {
-          // Seize corrupt wealth: more silver if low integrity!
-          const seized = clamp(Math.round((105 - minister.integrity) * 1.1), 15, 110)
+          // Seize corrupt wealth: more silver if low integrity, +25% with Dongchang evidence!
+          const seized = hasEvidence
+            ? clamp(Math.round((105 - minister.integrity) * 1.1 * 1.25), 20, 140)
+            : clamp(Math.round((105 - minister.integrity) * 1.1), 15, 110)
           state.fiscal.neitang = Math.round(state.fiscal.neitang + seized)
           if (minister.office) {
             state.offices[minister.office] = null
             minister.office = null
           }
           minister.status = 'imprisoned'
-          faction.satisfaction = clamp(faction.satisfaction - 18, 0, 100)
-          state.chillingEffect = clamp(state.chillingEffect + 14, 0, 100)
-          effectSummaries.push(`抄没${minister.name}家产，得脏银 ${seized} 万两归入内帑`)
+          if (hasEvidence) {
+            faction.satisfaction = clamp(faction.satisfaction - 6, 0, 100)
+            state.chillingEffect = clamp(state.chillingEffect + 4, 0, 100)
+            state.emperor.prestige = clamp(state.emperor.prestige + 3, 0, 100)
+            state.flags[evidenceKey] = false
+            minister.sabotageCount = 0
+            effectSummaries.push(
+              `凭东厂铁证抄没${minister.name}家产并下诏狱，追赃 ${seized} 万两归入内帑（寒心仅 +4、威望 +3）`,
+            )
+            appendCourtMemory(state, {
+              kind: 'factional_purge',
+              involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 2)],
+              summary: `陛下凭东厂铁证籍没${priorOfficeLabel}${minister.name}家产追赃 ${seized} 万两充内帑，百官见罪证确凿不敢多言。`,
+              weight: 5,
+            })
+          } else {
+            faction.satisfaction = clamp(faction.satisfaction - 18, 0, 100)
+            state.chillingEffect = clamp(state.chillingEffect + 14, 0, 100)
+            effectSummaries.push(`抄没${minister.name}家产，得脏银 ${seized} 万两归入内帑`)
+            appendCourtMemory(state, {
+              kind: 'factional_purge',
+              involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 2)],
+              summary: `陛下籍没${priorOfficeLabel}${minister.name}家产得银 ${seized} 万两充内帑，${faction.shortName}人人自危。`,
+              weight: 8,
+            })
+          }
+        } else if (action.measure === 'pardon') {
+          if (minister.status !== 'imprisoned') {
+            warnings.push(`${minister.name}并非诏狱在押之身，无须平反释狱`)
+            break
+          }
+          minister.status = 'idle'
+          minister.office = null
+          minister.loyalty = clamp(minister.loyalty + 18, 0, 100)
+          faction.satisfaction = clamp(faction.satisfaction + 8, 0, 100)
+          state.chillingEffect = clamp(state.chillingEffect - 7, 0, 100)
+          state.flags[evidenceKey] = false
+          effectSummaries.push(
+            `诏释${minister.name}出诏狱、准其戴罪候用（寒心 -7、忠诚 +18）`,
+          )
           appendCourtMemory(state, {
-            kind: 'factional_purge',
+            kind: 'heroic_save',
             involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 2)],
-            summary: `陛下籍没${priorOfficeLabel}${minister.name}家产得银 ${seized} 万两充内帑，${faction.shortName}人人自危。`,
-            weight: 8,
+            summary: `陛下法外施仁，诏释在押旧臣${minister.name}出诏狱并准其戴罪候用，${faction.shortName}与同僚颇感圣恩。`,
+            weight: 6,
           })
         }
         break

@@ -294,7 +294,7 @@ export type WhitelistedAction =
       type: 'DISCIPLINE_MINISTER'
       ministerId?: string
       office?: OfficeId
-      measure: 'praise' | 'reprimand' | 'dismiss' | 'imprison' | 'execute' | 'confiscate'
+      measure: 'praise' | 'reprimand' | 'dismiss' | 'imprison' | 'execute' | 'confiscate' | 'pardon'
     }
   | {
       type: 'APPOINT_MINISTER'
@@ -462,6 +462,19 @@ export interface Memorial {
   customRescript?: string
   resolutionResponse?: string
   resolutionEffects?: string[]
+}
+
+export type RemonstranceResolutionMode = 'force' | 'cane' | 'revise' | 'audience'
+
+export interface PendingRemonstrance {
+  memorialId: string
+  memorialTitle: string
+  choice: MemorialChoice
+  secretaryName: string
+  secretarySupportsChoice: boolean
+  censorTitle: string
+  censorSpeech: string
+  donglinInfluence: number
 }
 
 export interface ChronicleEntry {

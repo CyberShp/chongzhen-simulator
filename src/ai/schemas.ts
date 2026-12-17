@@ -152,7 +152,7 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
     type: z.literal('DISCIPLINE_MINISTER'),
     ministerId: z.string().optional(),
     office: OfficeIdSchema.optional(),
-    measure: z.enum(['praise', 'reprimand', 'dismiss', 'imprison', 'execute', 'confiscate']),
+    measure: z.enum(['praise', 'reprimand', 'dismiss', 'imprison', 'execute', 'confiscate', 'pardon']),
   }),
   z.object({
     type: z.literal('APPOINT_MINISTER'),

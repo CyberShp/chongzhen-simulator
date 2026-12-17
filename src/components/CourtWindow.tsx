@@ -2,12 +2,17 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  Flame,
   Gauge,
+  Handshake,
   Landmark,
+  Lock,
   MessageSquareQuote,
+  ShieldAlert,
+  Skull,
 } from 'lucide-react'
 import { useState } from 'react'
-import { getActiveRivalConflicts } from '../engine/actions'
+import { getActiveAllySynergies, getActiveRivalConflicts } from '../engine/actions'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { FactionId, OfficeId } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
@@ -26,6 +31,8 @@ export function CourtWindow() {
   const officeIds = Object.keys(game.offices) as OfficeId[]
   const factionIds = Object.keys(game.factions) as FactionId[]
   const rivalConflicts = getActiveRivalConflicts(game)
+  const allySynergies = getActiveAllySynergies(game)
+  const allyBonusPct = Math.min(9, allySynergies.length * 3)
   const efficiencyPct = Math.round((game.executionEfficiency ?? 0.85) * 100)
   const activeOfficeMinisterIds = new Set(
     officeIds.map((o) => game.offices[o]).filter((id): id is string => Boolean(id)),
@@ -41,6 +48,10 @@ export function CourtWindow() {
 
   const candidates = Object.values(game.ministers).filter(
     (m) => (m.status === 'idle' || m.status === 'dismissed') && m.availableFromTurn <= game.turn,
+  )
+
+  const imprisonedMinisters = Object.values(game.ministers).filter(
+    (m) => m.status === 'imprisoned',
   )
 
   const toggleSummonMinister = (id: string) => {
@@ -66,7 +77,7 @@ export function CourtWindow() {
     <GameWindow
       id="court"
       title="六部朝堂 · 派系与官署"
-      subtitle={`政令通达 ${efficiencyPct}% · 候选名臣 ${candidates.length} 位 · 政敌内耗 ${rivalConflicts.length} 组`}
+      subtitle={`政令通达 ${efficiencyPct}% · 候选名臣 ${candidates.length} 位 · 同党 ${allySynergies.length} / 政敌 ${rivalConflicts.length}${imprisonedMinisters.length > 0 ? ` · 诏狱 ${imprisonedMinisters.length} 人` : ''}`}
       icon={<Landmark size={16} />}
       badge={
         efficiencyPct < 72 ? (
@@ -105,6 +116,20 @@ export function CourtWindow() {
               </div>
             ) : (
               <div className="rival-conflict-ok">六部督师同舟共济，无政敌同朝掣肘</div>
+            )}
+            {allySynergies.length > 0 && (
+              <div className="ally-synergy-alert">
+                <Handshake size={12} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span>
+                  <strong>同朝同党协同（+{allyBonusPct}%）：</strong>
+                  {allySynergies.map((pair) => `${pair.a.name} ✦ ${pair.b.name}`).join('；')}
+                  {allySynergies.length >= 2 && (
+                    <span className="ally-synergy-warn">
+                      （注意：同党多人在朝将逐季助长本派势力）
+                    </span>
+                  )}
+                </span>
+              </div>
             )}
           </div>
 
@@ -203,11 +228,20 @@ export function CourtWindow() {
                 .map((id) => game.ministers[id])
                 .filter((m): m is NonNullable<typeof m> => Boolean(m))
               const hasActiveClash = rivalItems.some((r) => activeOfficeMinisterIds.has(r.id))
+              const hasActiveSynergy = allyItems.some((a) => activeOfficeMinisterIds.has(a.id))
+              const hasEvidence = Boolean(minister && game.flags[`saboteur_exposed_${minister.id}`])
+
+              const sortedCandidates = [...candidates].sort((a, b) => {
+                const aPref = a.preferredOffices.includes(officeId) ? 0 : 1
+                const bPref = b.preferredOffices.includes(officeId) ? 0 : 1
+                if (aPref !== bPref) return aPref - bPref
+                return b.ability - a.ability
+              })
 
               return (
                 <article
                   key={officeId}
-                  className={`office-card ${isOpen ? 'expanded' : ''} ${hasActiveClash ? 'clash' : ''}`}
+                  className={`office-card ${isOpen ? 'expanded' : ''} ${hasActiveClash ? 'clash' : ''} ${hasEvidence ? 'has-evidence' : ''}`}
                 >
                   <div
                     className="office-card-head"
@@ -263,10 +297,29 @@ export function CourtWindow() {
                     </span>
                   </div>
 
-                  {/* Quick inline rival clash pill even when collapsed */}
-                  {hasActiveClash && !isOpen && (
-                    <div className="office-clash-mini">
-                      ⚔ 与同朝政敌内耗中
+                  {/* Quick inline status strip (Eastern Depot evidence visible in both collapsed & expanded states) */}
+                  {(hasEvidence || (!isOpen && (hasActiveClash || hasActiveSynergy))) && (
+                    <div className="office-card-badges">
+                      {hasEvidence && (
+                        <span
+                          className="office-evidence-badge"
+                          title="东厂已握其阳奉阴违贪墨铁证：抄家/罢免寒心大减、追赃 +25% 且增威望"
+                        >
+                          <ShieldAlert size={11} />
+                          东厂铁证
+                        </span>
+                      )}
+                      {hasEvidence && isOpen && (
+                        <span className="office-evidence-note">
+                          已握阳奉阴违贪墨铁证：抄家/罢免寒心大减、追赃 +25% 且增威望
+                        </span>
+                      )}
+                      {!isOpen && hasActiveClash && (
+                        <span className="office-clash-tag">⚔ 与同朝政敌内耗中</span>
+                      )}
+                      {!isOpen && hasActiveSynergy && (
+                        <span className="office-synergy-tag">✦ 同党同朝协同</span>
+                      )}
                     </div>
                   )}
 
@@ -302,11 +355,23 @@ export function CourtWindow() {
                                 <div className="office-rel-line">
                                   <span className="codex-rel-label ally">同党</span>
                                   <div className="office-rel-tags">
-                                    {allyItems.map((a) => (
-                                      <span key={a.id} className="codex-rel-tag ally">
-                                        {a.name}
-                                      </span>
-                                    ))}
+                                    {allyItems.map((a) => {
+                                      const inOffice = activeOfficeMinisterIds.has(a.id)
+                                      return (
+                                        <span
+                                          key={a.id}
+                                          className={`codex-rel-tag ally ${inOffice ? 'active-synergy' : ''}`}
+                                          title={
+                                            inOffice
+                                              ? `${a.name}当前同朝在任，正在提供同党协同（政令通达 +3%）`
+                                              : undefined
+                                          }
+                                        >
+                                          {a.name}
+                                          {inOffice ? '·同朝' : ''}
+                                        </span>
+                                      )
+                                    })}
                                   </div>
                                 </div>
                               )}
@@ -324,7 +389,7 @@ export function CourtWindow() {
                           aria-label={`任免${OFFICE_LABELS[officeId]}`}
                           className="mini-select"
                           value=""
-                          disabled={game.actionPoints < 1 || candidates.length === 0}
+                          disabled={game.actionPoints < 1 || sortedCandidates.length === 0}
                           onChange={(e) => {
                             const newId = e.target.value
                             if (!newId) return
@@ -339,19 +404,21 @@ export function CourtWindow() {
                           }}
                         >
                           <option value="">换将 / 补缺 (1点)</option>
-                          {candidates.map((c) => (
+                          {sortedCandidates.map((c) => (
                             <option key={c.id} value={c.id}>
+                              {c.preferredOffices.includes(officeId) ? '★ ' : ''}
                               {c.name}（能{c.ability}/廉{c.integrity}）
                             </option>
                           ))}
                         </select>
 
                         {minister && (
-                          <div className="office-btn-pair">
+                          <div className="office-btn-pair office-discipline-chain">
                             <button
                               type="button"
-                              className="btn-link-ink"
+                              className="btn-link-ink btn-link-jade"
                               disabled={game.actionPoints < 1}
+                              title="御墨慰勉：忠诚 +14 · 派系满意 +6 · 寒心 -5（消耗 1 政令点）"
                               onClick={() =>
                                 executeImperialDecree(
                                   `褒奖${minister.name}`,
@@ -366,20 +433,67 @@ export function CourtWindow() {
                             </button>
                             <button
                               type="button"
-                              className="btn-link-ink btn-link-crimson"
+                              className="btn-link-ink btn-link-amber"
                               disabled={game.actionPoints < 1}
-                              title="拿问下狱并抄没其贪墨私产入内帑（大幅增寒心值）"
+                              title="严旨切责：忠诚 -8 · 威望 +2 · 寒心 +4（留任戴罪，消耗 1 政令点）"
                               onClick={() =>
                                 executeImperialDecree(
-                                  `抄没${minister.name}`,
+                                  `切责${minister.name}`,
                                   1,
-                                  [{ type: 'DISCIPLINE_MINISTER', ministerId: minister.id, measure: 'confiscate' }],
-                                  `帝诏锦衣卫拿问${minister.name}并籍其家产入内帑。`,
+                                  [{ type: 'DISCIPLINE_MINISTER', ministerId: minister.id, measure: 'reprimand' }],
+                                  `帝降严旨切责${minister.name}，着其戴罪立功。`,
                                   'personnel',
                                 )
                               }
                             >
-                              抄家下狱
+                              切责
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn-link-ink ${hasEvidence ? 'btn-link-evidence-soft' : 'btn-link-ochre'}`}
+                              disabled={game.actionPoints < 1}
+                              title={
+                                hasEvidence
+                                  ? '凭东厂铁证免职转入候补：寒心仅 +2 · 派系满意 -4 · 威望 +2（消耗 1 政令点）'
+                                  : '温和去职转入候补：忠诚 -18 · 派系满意 -10 · 寒心 +9（消耗 1 政令点）'
+                              }
+                              onClick={() =>
+                                executeImperialDecree(
+                                  hasEvidence ? `铁证免职${minister.name}` : `罢免${minister.name}`,
+                                  1,
+                                  [{ type: 'DISCIPLINE_MINISTER', ministerId: minister.id, measure: 'dismiss' }],
+                                  hasEvidence
+                                    ? `帝凭东厂铁证罢免${minister.name}官职，以儆效尤。`
+                                    : `帝令${minister.name}致仕罢免，暂归闲散候用。`,
+                                  'personnel',
+                                )
+                              }
+                            >
+                              {hasEvidence ? '铁证免职' : '致仕罢免'}
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn-link-ink ${hasEvidence ? 'btn-link-evidence-hot' : 'btn-link-crimson'}`}
+                              disabled={game.actionPoints < 1}
+                              title={
+                                hasEvidence
+                                  ? '凭东厂铁证籍没家产入内帑并下诏狱：寒心仅 +4 · 追赃 +25% · 威望 +3（消耗 1 政令点）'
+                                  : '拿问下狱并抄没其贪墨私产入内帑：派系满意 -18 · 寒心 +14（消耗 1 政令点）'
+                              }
+                              onClick={() =>
+                                executeImperialDecree(
+                                  hasEvidence ? `铁证抄没${minister.name}` : `抄没${minister.name}`,
+                                  1,
+                                  [{ type: 'DISCIPLINE_MINISTER', ministerId: minister.id, measure: 'confiscate' }],
+                                  hasEvidence
+                                    ? `帝凭东厂铁证诏锦衣卫拿问${minister.name}并籍其家产入内帑。`
+                                    : `帝诏锦衣卫拿问${minister.name}并籍其家产入内帑。`,
+                                  'personnel',
+                                )
+                              }
+                            >
+                              {hasEvidence && <Flame size={11} />}
+                              {hasEvidence ? '铁证抄没' : '抄家下狱'}
                             </button>
                           </div>
                         )}
@@ -391,6 +505,159 @@ export function CourtWindow() {
             })}
           </div>
         </section>
+
+        {/* Jinyiwei Imperial Prison Roster (锦衣卫诏狱名录) */}
+        {imprisonedMinisters.length > 0 && (
+          <section className="prison-roster-section">
+            <div className="section-subhead prison-roster-head">
+              <span className="prison-roster-title">
+                <Lock size={13} />
+                诏狱在押旧臣（{imprisonedMinisters.length} 人）
+              </span>
+              <span className="prison-roster-hint">锦衣卫北镇抚司 · 均耗 1 政令点</span>
+            </div>
+
+            <div className="prison-roster-grid">
+              {imprisonedMinisters.map((prisoner) => {
+                const factionInfo = game.factions[prisoner.faction]
+                const hasPrisonerEvidence = Boolean(game.flags[`saboteur_exposed_${prisoner.id}`])
+                const sortedOffices = [...officeIds].sort((a, b) => {
+                  const aPref = prisoner.preferredOffices.includes(a) ? 0 : 1
+                  const bPref = prisoner.preferredOffices.includes(b) ? 0 : 1
+                  return aPref - bPref
+                })
+
+                return (
+                  <article key={prisoner.id} className="prison-card">
+                    <div className="prison-card-main">
+                      <MinisterPortrait
+                        ministerId={prisoner.id}
+                        name={prisoner.name}
+                        size="sm"
+                        status={prisoner.status}
+                      />
+                      <div className="prison-card-info">
+                        <div className="prison-card-top">
+                          <span className="prison-minister-name">{prisoner.name}</span>
+                          <span className={`prison-faction-pill faction-${prisoner.faction}`}>
+                            {factionInfo?.shortName ?? prisoner.faction}
+                          </span>
+                          {hasPrisonerEvidence && (
+                            <span
+                              className="office-evidence-badge"
+                              title="东厂已握其贪墨铁证：诏狱处斩寒心减半（+10）且威望 +6"
+                            >
+                              <ShieldAlert size={10} />
+                              东厂铁证
+                            </span>
+                          )}
+                        </div>
+                        <div className="office-mini-stats prison-mini-stats">
+                          <span>
+                            能 <b>{prisoner.ability}</b>
+                          </span>
+                          <span>
+                            廉{' '}
+                            <b style={{ color: prisoner.integrity < 35 ? 'var(--vermilion)' : undefined }}>
+                              {prisoner.integrity}
+                            </b>
+                          </span>
+                          <span>
+                            忠 <b>{prisoner.loyalty}</b>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="prison-card-actions">
+                      <button
+                        type="button"
+                        className="btn-link-ink btn-link-jade"
+                        disabled={game.actionPoints < 1}
+                        title="平反释出诏狱、转入闲散候补：忠诚 +18 · 派系满意 +8 · 寒心 -7（消耗 1 政令点）"
+                        onClick={() =>
+                          executeImperialDecree(
+                            `平反释狱${prisoner.name}`,
+                            1,
+                            [{ type: 'DISCIPLINE_MINISTER', ministerId: prisoner.id, measure: 'pardon' }],
+                            `帝诏平反${prisoner.name}、释出锦衣卫诏狱，准其戴罪候用。`,
+                            'personnel',
+                          )
+                        }
+                      >
+                        平反释狱
+                      </button>
+
+                      <select
+                        aria-label={`破格起复${prisoner.name}至官署`}
+                        className="mini-select prison-reappoint-select"
+                        value=""
+                        disabled={game.actionPoints < 1}
+                        title="直接自诏狱破格起复授官：忠诚 +8 · 派系满意 +6 · 载入救臣记忆（消耗 1 政令点）"
+                        onChange={(e) => {
+                          const targetOffice = e.target.value as OfficeId | ''
+                          if (!targetOffice) return
+                          executeImperialDecree(
+                            `破格起复${prisoner.name}`,
+                            1,
+                            [{ type: 'APPOINT_MINISTER', ministerId: prisoner.id, office: targetOffice }],
+                            `帝破格诏释诏狱旧臣${prisoner.name}，即授${OFFICE_LABELS[targetOffice]}。`,
+                            'personnel',
+                          )
+                        }}
+                      >
+                        <option value="">破格起复至…</option>
+                        {sortedOffices.map((oId) => {
+                          const isPref = prisoner.preferredOffices.includes(oId)
+                          const currentId = game.offices[oId]
+                          const currentHolder = currentId ? game.ministers[currentId]?.name : null
+                          return (
+                            <option key={oId} value={oId}>
+                              {isPref ? '★ ' : ''}
+                              {OFFICE_LABELS[oId]}
+                              {isPref ? '（适任）' : ''}
+                              {currentHolder ? ` · 替${currentHolder}` : ' · 空缺'}
+                            </option>
+                          )
+                        })}
+                      </select>
+
+                      <button
+                        type="button"
+                        className="btn-link-ink btn-link-execute"
+                        disabled={game.actionPoints < 1}
+                        title={
+                          hasPrisonerEvidence
+                            ? `⚠ 不可逆处斩警告（凭东厂铁证）：永久处决${prisoner.name}，派系满意 -22 · 势力 -10 · 寒心 +10 · 猜忌 +10 · 威望 +6（消耗 1 政令点）`
+                            : `⚠ 不可逆处斩警告：永久处决${prisoner.name}，满朝噤若寒蝉！派系满意 -22 · 势力 -10 · 寒心 +22 · 猜忌 +10 · 威望 +4（消耗 1 政令点）`
+                        }
+                        onClick={() =>
+                          executeImperialDecree(
+                            `诏狱处斩${prisoner.name}`,
+                            1,
+                            [{ type: 'DISCIPLINE_MINISTER', ministerId: prisoner.id, measure: 'execute' }],
+                            `帝降朱批敕令于锦衣卫诏狱处斩${prisoner.name}，以正国法。`,
+                            'personnel',
+                          )
+                        }
+                      >
+                        <Skull size={11} />
+                        诏狱处斩
+                      </button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+
+            <div className="prison-execute-warning">
+              <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <span>
+                朱批警示：「诏狱处斩」将永久诛杀在押旧臣并载入史册，大幅推高朝野寒心与猜忌、重创原派系满意，请陛下三思。
+              </span>
+            </div>
+          </section>
+        )}
       </div>
     </GameWindow>
   )

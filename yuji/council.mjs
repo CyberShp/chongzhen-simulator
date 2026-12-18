@@ -1,6 +1,8 @@
 // 这是一组本局拟答。远在军中、乡里的当事人由当朝臣工讨论，不能隔空入殿。
 import { effects, pending, play } from './game.mjs'
 import { talentList } from './talent.mjs'
+import { frontCommand, scoutReport, sunAuthority } from './frontier.mjs'
+import { hasPayReview } from './ledger.mjs'
 
 export function roster(s) {
   const c = s.court
@@ -26,7 +28,8 @@ export function roster(s) {
   add('censor', '兵科给事中', '科道', '敢问谁保举、谁复核，重视原卷和回执。')
   add('attendant', '御前近侍', '内廷传宣', '先保御前安危，可另递一件密报，不能凭口信调银。')
   if (s.talent.yuan.phase === 'here' && (s.front.commander === 'yuan' || !s.decisions.some(d => d.id === 'command') && s.turn <= 4)) {
-    add('yuan', '袁崇焕', s.front.commander === 'yuan' ? '奉命督师，候对' : '奉召抵京，候议辽事', '谈守边须一同议饷械、举人和调兵，受命前不自称督师。')
+    const role = s.front.commander !== 'yuan' ? '奉召抵京，候议辽事' : frontCommand(s).left ? '奉命督师，尚未接印' : '督师已接印，候对'
+    add('yuan', '袁崇焕', role, '谈守边须一同议饷械、举人和调兵。' + frontCommand(s).text)
   }
   return entries
 }
@@ -48,8 +51,8 @@ const cnRules = [
   ['island', /东江|皮岛|毛文龙|登莱/],
   ['bi', /毕自严/], ['xu', /徐光启/], ['sun', /孙承宗/], ['yuan', /袁崇焕|袁督师|王之臣|督辽|督师|关宁|辽东/],
   ['transport', /运道|粮车|军粮|海运|邻镇|借粮|漕运|粮草|粮道|船|仓粮/],
-  ['pay', /欠饷|军饷|营饷|太仓|内帑|新饷|国库|领状|收单|借商|民欠|欠银|银两|钱粮|核饷|对册/],
-  ['front', /关外|秋防|边防|骑兵|探马|堡|兵力|哨骑|战守|出兵|火炮|驻防|军情/],
+  ['pay', /欠饷|军饷|营饷|太仓|内帑|新饷|国库|库银|领状|收单|借商|民欠|欠银|银两|钱粮|核饷|对册/],
+  ['front', /关外|秋防|边防|骑兵|探马|堡|兵力|哨骑|战守|出兵|火炮|驻防|军情|远哨|哨线|哨路|烽堠|斥候/],
 ]
 const cnCases = {
   palaceGate: 'seal', palaceDesk: 'desk', palaceCui: 'cui', palaceWei: 'wei', palaceRegister: 'case',
@@ -61,28 +64,45 @@ const cnCases = {
 const cnNum = n => Number(n.toFixed(2))
 
 function cnRecognize(text) {
+  if (/太仓|内帑|新饷|国库|库银/.test(text) && /多少|几两|几万|几何|余银|余额|尚余|还剩|可支/.test(text)) return 'pay'
+  if (/孙承宗/.test(text) && /接援|出堡|交印|接印|节制/.test(text)) return 'sun'
+  if (/远哨|哨线|哨路|烽堠|斥候/.test(text)) return 'front'
+  if (/关宁听谁节制/.test(text) || /交印|接印/.test(text) && !/厂|卫|魏|崔|司礼/.test(text)) return 'yuan'
+  if (/袁崇[焕煥]|袁督师|袁卿/.test(text) && /到京|抵京|来京|进京|入朝|发召|召回|征召|召见|问策|方略/.test(text)) return 'arrival'
+  // “这两人谁肯担保”中的担保并非另议四部联保。
+  text = text.replace(/谁[来肯作]?担保/g, '')
   const topics = cnRules.filter(([, match]) => match.test(text)).map(([key]) => key)
   return topics.includes('lu') && topics.includes('cao') ? 'pair' : topics[0]
 }
 
+function cnQuestion(text) {
+  text = text.replace(/[盧卢]象[昇升]/g, '卢象升').replace(/曹變蛟/g, '曹变蛟').replace(/袁崇煥/g, '袁崇焕')
+    .replace(/孫承宗/g, '孙承宗').replace(/畢自嚴/g, '毕自严').replace(/徐光啟/g, '徐光启')
+  const subject = cnRecognize(text)
+  if (!subject) return
+  const named = Object.keys(cnNames).filter(id => text.includes(cnNames[id]))
+    .sort((a, b) => text.indexOf(cnNames[a]) - text.indexOf(cnNames[b]))
+  return { subject, named, text }
+}
+
 function cnSubject(s, ctx) {
   const text = ctx.text || ''
-  const current = cnRecognize(text)
-  const history = (ctx.history || []).filter(row => row.id === 'emperor' && row.text !== text)
-  const prior = history.map(row => cnRecognize(row.text)).filter(Boolean).at(-1)
-  const orders = (ctx.orders || []).map(cnRecognize).filter(Boolean)
-  const follow = /二人|二位|两人|他俩|他们|此人|此议|昨日|之前|接着|上次|然后|再议|旧旨|前旨|接下来|谁[来肯作]?担保|试差|转任|破格|回执/.test(text)
-  if (follow && (prior || orders.length) && !['lu', 'cao', 'pair'].includes(current)) return prior || orders.at(-1)
+  const current = cnQuestion(text)
   if (current) return current
+  const history = (ctx.history || []).filter(row => row.id === 'emperor')
+  const prior = history.map(row => cnQuestion(row.text)).filter(Boolean).at(-1)
+  const orders = (ctx.orders || []).map(cnQuestion).filter(Boolean)
+  const follow = /二人|二位|两人|他俩|他们|此人|此议|昨日|之前|接着|上次|然后|再议|旧旨|前旨|接下来|谁[来肯作]?担保|试差|转任|破格|回执/.test(text)
+  if (follow && (prior || orders.length)) return prior || orders.at(-1)
   const commands = (ctx.cmds || []).map(cmd => cmd[1])
-  if (commands.includes('lu') && commands.includes('cao')) return 'pair'
-  const named = commands.find(id => Object.hasOwn(cnNames, id))
-  if (named) return named
+  const named = commands.filter(id => Object.hasOwn(cnNames, id))
+  if (named.length) return { subject: named.includes('lu') && named.includes('cao') ? 'pair' : named[0], named, text }
   if (prior) return prior
-  if (ctx.draft && cnRecognize(ctx.draft)) return cnRecognize(ctx.draft)
-  if (ctx.target === 'wei' || ctx.target === 'cui' || ctx.target === 'yuan') return ctx.target
+  const draft = ctx.draft && cnQuestion(ctx.draft)
+  if (draft) return draft
+  if (ctx.target === 'wei' || ctx.target === 'cui' || ctx.target === 'yuan') return { subject: ctx.target }
   const id = commands.find(a => Object.hasOwn(cnCases, a)) || pending(s)?.id
-  return cnCases[id] || 'pay'
+  return { subject: cnCases[id] || 'pay' }
 }
 
 function cnLead(s) {
@@ -132,14 +152,18 @@ function cnTalent(s, id) {
     (moves.length ? '可议' + moves.join('、') + '。' : future)
 }
 
+function cnBalances(m) {
+  return '太仓' + cnNum(m.treasury) + '万，内帑' + cnNum(m.inner) + '万，新饷' + cnNum(m.military) + '万。'
+}
+
 function cnOpinions(s, ctx, subject, repeated) {
   const lines = []
   const add = (id, stance, text) => lines.push({ id, stance, text })
   const c = s.court, m = s.money, f = s.front, fx = effects(s)
   const lead = cnLead(s)
-  const name = { wang: '王之臣', yuan: '袁崇焕', sun: '孙承宗' }[f.commander]
+  const command = frontCommand(s)
   const food = Math.floor(m.campGrain * 10)
-  const checked = fx.check || fx.bi
+  const checked = hasPayReview(fx)
   const delayed = c.handover < 4
   const villagers = '县仓余' + cnNum(m.store) + '万石，尚有' + m.residents + '口在乡。'
   switch (subject) {
@@ -214,15 +238,20 @@ function cnOpinions(s, ctx, subject, repeated) {
     case 'xu':
     case 'sun':
     case 'yuan':
-      if (subject === 'yuan') add('yuan', '分清节制', '臣已奉召到京。' + (f.commander === 'yuan' ? '关外军令既交臣，部中仍须给饷械。' : '臣可陈宁锦旧事，原将仍握调兵之权。'))
+      if (subject === 'yuan') add('yuan', '分清节制', f.commander !== 'yuan'
+        ? '臣已奉召到京，尚无调兵权。关宁仍听王之臣节制。'
+        : command.left ? '臣已奉命，尚需 ' + command.left + ' 日接印。今日军令仍出王之臣。'
+          : '臣已于第' + f.handoverDay + '日接印，关宁军令由臣署发。饷械还须各部接济。')
       add('personnel', '据履历', cnTalent(s, subject))
       add(subject === 'xu' ? 'works' : subject === 'bi' ? 'revenue' : 'war', '请限差遣', {
         bi: '请毕自严对两联旧簿，不必先交尚书印。知晓辽饷旧事的人，也要找领银的军士作证。',
         xu: '请徐光启按炉验炮，试田另列种耗。试炮若不合用，得许匠人说出哪道工序有误。',
-        sun: '孙承宗主张分列守堡与出援。城上修垛口的银子不能算成准许出兵的凭据。',
-        yuan: '眼下关宁听' + name + '节制。' + (f.commander === 'yuan' ? '给了军令，尚须定清兼辖与钱粮。' : '传召、到京、授任各有一份文书，军前只认最后那份。'),
+        sun: command.text + sunAuthority(s) + '守费与出援费要分册核销。',
+        yuan: command.text + (command.left ? '旧关文须逐号封存，免得两令相冲。' : '各营换防，须以掌印人的关文为凭。'),
       }[subject])
-      add('censor', '请验实绩', '举人者既称其能，便请写下头一件该办的事。等回执到了，臣愿按原议验看。')
+      if (subject === 'sun' && fx.sun) add('censor', '分验两册', '请把核过的守费册和带兵出堡的军令分开查，免得把一笔钱算作两件功劳。')
+      else if (subject === 'yuan' && f.commander === 'yuan') add('censor', '请查交单', '请按交印的日子分查两任主将的军令。旧账仍在，不能只叫后任具结。')
+      else add('censor', '请验实绩', '举人者既称其能，便请写下头一件该办的事。等回执到了，臣愿按原议验看。')
       break
     case 'village':
       add('revenue', '先核仓粮', villagers + '乡里缺粮，若从邻县调，银要先付，百姓须等粮车到。')
@@ -245,7 +274,7 @@ function cnOpinions(s, ctx, subject, repeated) {
       break
     case 'island':
       add('war', '保海哨', '东江名册与登州口粮不合，先问船里是否还有家口。扣下向导的船，下次谁肯带路？')
-      add('revenue', '请核船户', checked ? '另有一路册子能查，把随营家口单列再放船。' : '眼下缺一路独立副册。若卡在这一步，海上封冻以前未必能办完。')
+      add('revenue', '请核船户', fx.check || fx.bi ? '另有一路册子能查，把随营家口单列再放船。' : '眼下缺一路独立副册。若卡在这一步，海上封冻以前未必能办完。')
       add('censor', '请明往来', '船若改调关宁，军粮有人接，皮岛的烽号就少人报。两处不能同时把一条船算在自己名下。')
       break
     case 'riot':
@@ -256,14 +285,16 @@ function cnOpinions(s, ctx, subject, repeated) {
       add('censor', '问占役', fx.lu ? '卢象升能交来轮递簿，请对照营册勾出重复差役。' : '军官说少了守兵，未必尽是逃亡。请先查被占去服役的有多少。')
       break
     case 'front':
-      add('war', '议分兵', '关宁听' + name + '节制。' + (f.scouts ? '现有' + f.scouts + '路哨报。' : '眼下还缺远哨。') + (fx.cao ? '曹变蛟可借原营骑兵分哨。' : '抽骑兵探路，守堡、迎车就少一队人。'))
+      add('war', '议分兵', command.text + scoutReport(s, fx))
       add('works', '请留守费', '修堡须人，修炮须匠。' + (fx.lu ? '卢象升已有役簿，可按户轮换。' : '若强留流户筑墙，谁替他们赶春播？') + (fx.xu ? '徐光启可另验药料。' : '未验过的炮，不敢列作可战。'))
       add('revenue', '请验仓', '军粮可支' + food + '日，积欠' + cnNum(m.arrears) + '月。主张出塞的先写明，谁押运、谁接替守门。')
       break
     default:
-      add('revenue', '核款源', '太仓' + cnNum(m.treasury) + '万，内帑' + cnNum(m.inner) + '万，新饷' + cnNum(m.military) + '万。三份账各有用处，借哪一笔，就得说哪一件缓办。')
+      add('revenue', '核款源', cnBalances(m) + '三份账各有用处，借哪一笔，就得说哪一件缓办。')
       add('war', '催饷', '宁远营饷还欠' + cnNum(m.wagesDue) + '万两。粮可支' + food + '日。车队未至，臣不敢把许下的银填进实领册。')
-      add('censor', '验旧票', checked ? '此刻已有新票对册的路径。旧票开出时无人覆验的，须另派人赴营勾稽。' : '两张回单若都是一个书手抄的，如何证明军士实领？请另派科臣，或请毕自严对册。')
+      add('censor', '验旧票', checked
+        ? (fx.check || fx.bi ? '新票可附独立验册。' : '孙承宗奉命与各部联核，新票可附独立验册。') + '旧票开出时无人覆验的，须另派人赴营勾稽。'
+        : '两张回单若都是一个书手抄的，如何证明军士实领？请另派科臣，或请毕自严对册。')
   }
   return lines
 }
@@ -430,6 +461,45 @@ function cnExpress(line, ctx, index) {
   return { id: line.id, stance: pressed ? '具名自陈' : line.stance, text }
 }
 
+// 发召、回书和本人抵京是三份不同的消息。只从现有回执或本季签条取日期。
+function cnItinerary(s, id, action, question) {
+  const person = talentList(s).find(p => p.id === id)
+  const phase = s.talent[id].phase
+  let progress = person.name
+  if (id === 'yuan') {
+    if (phase === 'here') return progress + '已抵京。' + person.detail.replace(/^袁已抵京[，。]/, '')
+    if (['called', 'travel'].includes(phase)) return progress + '，' + person.detail
+    progress += '尚未发召，抵京之日未定。'
+    if (phase === 'looking') return progress + '只发了问策书。' + person.detail
+    if (phase === 'reply') progress += '书面方略已经送到。'
+    if (!action) action = phase === 'idle' && /方略|问策/.test(question) ? 'seek' : 'invite'
+  } else {
+    progress += phase === 'idle' ? '尚未寻访。' : '，' + person.stage + '。' + person.detail
+    if (phase === 'idle') action = 'seek'
+  }
+  const offer = person.actions.find(a => a.id === action)
+  if (!offer) return progress + (id === 'yuan' ? person.detail : '')
+  if (offer.disabled) return progress + offer.disabled + '。'
+  if (!s.ap) return progress + '本季余暇已尽，今日不能另办。'
+  return progress + '若今日' + offer.label + '，' + offer.desc
+}
+
+function cnJoint(s, ctx, people, named, question) {
+  const offices = { yuan: 'war', sun: 'war', bi: 'revenue', lu: 'personnel', cao: 'war', xu: 'works' }
+  const lines = []
+  for (const [i, id] of named.entries()) {
+    const spare = people.filter(p => !lines.some(line => line.id === p.id))
+    const actor = spare.find(p => p.id === offices[id]) || spare[0]
+    if (actor && lines.length < 4) lines.push({ id: actor.id, stance: '据册回话', text: '' })
+    const action = ctx.cmds?.find(cmd => cmd[1] === id)?.[2]
+    const line = lines[i % lines.length]
+    line.text += named.length > 2 * Math.min(people.length, 4)
+      ? cnNames[id] + '，' + talentList(s).find(p => p.id === id).stage + '。'
+      : cnItinerary(s, id, action, question)
+  }
+  return lines.map((line, i) => cnExpress(line, ctx, i))
+}
+
 export function debate(s, ctx = {}) {
   const members = ctx.members || []
   const people = roster(s).filter(p => ctx.target ? ctx.target === p.id : !members.length || members.includes(p.id))
@@ -438,10 +508,18 @@ export function debate(s, ctx = {}) {
     const result = cnReaction(s, ctx, people)
     if (result.length) return result.map((line, i) => cnExpress(line, ctx, i))
   }
-  const subject = cnSubject(s, ctx)
+  const { subject, named = [], text } = cnSubject(s, ctx)
+  if (named.length > 1 && !(named.length === 2 && subject === 'pair')) return cnJoint(s, ctx, people, named, text)
   const past = (ctx.history || []).filter(item => item.id !== 'emperor')
   const known = past.some(item => cnRecognize(item.text) === subject) || (ctx.history || []).some(item => item.id === 'emperor' && cnRecognize(item.text) === subject)
-  const lines = cnOpinions(s, ctx, subject, known)
+  const lines = cnOpinions(s, ctx, subject === 'arrival' ? 'yuan' : subject, known)
+  if (subject === 'arrival') {
+    const progress = cnItinerary(s, 'yuan', ctx.cmds?.find(cmd => cmd[1] === 'yuan')?.[2], text)
+    const id = people.find(p => p.id === 'personnel')?.id || people[0].id
+    const index = lines.findIndex(line => line.id === id)
+    if (index >= 0) lines.splice(index, 1)
+    lines.unshift({ id, stance: '据召牍', text: progress })
+  }
   const allowed = line => people.some(p => p.id === line.id)
   const candidates = lines.filter(allowed)
   for (const person of people) {
@@ -451,8 +529,12 @@ export function debate(s, ctx = {}) {
   const max = ctx.target ? 1 : ctx.phase === 'reaction' ? 2 : members.length ? 4 : Math.min(4, Math.max(lines.filter(allowed).length, 2))
   const prior = (ctx.orders || []).some(order => cnRecognize(order) === subject)
   return candidates.slice(0, max).map((line, i) => {
+    if (!i && subject === 'pay' && line.id !== 'revenue') line.text = cnBalances(s.money) + line.text
+    if (!i && named.length === 1 && line.id !== subject && ['sun', 'bi', 'xu', 'yuan'].includes(subject) && !line.text.includes(cnNames[subject])) {
+      line.text = cnTalent(s, subject) + line.text
+    }
     if (!i && prior) line.text = '前旨曾提此事。' + line.text
-    if (past.some(old => old.id === line.id && old.text === line.text)) {
+    if (past.some(old => old.id === line.id && old.text === line.text) && (i || !['pay', 'arrival'].includes(subject))) {
       line.text = cnPressure[line.id] + line.text
       line.stance = '再陈利害'
     }

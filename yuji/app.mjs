@@ -86,15 +86,21 @@ function fileList(){
     join(desk(s).map((c,i)=>{
       const answered=s.decisions.find(d=>d.kind==='decide'&&d.id===c.id)
       return btn('file '+c.id,'<span>'+(answered?'已批':ord[i]+' · '+c.tag)+'</span><b>'+text(c.title)+'</b>',answered?'read':c===f||c.id===f?.id?'current':'later')
-    }))+'<div class="guide-note">'+text(seasons[s.turn-1].brief)+'</div></div>'
+    }))+'<div class="guide-note">'+text(!s.ap&&s.turn===1?'先定传旨人选，再筹边军恩赏。裁折不耗余暇。':seasons[s.turn-1].brief)+'</div></div>'
+}
+function noLeisure(){
+  const wait=s.turn===5?'本卷已到末季。':'其余差事可留待下季。'
+  return '本季余暇已尽。'+(s.night?'今夜已加批一次。':'可秉烛夜批一次，多办一差，龙体减十五。')+wait
 }
 function watch(){
   const fx=effects(s),m=s.money
   let tip=s.turn===1?'想让二将冬天就办差，今秋先发两封访书。':'额外差事每件用一次余暇，裁折不扣。'
   if(m.riot){
-    tip=m.negotiate?'交涉已准。查钱粮，核对乱后实领与余粮。':s.turn<5?'先从边防遣使交涉，再查钱粮、安排补发。':
+    tip=m.negotiate?'交涉已准。查钱粮，核对乱后实领与余粮。':s.turn<5?
+      (s.ap?'从边防遣使，或写「遣使赴宁远抚军」。另查钱粮、安排补发。':s.night?'本季余暇已尽，下季再议交涉。':'遣使须用一次余暇，可秉烛夜批，龙体减十五。'):
       s.decisions.some(d=>d.id==='answer')?'秋议已毕，未能交涉。可从起居注回看宁远急报。':'本季在宁远急报中议定交涉，另从钱粮安排补发。'
   }
+  if(!s.ap&&!m.riot)tip=noLeisure()
   const pairs=[['阁中主笔',fx.chief],['新案拟票',fx.days+' 日'],['司礼掌印',s.court.secretary],['东厂差遣',s.court.factory],['厂印公权',fx.power+' / 100'],['宁远',m.riot?'营门聚哗':m.hungry?'连缺粮 '+m.hungry+' 日':'军心 '+m.morale]]
   return '<aside class="watch"><div class="head"><b>御前差事</b><small>余 '+s.ap+' 次</small></div>'+
     btn('open talent','<span class="cast">'+portrait('lu')+portrait('cao')+portrait('yuan')+'</span><span><b>访贤授差　→</b><small>卢象升 · 曹变蛟 · 袁崇焕等</small></span>','find')+
@@ -117,7 +123,7 @@ function wholeOrder(d,ds=s.decisions){
 }
 function paper(c){
   if(!c)return '<div class="paper ready">'+sigil('批毕')+lead('本季奏疏已全部发下','候各处覆命')+
-    '<p>本季还有 '+s.ap+' 次余暇。'+(s.turn===1?'访人需等回信，想提前征召，现在就能发书。':'可以追问一笔钱粮、访贤、整顿阁务，也可留空休养。')+'</p>'+
+    '<p>'+(s.ap?'本季还有 '+s.ap+' 次余暇。'+(s.turn===1?'访人需等回信，想提前征召，现在就能发书。':'可以追问一笔钱粮、访贤、整顿阁务，也可留空休养。'):noLeisure())+'</p>'+
     '<div class="quick">'+['talent','finance','court','defense'].map(k=>openBtn(k)).join('')+'</div>'+
     '<p>宁远现粮可支 '+Math.floor(s.money.campGrain*10)+' 日。'+(s.money.campGrain<4?'请先核对在途粮车，近仓与京运到达日不同。':'已签的票据将按各自的日程启运。')+'</p>'+
     btn('end',s.turn===5?'秋防结算，封卷　→':'过季，听取回报　→','primary')+'</div>'
@@ -142,7 +148,7 @@ function toolsHeading(){
 }
 function extras(group,opts=business(s,group)){
   if(s.finished)return ''
-  const night=s.ap===0?(s.night?'<p>本季余暇已尽，等下季再办。</p>':btn('night','秉烛夜批 · 多办一差，龙体减十五','pale')):''
+  const night=s.ap===0?(s.night?'<p>'+noLeisure()+'</p>':btn('night','秉烛夜批 · 多办一差，龙体减十五','pale')):''
   return '<div class="extras">'+night+join(opts.map(o=>btn('extra '+group+' '+o.id,'<b>'+text(o.label)+'</b><small>'+text(o.desc)+'</small>','extra',o.disabled||(!s.ap?'余暇用尽':''))))+'</div>'
 }
 function talentPanel(){

@@ -97,6 +97,11 @@ function ledNeedsAudit(m, order) {
     !m.orders.some(other => other.kind === 'audit' && other.id > order.id)
 }
 
+// 按出票时能否随附独立验册判断。孙承宗奉命后可与各部联核新票，交印前仍由王之臣发军令。
+export function hasPayReview(fx) {
+  return Boolean(fx.check || fx.bi > 0 || (fx.commander === 'sun' && fx.sun > 0 && fx.support > 0))
+}
+
 function ledOffer(s, fx) {
   const m = s.money
   const schedule = ledSchedule(m, fx)
@@ -112,7 +117,7 @@ function ledOffer(s, fx) {
   const repay = Math.min(6, ledCash(m.borrowed - ledOpen(m, 'repay')))
   const shortage = (cost, fund = 'military') => m[fund] < cost
     ? `${fund === 'military' ? '新饷' : '太仓'}少${ledNum(cost - m[fund])}万两` : ''
-  const review = Boolean(fx.check || fx.bi > 0 || (fx.commander === 'sun' && fx.sun > 0 && fx.support > 0))
+  const review = hasPayReview(fx)
   const credit = Math.floor(Math.min(27, 396 * ledSeasons[s.turn] * 0.9 * 0.3))
   const wageChoice = ledChoice('pay', `拨营饷${wage}万`, `新饷出银。旧欠先偿，${review ? '附独立验册' : '无对册，末四分之一须候勘'}。` + roadNote, !wage ? '本季应发已尽数列票' : shortage(wage))
   const both = ledChoice('both', `发饷${wage}万，运粮9万石`, `共支新饷${wage + 9}万。先装粮，银队可能顺延。` + roadNote, !wage ? '饷已列票，可另派粮车' : shortage(wage + 9))
@@ -602,6 +607,27 @@ function ledPaper(m, kind) {
   return `支${issued}，候车${ledNum(issued - shipped)}，在途${ledNum(shipped - delivered)}，到营待领${ledNum(delivered - received)}，实领${received}（回京领状${confirmed}）`
 }
 
+// 启运时立借券，归粮抵仓后才销账。还在路上的粮仍计入所欠。
+export function grainAccount(m) {
+  const returning = m.batches.filter(b => b.kind === 'repay')
+  const returned = ledSum(returning, b => b.received)
+  return {
+    grainLoan: ledGrain(m.borrowed + returned), grainReturned: returned,
+    grainQueued: ledSum(m.orders.filter(o => o.kind === 'repay'), o => o.left),
+    grainTransit: ledSum(returning, b => b.amount - b.received),
+    grainDebt: ledGrain(m.borrowed),
+  }
+}
+
+export function loanSummary(m) {
+  const a = grainAccount(m)
+  if (!a.grainLoan) return '未借邻镇粮。'
+  return `向邻镇借粮${a.grainLoan}万石，已运还${a.grainReturned}万石。` +
+    (a.grainQueued ? `归粮${a.grainQueued}万石候车。` : '') +
+    (a.grainTransit ? `归粮${a.grainTransit}万石在途，抵仓才销券。` : '') +
+    (a.grainDebt ? `尚欠邻镇${a.grainDebt}万石，借券未销。` : '已抵仓销券。')
+}
+
 export function rewardSummary(m) {
   return `登极恩赏（万两）· ${m.rewardStatus}。许${m.rewardPromised}，尚未拨${m.rewardPromised - m.rewardIssued}。${ledPaper(m, 'reward')}。`
 }
@@ -632,7 +658,7 @@ export function ledgerReport(s, fx = {}) {
     { title: '登极恩赏 · ' + m.rewardStatus, text: `许${m.rewardPromised}，尚未拨${m.rewardPromised - m.rewardIssued}。${ledPaper(m, 'reward')}。${!m.special.works ? '工部停修仓，光禄寺与顺天府旧用暂缓。' : '三处未动支。'}` },
     { title: '宁远饷册 · 万两', text: `${ledPaper(m, 'wage')}。月饷4.5，尚欠${m.wagesDue}，折${ledNum(m.arrears)}个月。${oldest ? '最早一笔在' + oldest.month + '，未销' + ledCash(oldest.due - oldest.paid) + '。' : '旧欠已清。'}${held.length ? '请遣人赴营对册，旧票未核。' : ''}` },
     { title: '押运 · ' + (m.day ? '已过' + m.day + '日' : '即位日'), text: `新案拟票${draft}日，官道${road.days}日${road.delay ? '，另候接应' + road.delay + '日' : ''}，实领后回报另8日。每旬官道通常10运位，一位可走5万两或1万石。${[...queue, ...next, ...last].join('。')}` },
-    { title: m.riot ? '宁远聚哗' : '宁远守粮', text: `余${m.campGrain}万石，可支${food}日。连缺${m.hungry}日，欠邻镇${m.borrowed}万石。${food < distance ? '新开京车恐不及，先查旧车或近仓。' : ''}${advice}` },
+    { title: m.riot ? '宁远聚哗' : '宁远守粮', text: `余${m.campGrain}万石，可支${food}日。连缺${m.hungry}日。${loanSummary(m)}${food < distance ? '新开京车恐不及，先查旧车或近仓。' : ''}${advice}` },
     ...(m.riotEver ? [{ title: '宁远兵变始末', text: riotTimeline(m) + '。' + m.riotCause + '。' }] : []),
     { title: '陕北样县 · 万石', text: `在乡${m.residents}口，已离乡${m.displaced}口。家粮${ledNum(m.village)}，月需${ledNum(m.residents / 20000)}，县仓${m.store}。留种${m.seed}，已播${m.sown}。${m.day >= 336 ? '秋收' + ledNum(m.harvest) + '，入仓' + m.taxGrain + '。' : '荒年减收三成半，渠通可减轻三分之一旱损。'}` },
   ]

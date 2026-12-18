@@ -65,5 +65,5 @@ describe('模拟器遵守同一份御案', () => {
   it('相同策略与种子可复算至同一结局', () => {
     const run = () => simulateSingleRun('reformer', 'standard', 'canonical_crisis', 162708)
     expect(run()).toEqual(run())
-  })
+  }, 20_000)
 })

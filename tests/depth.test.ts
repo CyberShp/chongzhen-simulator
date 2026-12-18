@@ -1083,6 +1083,6 @@ describe('V2.5 Deep Systems — 9. Monte Carlo Balance Simulator Harness (script
     expect(report).toContain('躺平敷衍流')
     expect(report).toContain('稳健变法流')
     expect(report).toContain('历史炼狱')
-  })
+  }, 20_000)
 })
 

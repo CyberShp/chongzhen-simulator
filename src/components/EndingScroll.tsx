@@ -38,7 +38,7 @@ export function EndingScroll() {
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="终局明史本纪">
       <div className="modal-window modal-window-wide">
-        <div className="modal-header">
+        <div className="modal-header ending-head">
           <div>
             <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               大明终局 · {ending.title}
@@ -53,7 +53,7 @@ export function EndingScroll() {
               庙号谥号：{ending.templeName} · 迄于 {ending.dateLabel}（推演 {duration} 季）
             </div>
           </div>
-          <span className="seal-stamp seal-stamp-solid">{ending.subtitle.slice(0, 12)}</span>
+          <span className="seal-stamp seal-stamp-solid">{ending.subtitle}</span>
         </div>
 
         <div className="modal-body">
@@ -100,6 +100,15 @@ export function EndingScroll() {
               亲笔朱批：<strong>{game.customRescriptHistory.length} 则</strong>
             </div>
           </div>
+
+          {game.customRescriptHistory.length > 0 && (
+            <details className="ending-rescripts">
+              <summary>御笔原文 · 展阅本局亲批</summary>
+              {game.customRescriptHistory.map((entry, i) => (
+                <p key={i}><b>{entry.dateLabel} · {entry.memorialTitle}</b><br />{entry.rescript}</p>
+              ))}
+            </details>
+          )}
 
           {/* 17-Year Empire Fortune Trajectory */}
           {history.length >= 2 && (

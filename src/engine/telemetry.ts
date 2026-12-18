@@ -564,6 +564,9 @@ export function summarizeChoiceDirectionTags(
         put('disaster', '灾情', '▼', 'good')
         put('peopleMorale', '民心', '▲', 'good')
         break
+      case 'DELIVER_GUANNING_DONATION':
+        put('army', '军心', '▲', 'good')
+        break
       case 'FUND_ARMY':
         put('taicang', '太仓', '▼', 'bad')
         put('army', '军心', '▲', 'good')

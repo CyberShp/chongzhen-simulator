@@ -8,16 +8,57 @@ export const seasons = [
 ]
 export const captains = {wang:'王之臣',yuan:'袁崇焕',sun:'孙承宗'}
 export function newFront(){
-  return {commander:'wang',wall:54, scouts:0, hurt:0, escort:0, east:'', guns:0, plan:'', accord:0,
+  return {commander:'wang',commandDay:0,handoverDay:0,wall:54, scouts:0, posts:0, hurt:0, escort:0, east:'', guns:0, plan:'', accord:0,
     line:'', response:'', test:'', attack:'', watches:[], lost:0, delay:0, used:[], guarantees:[]}
 }
+
+// commander 记敕书上的人选。day 是已经结清的日数，交接末日过完才由新帅发令。
+export function frontCommand(s){
+  const f=s.front, left=Math.max(0,(f.handoverDay||0)-(s.money.day||0))
+  const current=left?'wang':f.commander
+  const name=captains[current]
+  const text=left
+    ? captains[f.commander]+'第'+f.commandDay+'日奉命，尚需 '+left+' 日交印。第'+f.handoverDay+'日交印前，关宁仍听王之臣节制。'
+    : (f.handoverDay?'第'+f.handoverDay+'日已交印，':'')+'今日关宁听'+name+'节制。'
+  return {current,left,text}
+}
+
+// 核守费、接帅印和获准临机调兵是三件事。
+export function sunAuthority(s){
+  const f=s.front
+  if(f.commander!=='sun')return '孙承宗未奉命守辽，不能自行出堡接援。'
+  if(frontCommand(s).left)return '孙承宗尚未接印，不能自行出堡接援。'
+  if(f.plan==='open')return '可临机调兵，出堡接援无须另请。'
+  return '守军按令换防，出堡接援仍须请旨。'
+}
+
+function warningCount(f,fx){return f.scouts+fx.cao}
+
+export function scoutReport(s,fx){
+  const f=s.front, total=warningCount(f,fx)
+  const sources='常设烽堠 '+f.posts+' 路，其他哨报 '+(f.scouts-f.posts)+' 路，'+
+    (fx.cao?'曹变蛟另领 '+fx.cao+' 路斥候，':'')+'今日合计 '+total+' 路。'
+  const advice=total===0?'眼下缺远哨。':total===1?'正面有警可报，防绕袭还缺一路。':'敌骑若绕道，已有两路可先行示警。'
+  return sources+advice
+}
 const ms = n=>'https://zh.wikisource.org/zh-hans/明史/卷'+n
+function commandCandidates(s,fx){
+  const yuan=fx.yuan?'袁崇焕已抵京候命，督师辖地须在敕书中写清。'
+    :s.talent.yuan.phase==='reply'?'袁崇焕的书面方略已到，未发召书，人未抵京。'
+    :'袁崇焕未抵京，赶不上本次会推。'
+  const sun=fx.sun?'孙承宗已在核册，可另授守辽之差。'
+    :s.talent.sun.phase==='reply'?'孙承宗已回信，愿核守费。可先在访贤授差，再议守辽。'
+    :s.talent.sun.phase==='looking'?'问策书已送往高阳，孙承宗尚未回信。'
+    :'尚未请孙承宗出山。'
+  return '王之臣仍守宁远。'+yuan+sun+'今日若另授新帅，旧将等新令抵达才交印。'
+}
 function option(id,label,desc,disabled){return {id,label,desc,disabled:disabled||''}}
 function docket(id,title,author,office,body,question,choices,voices,history,source=ms(259)){
   return {id,title,author,office,tag:'辽事',body,question,choices,voices:voices.map(([name,text])=>({name,text})),history,source}
 }
 export function frontCases(s,fx){
   const m=s.money, f=s.front, cmd=captains[f.commander], silver=n=>m.treasury<n?'太仓尚缺 '+(n-m.treasury).toFixed(1)+' 万两':''
+  const previous=f.watches.at(-1)
   switch(s.turn){
     case 1:return [docket('gate','旧帅去，新令未至','王之臣','宁远来报',
       '宁锦战罢，袁崇焕已去，关外诸将仍照旧令换防。新朝第一封关防文书若只说「候另旨」，下月本该出关接饷的马队便要原地等候。臣请先定这队人马的去处。',
@@ -36,7 +77,7 @@ export function frontCases(s,fx){
       [['东江来使','船户记的是吃饭的嘴，营中报的是拿刀的人。'],['登州船户','若两镇拿着同一道敕书催船，出事时小人该跟谁交账？']],
       '东江、登莱与关宁各有统属。此处核册与交换船路属推演。毛文龙仍在，后事不预判。')]
     case 3:return [docket('spring','一班人，修堡还是出哨','关宁兵备道','春防条议',
-      '西北来的粮车在关口排队，松山一带也报见游骑。'+(f.scouts?'上季哨线未断，已能分出实探与虚声。':'哨路不通，敌骑的方向仍是一笔糊涂账。')+(fx.lu?'卢象升已带回役册，能把占役的民夫另编。':'修堡要用乡民，误农时须给补偿。'),
+      '西北来的粮车在关口排队，松山一带也报见游骑。'+(previous?'上季有 '+previous.warning+' 路哨报。':'')+scoutReport(s,fx)+(fx.lu?'卢象升已带回役册，能把占役的民夫另编。':'修堡要用乡民，误农时须给补偿。'),
       '入夏以前，先办哪一桩？',[
         option('repair','修关外堡垒，留粮待守',fx.lu?'卢象升核清役册，免再抽春耕人手，付 2 万料费。':'付 2 万料费，抽役会伤及当地民生。',silver(2)),
         option('riders','两路并探，沿途接应',fx.cao?'曹变蛟可分领一哨，护运与侦察同时加强。':'派原有斥候，哨路恢复。抽调守兵，堡垒稍弱。'),
@@ -44,11 +85,11 @@ export function frontCases(s,fx){
       [['守堡把总','堡能顶几日，先看营里还剩几顿饭。'],['巡按御史','本地的田若误了春播，明年仍向外地要粮。']],
       '宁远既有城炮。修堡、哨路、试炮是本局选择，数字按局部兵站试算。')]
     case 4:return [docket('command','关门的印交给谁','兵部','会推辽事',
-      '王之臣仍守宁远。'+(fx.yuan?'袁崇焕已经答召，交给他多少地方，须在敕书中写清。':'袁崇焕未具备受任条件。未收到回书，不能先发他的军令。')+(fx.sun?'孙承宗已可筹划防务。':'孙承宗不在任，若要起用须先问策。')+' 今日下发交代，旧将要等新令抵达才会交印。',
+      commandCandidates(s,fx),
       '先定经手人与职责，秋天再验他能否承担。',[
         option('wang','仍以王之臣守宁远','不换防，不夺印。守备连续，东江与登莱各自报事。'),
-        option('yuan','起用袁崇焕，合督数镇','今季先交印。秋季面议期限，若无协力或底册，接防会迟。',fx.yuan?'':'须先在访贤征袁，等回书与行程办妥'),
-        option('sun','请孙承宗主持守辽','以修堡联防为主。原守将仍管本镇，供料另行议办。',fx.sun?'':'须先请孙承宗出山办差')],
+        option('yuan','起用袁崇焕，合督数镇','今季先交印。秋季面议期限，若无协力或底册，接防会迟。',fx.yuan?'':'须提前征袁到京，本季再召已赶不上会推'),
+        option('sun','请孙承宗主持守辽','接印后统领守军，原守将仍管本镇。核册另议，临机调兵须待秋议。',fx.sun?'':s.talent.sun.phase==='reply'?'须先在访贤授差':'本季会推前等不到回信')],
       [['吏部','兵部尚书是衔，督师是差。出镇的人不能同时替北京管部。'],['老营军官','换将可换印，前任欠下的军饷又算给谁？']],
       '沿史至崇祯元年四月，袁受督师蓟辽、兼督登莱天津军务之命。本局若未征袁，可以另作安排。')]
     default:{
@@ -120,9 +161,11 @@ export function frontAct(s,id,pick,fx){
   if(id==='command'){
     f.commander=pick
     f.delay=pick==='wang'?0:(fx.support===0?13:6)+(fx.check?0:5)
+    f.commandDay=m.day+1
+    f.handoverDay=f.delay?m.day+f.delay:0
     f.supportAtOrder=fx.support
     return pick==='wang'?'原关防照旧，王之臣续守。各镇仍各有印，跨镇调兵须再会同。':
-      '敕授'+captains[pick]+'。交接需 '+f.delay+' 日，其间王之臣照旧令守关。'+(pick==='yuan'?'秋季请至平台面议四部之责。':'按堡另核守费。')
+      '第'+f.commandDay+'日敕授'+captains[pick]+'。交接需 '+f.delay+' 日，第'+f.handoverDay+'日交印。其间王之臣照旧令守关。'+(pick==='yuan'?'秋季请至平台面议四部之责。':'核册差遣照旧，临机调兵待秋议。')
   }
   if(id==='accord'){
     f.plan=pick
@@ -158,7 +201,7 @@ export function frontActions(s){
   return [
     ...(s.money.riot&&!s.money.negotiate&&s.turn<5?[{id:'parley',label:'即遣使赴宁远抚军',desc:'准营中推人对账，不必等到秋议。须另拨粮饷，乱后实领一月饷、营有十日粮才能安定。'}]:[]),
     {id:'relay',label:'借调驿马接车',desc:'支内帑 2 万。本季新开官道运单免等接应四日，海运免另雇护航。旧单不改。',disabled:s.money.inner<2?'内帑不足':''},
-    {id:'post',label:'添设烽堠',desc:'太仓支 2 万，探明一条哨线，用于秋防。',disabled:f.scouts>=4?'哨路已密':s.money.treasury<2?'太仓不足':''},
+    {id:'post',label:'添设烽堠',desc:'太仓支 2 万，常设烽堠添一路，今后各季都能报信。与斥候合计，绕袭时两路可先报，三路可多派接应。',disabled:f.scouts>=4?'哨路已密':s.money.treasury<2?'太仓不足':''},
     {id:'join',label:'召四部同押',desc:'亲自追问供饷、备械、推人与选将的担保人。本季增加一重协力。',disabled:''}
   ].filter(a=>!f.used.includes(a.id))
 }
@@ -167,7 +210,7 @@ export function frontExtra(s,id){
   f.used.push(id)
   if(id==='parley'){s.money.negotiate=true;return '准军中推代表受抚。皇帝允诺先核实领，仍须发银送粮。'}
   if(id==='relay'){s.money.inner-=2;return '内帑付二万。添马出京，已发的旧车仍走原路。'}
-  if(id==='post'){s.money.treasury-=2;f.scouts++;return '太仓支二万，边墙外多了一处可以换马的哨站。'}
+  if(id==='post'){s.money.treasury-=2;f.scouts++;f.posts++;return '太仓支二万，边墙外多了一处可以换马的哨站。'}
   return '四部各领一份同文底稿，仅本季承担共同办理的责任。'
 }
 // Seasonal readiness is measured after disbursements. A report cannot turn
@@ -177,9 +220,9 @@ export function frontEnd(s,fx){
   const strength= Math.round(30*Math.max(0,1-f.lost/30000)*(0.5+m.morale/200)*
     (m.campGrain<=0?0.55:1)*(m.riot?0.58:1)*(1+f.wall*0.0035)*
     (1+Math.min(f.guns,2)*0.06)*(f.delay>10&&s.turn===4?0.85:1))
-  const warning=f.scouts+fx.cao
+  const warning=warningCount(f,fx)
   f.watches.push({strength,warning})
-  if(s.turn===4&&f.delay)n.push(captains[f.commander]+'接印用去 '+f.delay+' 日。'+(f.delay>10?'两道换防令错开，本季可用兵力打了折扣。':'换防已合上。'))
+  if(s.turn===4&&f.delay)n.push('第'+f.commandDay+'日敕命下达，王之臣照旧令守关。第'+f.handoverDay+'日'+captains[f.commander]+'接印，用去 '+f.delay+' 日。'+(f.delay>10?'两道换防令错开，本季可用兵力打了折扣。':'换防已合上。'))
   if(s.turn===5){
     // The opponent reacts to the preceding summer's disposition.
     const summer=f.watches[3]
@@ -214,10 +257,10 @@ export function frontEnd(s,fx){
   return n
 }
 export function frontReport(s,fx){
-  const f=s.front
+  const f=s.front, command=frontCommand(s)
   return [
-    {title:'关宁 · '+captains[f.commander],text:'城防 '+f.wall+' / 100，哨线 '+f.scouts+' 路，合格炮队 '+f.guns+' 支。'+(s.turn===4&&f.delay?'交印尚需 '+f.delay+' 日，旧令继续。':'')+
-      (fx.cao?'曹变蛟另领 '+fx.cao+' 路斥候。':'')+(f.east?'东江船务 · '+f.east+'。':'')},
+    {title:'关宁 · '+captains[command.current],text:command.text+(fx.sun?sunAuthority(s):'')+
+      '城防 '+f.wall+' / 100，合格炮队 '+f.guns+' 支。'+scoutReport(s,fx)+(f.east?'东江船务 · '+f.east+'。':'')},
     {title:'护运与调兵',text:(fx.guard||fx.cao?'新单已有护运，官道免等接应，海运免另雇护航。':'新单尚无护运，官道须另等四日，海运须另雇护航。')+'四部协力 '+fx.support+' / 2。调人或加驿，宜先于开单。'},
     {title:'秋防推演',text:f.attack?f.attack+f.test:'后金会照夏天的守备选路。堡强则防其绕行，堡弱则防其攻坚。粮尽、军乱都会折损可用兵。'},
   ]

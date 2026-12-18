@@ -2,9 +2,11 @@ import { aiReady, ask, settingsHTML, bindSettings } from './settings.mjs'
 import { consult, exchange, judge, tones } from './audience.mjs'
 import { roster } from './council.mjs'
 import { pending } from './game.mjs'
+import { interpret } from './rescript.mjs'
 
 export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
   let state,room,tab,request,queue=[],tick,notice='',preview
+  const continueDebate='诸卿接着议，谁有不同看法？'
   const find=sel=>sheet.querySelector(sel)
   const button=(op,label,cls,block)=>btn('brush '+op,label,cls,block)
   const mode=layer=>aiReady(layer)?'AI 已启用':'本地推演'
@@ -23,12 +25,15 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
   }
   function examples(){
     const choices=[],file=pending(state)
+    if(state.money.riot&&!state.money.negotiate&&state.turn<5)choices.push('遣使赴宁远抚军')
     const both=['lu','cao'].filter(id=>state.talent[id].phase==='idle')
     if(both.length&&state.turn<5)choices.push('征召'+both.map(k=>k==='lu'?'卢象升':'曹变蛟').join('、'))
     if(['lu','cao'].every(id=>state.talent[id].phase==='reply'))choices.push('卢象升、曹变蛟，各先试一差')
     if(['lu','cao'].every(id=>state.talent[id].phase==='proof'))choices.push('卢象升、曹变蛟，凭回执转任')
+    if(state.talent.yuan.phase==='idle')choices.push('征袁崇焕到京','只向袁崇焕索方略，暂勿召还')
+    if(state.talent.yuan.phase==='reply')choices.push('袁崇焕，随回使发召')
     if(file)for(const opt of file.choices.filter(o=>!o.disabled).slice(0,2))choices.push(opt.label)
-    return choices
+    return choices.filter(words=>interpret(state,words).cmds.length)
   }
   function reset(s){
     state=s
@@ -41,10 +46,11 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
   }
   sheet.addEventListener('close',()=>{if(!sheet.open)pause()})
   function writing(){
-    const examplesHTML=examples().map((sample,i)=>button('sample '+i,text(sample))).join('')
+    const samples=request||preview?[]:examples()
+    const examplesHTML=samples.map((sample,i)=>button('sample '+i,text(sample))).join('')
     const foot='<p class="brush-info">按原意拟办，核对后才发下。另行访人不代批眼前的折子。</p>'
     return '<label class="brush-label" for="input-custom-rescript">亲书旨意 <small>余暇 '+state.ap+' 次</small></label>'+
-      '<textarea rows="3" maxlength="360" id="input-custom-rescript" placeholder="例：朕要提前征召卢象升、曹变蛟。">'+text(room.draft)+'</textarea>'+
+      '<textarea rows="3" maxlength="360" id="input-custom-rescript" placeholder="'+text(samples.length?'例：'+samples[0]:'请写明要办的差事。')+'">'+text(room.draft)+'</textarea>'+
       (request?waiting('司礼监正在拟办'):preview?review():
         '<div class="brush-samples">'+examplesHTML+'</div>'+foot+
         '<div class="brush-actions">'+button('judge','核对旨意　→','primary')+button('discuss','先问群臣','line')+'</div>')
@@ -54,8 +60,12 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
   }
   function review(){
     const notes=preview.notes.map(a=>'<p>'+text(a)+'</p>').join('')
-    const decisions=(preview.decisions||[]).map(d=>'<div class="proposal"><b>'+text(d.title)+' · '+text(d.label)+
-      '</b><p>'+text(d.reply)+'</p><small>'+text(d.changes.join('　'))+'</small></div>').join('')
+    const decisions=(preview.decisions||[]).map((d,i)=>{
+      const reply=text(d.reply).replace(/第\d+日|(?:天启七年|崇祯元年)[春夏秋冬]/g,'<strong>$&</strong>')
+      const charges=[d.kind==='extra'?'用余暇 1 次':'裁折不耗余暇',...d.changes]
+      return '<div class="proposal"><b>第'+(i+1)+'条　'+text(d.title)+' · '+text(d.label)+
+        '</b><p>'+reply+'</p><small>'+text(charges.join('　'))+'</small></div>'
+    }).join('')
     const cost=preview.cmd?'　余暇 '+state.ap+' → '+preview.remaining:'　尚未发下'
     return '<section class="edict-check"><b>'+(preview.ai?'AI 判旨':'本地判旨')+cost+'</b>'+notes+decisions+
       '<div class="brush-actions">'+(preview.cmd?button('sign','用印发下　→','primary'):'')+
@@ -124,11 +134,11 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
       if(current()){request=null;notice=e.message||'暂未办成，请重试。';draw()}
     }
   }
-  function question(tone,words){
+  function question(tone,words,fromDraft=false){
     if(room.members.length===1){notice='请再召一人，或改为随案选人。';draw(true);return}
     const target=tone==='observe'?'':room.target
     if(!words){notice='请先写下要问的话。';draw();return}
-    const ctx={...exchange(room,tone,target),text:words}
+    const ctx={...exchange(room,tone,target),text:words,draft:fromDraft?room.draft:''}
     const name=roster(state).find(a=>a.id===target)?.name
     run(signal=>consult(state,ctx,aiReady('court')?ask:null,signal),out=>{
       const imperial={id:'emperor',name:'朕',stance:tones[tone].shortLabel+(name?' · '+name:''),text:words,ai:false,kind:'speech'}
@@ -139,10 +149,11 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
     })
   }
   function dispatch(s,op,arg){
-    if(state!==s)reset(s)
+    const changed=state!==s
+    if(changed)reset(s)
     if(request&&op!=='stop')return
     const input=find('textarea')
-    if(sheet.dataset.group==='brush'&&input)room[tab==='write'?'draft':'speech']=input.value
+    if(!changed&&sheet.dataset.group==='brush'&&input)room[tab==='write'?'draft':'speech']=input.value
     notice=''
     switch(op){
       case 'config':{
@@ -157,9 +168,9 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
       }
       case 'write':
         tab='write';preview=null
-        if(!room.draft){
-          const words=room.speech.trim()||room.history.find(a=>a.id==='emperor'&&a.stance!=='旁听')?.text||''
-          room.draft=words==='朕想提前征召卢象升、曹变蛟。谁肯保举？谁有异议？'?'征召卢象升、曹变蛟':/[？?]/.test(words)?'':words
+        if(room.speech.trim()||!room.draft){
+          const words=room.speech.trim()||room.history.findLast(a=>a.id==='emperor'&&a.text!==continueDebate)?.text||''
+          room.draft=interpret(state,words).cmds.length?words:''
         }
         break
       case 'edit':preview=null;break
@@ -174,13 +185,13 @@ export function brushDesk({sheet,show,btn,text,issue,paint,toast}){
         sheet.close();issue(preview.cmd);preview=null;return
       case 'discuss':
         tab='talk';preview=null
-        if(room.draft.trim())return question('normal',room.draft.trim())
+        if(room.draft.trim())return question('normal',room.draft.trim(),true)
         break
       case 'talk':tab='talk';preview=null;break
       case 'query':room.speech='朕想提前征召卢象升、曹变蛟。谁肯保举？谁有异议？';break
       case 'case':room.speech='就《'+pending(state).title+'》，各位看该怎么办？';break
       case 'send':return question(room.tone,room.speech.trim())
-      case 'observe':return question('observe',room.speech.trim()||'诸卿接着议，谁有不同看法？')
+      case 'observe':return question('observe',room.speech.trim()||continueDebate,!room.speech.trim())
       case 'tone':room.tone=arg;break
       case 'member':
         if(room.members.includes(arg))room.members=room.members.filter(id=>id!==arg)

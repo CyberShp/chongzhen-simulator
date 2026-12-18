@@ -297,7 +297,7 @@ export function buildExportMarkdown(
     lines.push('', `## 跨季连环事件链`)
     for (const ch of state.activeEventChains ?? []) {
       lines.push(
-        `- **《${ch.title}》**（${ch.resolved ? '已定案' : `第 ${ch.currentStage}/${ch.maxStages} 回进行中`}，张力 ${ch.tension}）`,
+        `- **《${ch.title}》**（${ch.dismissed ? '奉旨撤案' : ch.resolved ? '已定案' : `第 ${ch.currentStage}/${ch.maxStages} 回进行中`}，张力 ${ch.tension}）`,
       )
     }
   }
@@ -1138,7 +1138,7 @@ export function renderScrollToCanvas(
           ctx.fillStyle = inkPrimary
           ctx.font = `600 13px ${serif}`
           ctx.fillText(
-            `《${ch.title}》 — ${ch.resolved ? '已定案结卷' : `第 ${ch.currentStage}/${ch.maxStages} 回演进中`}（张力 ${ch.tension}）`,
+            `《${ch.title}》 — ${ch.dismissed ? '奉旨撤案' : ch.resolved ? '已定案结卷' : `第 ${ch.currentStage}/${ch.maxStages} 回演进中`}（张力 ${ch.tension}）`,
             64,
             y + 5,
           )

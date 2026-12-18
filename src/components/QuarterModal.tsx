@@ -443,9 +443,11 @@ export function ChronicleModal() {
                           className={`seal-stamp ${ch.resolved ? 'seal-stamp-jade' : 'seal-stamp-solid'}`}
                           style={{ fontSize: '0.68rem', padding: '1px 6px' }}
                         >
-                          {ch.resolved ? '三回定案' : `第 ${ch.currentStage}/${ch.maxStages} 回 · 张力 ${ch.tension}`}
+                          {ch.dismissed ? '奉旨撤案' : ch.resolved ? '三回定案' : `第 ${ch.currentStage}/${ch.maxStages} 回 · 张力 ${ch.tension}`}
                         </span>
                       </div>
+                      {ch.lastReview && <p className="memory-card-summary">{ch.lastReview}</p>}
+                      {ch.dismissed && <p className="memory-card-summary">{ch.resolutionOutcome}</p>}
                       {ch.history.length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.78rem', color: 'var(--ink-secondary)' }}>
                           {ch.history.map((step) => (
@@ -458,7 +460,7 @@ export function ChronicleModal() {
                           ))}
                         </div>
                       ) : (
-                        <p className="memory-card-summary">第一回奏折已在御案候批，静待陛下首断。</p>
+                        !ch.dismissed && !ch.lastReview && <p className="memory-card-summary">第一回奏折已在御案候批，静待陛下首断。</p>
                       )}
                     </article>
                   ))}

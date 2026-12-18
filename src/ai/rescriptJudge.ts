@@ -1,4 +1,6 @@
-import { choiceBlockReason, deskChoices } from '../engine/cabinetDraft'
+import { choiceBlockReason, deskChoices, evaluateCabinetDraft } from '../engine/cabinetDraft'
+import { chainOrder } from '../engine/chainOrders'
+import { fundingPreview } from '../engine/fundingPreview'
 import type {
   ActionTier,
   AIConfig,
@@ -45,21 +47,63 @@ export interface RescriptJudgeResult {
 
 const MAGIC_CHEAT_PATTERN = SHARED_MAGIC_CHEAT_PATTERN
 
-function matchTicket(state: GameState, memorial: Memorial, text: string) {
-  const eligible = (c: MemorialChoice) => !choiceBlockReason(state, memorial, c)
+function matchTicket(state: GameState, memorial: Memorial, text: string): MemorialChoice | string | undefined {
   const key = decreeKey(text)
-  const matches = deskChoices(state, memorial).filter((c) => decreeKey(c.stampText) === key || decreeKey(c.label) === key)
-  if (!matches.length) return wantsApproval(text) ? memorial.choices.find(eligible) ?? null : undefined
-  if (key === '准' && matches.length === 1 && matches[0].blockedByHighSuspicion &&
-      state.emperor.suspicion >= 75 && !matches[0].requiresAudited) {
-    const alternatives = memorial.choices.filter(eligible)
-    return alternatives.length === 1 ? alternatives[0] : null
+  if (!key) return
+  const choices = deskChoices(state, memorial)
+  const matches = choices.filter((c) => decreeKey(c.stampText) === key || decreeKey(c.label) === key)
+  if (matches.length > 1) return '数道签条同文，请写明要办的处置。'
+  if (matches.length === 1) return matches[0]
+
+  const chain = chainOrder(memorial, text)
+  if (chain) return chain
+  const weiProbe = memorial.id.startsWith('hist_wei_probe_')
+  let id: string | undefined
+  if (/^(?:依|照|遵)(?:内阁|阁臣)?票拟(?:施行|办理)?$/.test(key)) {
+    id = evaluateCabinetDraft(state, memorial).recommendedChoiceId ?? undefined
+    if (!id) return '本折暂无可依的票拟，请明示处置。'
+  } else if (wantsApproval(text) || /^(?:准(?:其|卿)?所请|如所请)$/.test(key)) {
+    // Older saves have the original probe ID but lack requestedChoiceId.
+    id = memorial.requestedChoiceId ?? (weiProbe ? 'wei_strike_now' : undefined)
+    if (!id) return '本折原请不明，请写明具体处置或照录签条。若依内阁之议，可写「依票拟」。'
+  } else if (weiProbe && /^(?:当庭|即刻)?准(?:其|卿|魏忠贤)?(?:辞职?|致仕|乞休)(?:夺印|夺其东厂印信)?$/.test(key)) {
+    id = 'wei_strike_now'
+  } else if (weiProbe && /^(?:温言|温旨|好言)?慰留(?:魏忠贤|暗布杀机)?$/.test(key)) {
+    id = 'wei_lull'
+  } else {
+    return
   }
-  return matches.length === 1 && eligible(matches[0]) ? matches[0] : null
+  const named = choices.filter(c => c.id === id)
+  return named.length === 1 ? named[0] : '本折无可照办的对应签条，请另拟明旨。'
 }
 
 function revise(reason: string): RescriptJudgment {
   return { validity: 'valid', stampSummary: '请改拟', actions: [], ministerResponse: reason, chronicleNote: '' }
+}
+
+// A memorial-backed audience uses the same local ticket and the same review as the desk.
+export function judgeTicket(state: GameState, memorial: Memorial, text: string): RescriptJudgeResult | undefined {
+  if (MAGIC_CHEAT_PATTERN.test(text)) return
+  const ticket = matchTicket(state, memorial, text)
+  if (!ticket) return
+  if (typeof ticket === 'string') return { usedAI: false, judgment: revise(ticket) }
+  const blocked = choiceBlockReason(state, memorial, ticket)
+  if (blocked) {
+    const reason = blocked.startsWith('太仓无银') ? fundingPreview(state, ticket.actions).join('') || blocked : blocked
+    return { usedAI: false, judgment: revise(reason) }
+  }
+  return {
+    matchedChoice: ticket,
+    usedAI: false,
+    judgment: {
+      validity: 'valid', stampSummary: ticket.stampText, ministerResponse: ticket.responseText,
+      chronicleNote: ticket.chronicleText,
+      actions: sanitizePlayerDecreeActions('valid', ticket.actions.flatMap((action) => {
+        const parsed = PlayerDecreeActionSchema.safeParse(action)
+        return parsed.success ? [parsed.data] : []
+      })),
+    },
+  }
 }
 
 /**
@@ -88,18 +132,8 @@ export function fallbackJudgeRescript(
     }
   }
 
-  const ticket = matchTicket(state, memorial, original)
-  if (ticket === null) return revise('这道签条尚不可用，请先核对本折可选的批法。')
-  if (ticket) {
-    return {
-      validity: 'valid', stampSummary: ticket.stampText, ministerResponse: ticket.responseText,
-      chronicleNote: ticket.chronicleText,
-      actions: sanitizePlayerDecreeActions('valid', ticket.actions.flatMap((action) => {
-        const parsed = PlayerDecreeActionSchema.safeParse(action)
-        return parsed.success ? [parsed.data] : []
-      })),
-    }
-  }
+  const ticket = judgeTicket(state, memorial, original)
+  if (ticket) return ticket.judgment
   if (conflictingOrders(original)) return revise('旨意有歧义，请明确一项处置后再发。')
   if (requestsDeferral(original)) return revise('此折暂留御案，未发中旨。')
   const affirmative = affirmativeClauses(original)
@@ -319,11 +353,11 @@ export async function judgeCustomRescript(
     }
   }
 
-  const ticket = matchTicket(state, memorial, safeRescript)
+  const ticket = judgeTicket(state, memorial, safeRescript)
+  if (ticket) return ticket
   const localAudit = isAuditOnly(safeRescript)
-  if (localAudit || ticket !== undefined || requestsDeferral(safeRescript) || !isAIConfigured(config) || !config.layers.rescript) {
+  if (localAudit || requestsDeferral(safeRescript) || !isAIConfigured(config) || !config.layers.rescript) {
     return {
-      matchedChoice: ticket ?? undefined,
       judgment: fallbackJudgeRescript(state, memorial, safeRescript),
       usedAI: false,
     }

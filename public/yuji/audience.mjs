@@ -1,5 +1,5 @@
 import { INTERJECTION_TONE_META, extractJsonObject } from './client.mjs'
-import { pending, play, dateName, figures } from './game.mjs'
+import { pending, play, dateName, figures, reports } from './game.mjs'
 import { talentList } from './talent.mjs'
 import { catalogue, interpret } from './rescript.mjs'
 import { roster, debate } from './council.mjs'
@@ -19,14 +19,16 @@ function memories(s){
 }
 function context(s,ctx){
   const file=pending(s), f=figures(s)
-  const people=talentList(s).map(({name,role,stage,detail})=>({name,role,stage,detail}))
+  const people=talentList(s).map(({name,role,stage,detail,actions})=>({
+    name,role,stage,detail,若今日下旨:s.ap?actions.filter(a=>!a.disabled).map(a=>a.label+' · '+a.desc):[],
+  }))
   const past=s.records.flatMap(r=>r.choices).concat(s.decisions).slice(-9)
   const oldReplies=s.log.filter(a=>a[0]==='write').slice(-3).map(([,w])=>({
     旨:w.text,接旨:w.lines.filter(a=>a.kind==='reaction').map(a=>a.name+'·'+a.text)
   }))
   return {
     时令:dateName(s.turn),可另办差事:s.ap,内阁:f.chief,东厂:s.court.factory,司礼掌印:s.court.secretary,
-    魏忠贤:f.wei,辽事主官:f.commander,皇命:f.seal,守约:f.trust,太仓万两:f.treasury,内帑万两:f.inner,
+    魏忠贤:f.wei,今日关宁掌印:f.commander,今日边防:reports(s,'defense')[0],皇命:f.seal,守约:f.trust,太仓万两:f.treasury,内帑万两:f.inner,
     新饷万两:f.military,宁远粮日:f.food,欠饷月:f.arrears,军情:f.riot,迁出人数:f.displaced,
     待裁折:file?{案名:file.title,题奏:file.author,原文:file.body,请旨:file.question,陈词:file.voices}:'已批毕',
     履历及实际进度:people,已发朱批:memories(s).slice(-5),旧议与承诺:oldReplies,近事:past.map(d=>d.title+'·'+d.reply),
@@ -67,17 +69,24 @@ function fallback(signal){
 }
 export async function consult(s,ctx,send,signal){
   const people=participants(s,ctx)
-  const cmds=interpret(s,ctx.draft||ctx.text).cmds
+  if(!people.length||ctx.target&&!people.some(p=>p.id===ctx.target))throw Error('所点臣子未在本席，请另召在朝臣工。')
+  const cmds=interpret(s,ctx.text).cmds
+  // Read direct questions of fact from today's dispatches. Requests for advice
+  // and policy debate still use the selected speakers and model.
+  const fact = /(?:太仓|内帑|库银|国库|新饷).{0,8}(?:多少|几何|余额|余银|几万|还剩)|关宁.{0,5}听谁节制|(?:谁|几日|何日|何时).{0,5}(?:交印|接印)|袁崇[焕煥].{0,5}(?:何时|几时|何日).{0,3}(?:到京|抵京)|[孙孫]承宗.{0,8}(?:能否|可否).{0,4}(?:接援|出堡)/.test(ctx.text)
+  if (fact && !cmds.length) return {lines:localLines(s,ctx,cmds,'debate'),warning:''}
   let warning=''
   if(send)try{
     const system=ground+'\n你负责乾清宫御前廷议。'+tones[ctx.tone].promptDirective+
-      '承接上文，紧扣本轮御言作答。点名则只让该人答，群议请两至四人表态，后发者直接回应前说。承压愈高，越要交代自己先前说法和切身利害。廷议不能执行任何命令。'+voices+
+      '以本轮明确点名的人和事为先，只有指代不明时才续前议。问钱先报数，问人先报履历与行程，多人逐个答。点名则只让该人答，群议请两至四人表态，后发者直接回应前说。承压愈高，越要交代自己先前说法和切身利害。廷议不能执行任何命令。'+voices+
       '格式 {"messages":[发言]}。'
     const data={...context(s,ctx),臣班:people,点名:ctx.target,殿中张力:ctx.tension,承压:ctx.pressure,打断了:ctx.interrupted||'',
       可议之事:catalogue(s).filter(a=>!a.disabled).map(a=>a.topic+'·'+a.label)}
     const raw=await send('court',system,JSON.stringify(data),signal)
     const lines=asLines(extractJsonObject(raw).messages,people,'reply',true,ctx.target)
     if(!ctx.target&&people.length>1&&lines.length<2)throw Error()
+    const named=talentList(s).filter(p=>ctx.text.includes(p.name)||cmds.some(c=>c[1]===p.id))
+    if(named.length>1&&named.some(p=>!lines.some(l=>l.text.includes(p.name))))throw Error('多人问话漏答')
     return {lines,warning}
   }catch{warning=fallback(signal)}
   return {lines:localLines(s,ctx,cmds,'debate'),warning}
@@ -103,7 +112,9 @@ export async function judge(s,ctx,send,signal){
   const closed={...ctx,target:'',tone:'normal',draft:''}
   if(send)try{
     const people=receiving(s,closed,local.cmds)
-    const options=catalogue(s).filter(a=>!a.disabled)
+    // Dependent commands may not be open on the original menu. The local
+    // trial has already checked these specific rows in execution order.
+    const options=local.items??catalogue(s).filter(a=>!a.disabled)
     const menu=options.map(({cmd,topic,label,desc})=>({code:key(cmd),topic,label,desc}))
     const system=ground+`
 你是司礼监朱批裁决引擎。唯有本轮御言是待发旨意。把它译成可办事项的 code，逐字复制，不得增加未指示的动作。

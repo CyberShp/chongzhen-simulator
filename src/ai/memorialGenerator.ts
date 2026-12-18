@@ -174,7 +174,7 @@ function buildContinuityHotspotsSection(state: GameState, focusReform?: ReformSt
     .join('\n')
   const recentRescripts = state.customRescriptHistory
     .slice(0, 2)
-    .map((r) => `- ${r.dateLabel} 御批《${r.memorialTitle}》：「${r.rescript.slice(0, 32)}」`)
+    .map((r) => `- ${r.dateLabel} 御批《${r.memorialTitle}》：「${r.rescript}」`)
     .join('\n')
 
   if (recentChronicles || recentRescripts) {
@@ -234,7 +234,7 @@ export async function generateAIChainFollowUpMemorial(
   chain: MemorialEventChain,
   salt = 1,
 ): Promise<Memorial> {
-  if (!isAIConfigured(config) || !config.layers.memorials) {
+  if (chain.lastReview || !isAIConfigured(config) || !config.layers.memorials) {
     return buildChainMemorialOffline(state, chain)
   }
 

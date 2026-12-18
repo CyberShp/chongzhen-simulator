@@ -576,7 +576,7 @@ export function assembleTurnMemorials(state: GameState): {
       ? pre.groundTruth.distortion === 'partisan_slander'
       : target && !servingMinister(state, target)
     const staleChain = meta && (
-      !chain || coveredChainIds.has(meta.chainId) ||
+      !chain || chain.lastReview || coveredChainIds.has(meta.chainId) ||
       chain.currentStage !== meta.stage || chain.maxStages !== meta.maxStages ||
       (meta.branchTag && meta.branchTag !== chain.branchTag) ||
       chain.leadMinisterId !== pre.senderId ||

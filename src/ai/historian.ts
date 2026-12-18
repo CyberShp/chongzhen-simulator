@@ -1,3 +1,4 @@
+import { weiRecord } from '../engine/endings'
 import { formatImperialDate } from '../engine/dateUtils'
 import { getScenarioDef, scenarioDuration } from '../engine/scenarios'
 import type {
@@ -329,7 +330,7 @@ export function buildFallbackMingBiography(state: GameState): string {
   if (state.customRescriptHistory.length > 0) {
     const quotes = state.customRescriptHistory
       .slice(0, 3)
-      .map((r) => `「${r.rescript.slice(0, 26)}」`)
+      .map((r) => `「${r.rescript}」`)
       .join('、')
     dramaLines.push(`- [御笔手泽] 帝喜亲批奏章，起居注犹存其锋芒数则：${quotes}。`)
   }
@@ -432,6 +433,7 @@ ${efficiency.promptSummary}；江南漕运命脉 ${canal}/100
 【本局最具戏剧性君臣旧账录（按时序）】：
 ${dramaticMemoriesText}
 
+【魏忠贤实况】${weiRecord(state)}。据实用词，交印、系狱或身故均不得写作伏诛。
 【史册诛杀重臣录，含剧本开始前的旧事】：${state.executedMinisterNames.join('、') || '无一人被斩'}
 
 【玩家亲笔自由朱批摘录】：

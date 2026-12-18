@@ -4,6 +4,7 @@ import {
   buildInitialMinisterStances,
   computeAudienceBreakthroughs,
   concludeAudienceByDecree,
+  runAudienceRound,
 } from '../src/ai/courtOrchestrator'
 import { WhitelistedActionSchema } from '../src/ai/schemas'
 import { executeActions } from '../src/engine/actions'
@@ -19,7 +20,7 @@ import type { ActiveAudience, GameState } from '../src/engine/types'
 import { buildExportMarkdown } from '../src/utils/exportRenderer'
 
 describe('Phase 4C Deep Polish — Audience Breakthroughs, All 6 Event Chains & Turn History Analytics', () => {
-  it('unlocks pressure >= 75 audience breakthroughs including low-chilling exposed confiscation and reform yield', () => {
+  it('unlocks reform yield under pressure but requires confrontation for low-chilling confiscation', async () => {
     const state = createInitialGameState('standard')
     state.reforms.commercial_tax.status = 'pushing'
     state.reforms.commercial_tax.progress = 35
@@ -46,6 +47,12 @@ describe('Phase 4C Deep Polish — Audience Breakthroughs, All 6 Event Chains & 
       ministerStances: stances,
     }
 
+    expect(computeAudienceBreakthroughs(state, audience).some(b => b.kind === 'confess_seize')).toBe(false)
+    state.flags.saboteur_exposed_wei_zhongxian = true
+    state.ministers.wei_zhongxian.sabotageCount = 3
+    const round = await runAudienceRound(DEFAULT_AI_CONFIG, state, audience, '当面质证', { targetMinisterId: 'wei_zhongxian' })
+    audience.messages = round.newMessages
+    audience.ministerStances = round.stanceUpdates
     const breakthroughs = computeAudienceBreakthroughs(state, audience)
     expect(breakthroughs.length).toBeGreaterThanOrEqual(2)
     expect(breakthroughs.length).toBeLessThanOrEqual(3)

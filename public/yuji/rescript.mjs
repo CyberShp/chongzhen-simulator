@@ -49,7 +49,7 @@ function resOrder(line) {
 const resCases = {
   palaceGate: {
     retain: /^(?:保留|留用|留任|仍用|继续用|继续任用|继续重用|暂留|留)魏(?:忠贤)?(?:照旧递报|督东厂)?$/,
-    parallel: /^(?:留用?|保留|仍用|继续用)魏(?:忠贤)?,?(?:另|并|同时)?(?:令|命|让|派)?科臣(?:另行|另|独立)?(?:取证|查证|核查|核册|调查)$/,
+    parallel: /^(?:留用?|暂留|保留|仍用|继续用)魏(?:忠贤)?,?(?:另|并|同时)?(?:令|命|让|派)?科臣(?:另行|另|独立)?(?:取证|查证|核查|核册|调查)$/,
     transfer: /^(?:收|收回|交出)(?:魏忠贤的?)?(?:东)?厂印(?:,?留(?:下)?书手(?:交(?:出)?原底)?)?$/,
     seal: /^封(?:存|闭)?(?:东)?厂库,?撤(?:换|去)?魏(?:忠贤)?(?:与|及|和)旧值房$/,
   },
@@ -99,7 +99,7 @@ const resBusiness = [
   ['defense', 'post', /^(?:增|添|加)(?:设|建)?(?:烽火台|烽堠|哨站)$/],
   ['defense', 'relay', /^(?:调|借调|借)驿马(?:护运|接车|迎饷车)$/],
   ['defense', 'join', /^(?:召|令|命)?四部(?:联署|会签|同押)$/],
-  ['defense', 'parley', /^(?:即)?遣使(?:赴|去)?宁远抚军$/],
+  ['defense', 'parley', /^(?:从边防|令兵部)?(?:即)?(?:遣使|派使者|派人)(?:(?:赴|去|到|往)?宁远)?(?:抚军|安抚军士|交涉)$/],
   ['court', 'palCheck', /^(?:另命|派|命|令)?科臣(?:另行|另|独立)?(?:取证|查证|调取军前副册|查军前副册)$/],
   ['court', 'palRecall', /^收回(?:魏忠贤的?)?(?:东)?厂印(?:,?另派内官)?$/],
   ['court', 'palDeskHand', /^(?:召|命|令)?两房(?:当面)?交(?:割|接)$/],
@@ -124,15 +124,20 @@ function resPeople(s, line, rows) {
     .replace(/^(?:给朕|给|将|请人|请|让|命|令|派人|着人|着|传旨|下旨|派|把|准予|准|遣使|遣人|去|,|一并|一起|都|各|二人|同时|分别|即刻|先行|先|提前|即|立即|马上|尽快)+/, '')
   if (selected.length === 1 && selected[0].id === 'lu') verb = verb.replace(/^户部(?:派人)?(?=查访|寻|访|征召)/, '')
   if (selected.length === 1 && selected[0].id === 'cao') verb = verb.replace(/^兵部(?:派人)?(?=查访|寻|访|征召)/, '')
+  // 区分召人、寻访和问策。只能发访书的人不会因此立即到京。
+  const request = verb.replace(/(?:进京|入京|来京|到京|返京|赴京|入朝)$/, '')
+  const toCourt = request !== verb
   let action
-  if (/^(?:征召|征|召见|召回|召请|召用|召来|召|传召|征辟|征调|访求|访|寻访|寻|找|找来|访查|查访|按册寻访|请出山|下诏征召|寻访征召|出山|径发召书)(?:进京|入京|来京|到京|入朝)?$|^(?:进京|入京|来京)$/.test(verb)) action = 'seek'
+  if (/^(?:征召|征|召见|召回|召还|召请|召用|召来|召|传召|征辟|征调|请出山|下诏征召|寻访征召|出山|径发召书|发召书|随回使发召)$/.test(request) || toCourt && !request) action = 'invite'
+  else if (/^(?:访求|访|寻访|寻|找|找来|访查|查访|按册寻访)$/.test(request)) action = toCourt ? 'invite' : 'seek'
   else if (/^(?:试差|试办|试用|试一差|试任|领一件试差|各试一差|试办一差|试办差事|试着办差|试办乡递|试递急信|试领一哨)$/.test(verb)) action = 'trial'
   else if (/^破格(?:任用|授差|任命|专委|委任|委派|授任|用)$/.test(verb)) action = 'warrant'
   else if (/^(?:凭回执)?(?:正式)?(?:转任|转正|授任|留任|任事|任用|任命|委任)$/.test(verb)) action = 'promote'
+  else if (selected.length === 1 && selected[0].id === 'sun' && /^(?:凭回执)?联核各堡$/.test(verb)) action = 'promote'
   else if (/^(?:召原管官|请原管官)?会勘$/.test(verb)) action = 'mediate'
   else if (selected.length === 1 && selected[0].id === 'yuan') {
-    if (/^(?:加急|添驿|快马|驰驿|急)(?:征召|迎召|召回|召|召来)$/.test(verb)) action = 'express'
-    if (/^(?:问策|索书面方略|征询方略|索方略|问方略|求策|书面问策)$/.test(verb)) action = 'seek'
+    if (/^(?:加急|添驿|快马|驰驿|急)(?:征召|迎召|召回|召|召来)$/.test(request)) action = 'express'
+    if (/^(?:只|仅|单)?(?:向|请|让|命)?(?:问策|索书面方略|征询方略|索方略|问方略|索策|求策|书面问策|呈上方略)$/.test(verb)) action = 'seek'
   }
   if (!action) {
     if (/总督|总兵|督师|尚书|首辅|掌印|封侯|提拔|拔擢|大将军|统领|统兵|调兵|领兵|授官|升任/.test(verb)) {
@@ -141,26 +146,28 @@ function resPeople(s, line, rows) {
     return
   }
   if (selected.length !== 1 && /试办乡递|试递急信|试领一哨|书面|召原管官/.test(verb)) return resStop('两人的差事不同，请分开写明各自试办哪一差。')
-  const notes = [], cmds = []
+  const notes = [], cmds = [], skipped = []
   for (const p of selected) {
+    if (request === '随回使发召' && (p.id !== 'yuan' || s.talent[p.id].phase !== 'reply')) return resStop('尚无回使可随，请先核对问策书的回音。')
     if ((/乡递|急信/.test(verb) && p.id !== 'lu') || (verb === '试领一哨' && p.id !== 'cao')) {
       return resStop(p.name + '不领这项差事。' + p.detail)
     }
-    const id = p.id === 'yuan' && action === 'seek' && /召|^征$|来京|入京|进京|出山/.test(verb) ? 'invite' : action
+    const id = p.id !== 'yuan' && action === 'invite' ? 'seek' : action
     const row = rows.find(r => r.cmd[1] === p.id && r.cmd[2] === id)
     if (row) {
       cmds.push(row.cmd)
-      if (p.id !== 'yuan' && id === 'seek' && /京|入朝|召见/.test(verb)) {
+      if (p.id !== 'yuan' && id === 'seek' && (toCourt || verb === '召见')) {
         notes.push(p.name + '只能先查访候复，不能当日到京。')
       }
     } else if (['seek', 'invite', 'express'].includes(id) && s.talent[p.id].phase !== 'idle') {
+      skipped.push(p)
       notes.push(p.name + '已在册，免重复发召。' + p.detail)
     } else {
       const available = p.actions.map(x => x.label).join('、')
       return resStop(p.name + '现为「' + p.stage + '」。' + p.detail + (available ? '眼下可办「' + available + '」。' : ''))
     }
   }
-  return { cmds, notes, blocked: false }
+  return { cmds, notes, skipped, blocked: false }
 }
 
 function resOne(s, raw, rows) {
@@ -205,7 +212,8 @@ function resOne(s, raw, rows) {
   }
   if (line.includes('饷') && /^(?:拨|发|补发|发放|拨付)(?:军饷|营饷|辽饷|饷银|饷|银)?[\d.零一二三四五六七八九十百千万亿]+(?:两|石)?(?:军饷|营饷|辽饷)?$/.test(line)) {
     const pay = rows.find(r => r.cmd[2] === 'led-pay')
-    if (pay && line.match(/[\d.]+万/)?.[0] === pay.label.match(/[\d.]+万/)?.[0] && !line.includes('石')) {
+    const amount = line.match(/[\d.零一二三四五六七八九十百千万亿]+/)?.[0]
+    if (pay && amount === pay.label.match(/[\d.]+万/)?.[0] && !line.includes('石')) {
       return found(here.find(r => r.cmd[2] === 'pay') || pay)
     }
     return resStop('不能擅改指定数额。当前可办「' + pay?.label + '」，请核数后另批。')
@@ -218,6 +226,10 @@ export function interpret(s, text) {
   if (text.length > 360) return resStop('一道朱批限三百六十字，请分开写。')
   let line = resClean(text)
   const rows = catalogue(s)
+  // Only a named, unambiguous request for written advice can narrow a
+  // prohibition on recalling Yuan. Never infer the addressee from an old draft.
+  const advice = resOrder(line).match(/^((?:只|仅)?(?:向|请)?袁崇焕,?(?:只|仅)?(?:书面问策|索书面方略|问策|索策|索方略)|(?:只|仅)?索袁崇焕(?:书面)?方略)[,;。]?(?:暂且|暂|先)?(?:勿|不|不要)(?:召还|召回|征召|召见)$/)
+  if (advice) line = advice[1]
   // 「先不授官」 narrows a summons. Only discard that suffix after proving
   // every positive request is a search or invitation, never a commission.
   const limit = line.match(/[,;。]?(?:先|暂时|暂且|暂)?不(?:给官|授官|封官|授予官职|给官职)$/)
@@ -230,9 +242,9 @@ export function interpret(s, text) {
       onlySeek = true
     }
   }
-  const exact = rows.some(r => r.cmd[0] === 'decide' && line === resClean(r.label))
+  const exact = rows.some(r => r.cmd[0] === 'decide' && [line, resOrder(line)].includes(resClean(r.label)))
   if (!exact) {
-    if (/[?吗呢么嘛]|是否|可否|能否|何[时以处如]|如何|为何|哪个|哪位|谁|可行|可好|几时|请问|朕问|有何|商议|廷议|议一议|说说|讨论|听听|分析|如果|倘若|假如|要是|若是|或|还是|二选一|[「」“”"『』]/.test(line)) {
+    if (/[?吗呢么嘛]|是否|可否|能否|何[时以处如]|如何|为何|哪个|哪位|谁|可行|可好|几时|请问|朕问|有何|商议|廷议|议一议|说说|讨论|听听|分析|再议|多少|几两|如果|倘若|假如|要是|若|或|还是|二选一|[「」“”"『』]/.test(line)) {
       return resStop('此处像是问话、引述或几案待选，暂不拟旨。请另写明确要办的一项。')
     }
     if (/[不没勿毋莫甭]|别(?!人|镇)|未准|尚未|暂缓|先缓|缓办|停止|暂停|暂且|罢了|算了|作罢|作废|禁止|严禁|休要|拒绝|反对|驳回|撤回|撤销|取消|收回成命|搁置|等一等|改日|下季再|以后再/.test(line.replaceAll('分别', ''))) {
@@ -241,27 +253,44 @@ export function interpret(s, text) {
     if (/曹文诏/.test(line) && !line.includes('曹变蛟')) return resStop('曹文诏与曹变蛟是叔侄。五季可访的是曹变蛟，不能把叔父的征书改发给侄儿。')
     if (/^(?:朕)?(?:准|同意|照办|依议|准奏|按原议办)$/.test(line)) return resStop('尚未指明哪一案。请写出选项或第几条。')
   }
-  const whole = resOne(s, line, rows)
-  const parts = whole ? [whole] : line.split(/[,;。]|然后|随后|接着/).filter(Boolean).map(chunk => resOne(s, chunk, rows))
-  const hard = parts.find(p => p?.blocked)
-  if (hard) return hard
-  if (!parts.length || parts.some(p => !p)) return resStop('有字句未能对上当季差事，未拆取其中一段执行。可点明人名与差事，或照眼前奏疏的选项写。', false)
-  const notes = parts.flatMap(p => p.notes)
-  const cmds = parts.flatMap(p => p.cmds)
-  if (onlySeek) notes.push('仅发寻访或征召文书，未授官职。')
-  if (!cmds.length) return { cmds, notes, blocked: true }
-  if (cmds.length > 5) return resStop('一道朱批至多拟办五件，请分开写。')
-  if (cmds.filter(c => c[0] === 'decide').length > 1) return resStop('同一件奏疏只能取一案，请择定一条。')
-  if (cmds.filter(c => c[0] === 'extra').length > s.ap) return resStop('本季只余' + s.ap + '次余暇，办不完这道旨。请分开指明先办谁。')
-  let preview = s
-  for (const cmd of cmds) {
-    const item = rows.find(r => r.cmd === cmd)
-    if (item.disabled) return resStop(item.topic + ' · ' + item.disabled + '。')
-    try {
-      preview = play(preview, cmd)
-    } catch (error) {
-      return resStop(item.topic + ' · ' + error.message + '整道旨未发。')
+  const notes = [], cmds = [], items = []
+  let preview = s, menu = rows
+  const fail = why => resStop('第' + (cmds.length + 1) + '条 · ' + why.replace(/。$/, '') + '。整道旨未发。')
+  // A comma can be part of one court option (e.g. 许五年复辽，四部联署).
+  // Match the longest complete phrase before advancing the working copy.
+  for (const clause of line.split(/[;。]|然后|随后|接着/)) {
+    const words = clause.split(',').filter(Boolean)
+    while (words.length) {
+      let part, count = Math.min(words.length, 6)
+      for (; count > 0; count--) {
+        part = resOne(preview, words.slice(0, count).join(','), menu)
+        if (part && !part.blocked) break
+      }
+      if (part?.blocked) return fail(part.notes.join(''))
+      if (!part) return resStop('第' + (cmds.length + 1) + '条未能对上当季差事，整道旨未发。请点明人名、差事或案号。', false)
+      const duplicate = part.skipped?.find(p => cmds.some(cmd => cmd[1] === p.id))
+      if (duplicate) return fail(duplicate.name + '已在本旨内，不能重复发召')
+      words.splice(0, count)
+      notes.push(...part.notes)
+      for (const cmd of part.cmds) {
+        if (cmds.length >= 5) return fail('一道朱批至多拟办五件，请分开写')
+        if (cmd[0] === 'decide' && cmds.some(c => c[0] === 'decide')) return fail('一道旨只能批一案，请另旨再批')
+        if (cmds.some(c => c.every((v, i) => v === cmd[i]))) return fail('同一道旨不能重复办理这件差事')
+        const item = menu.find(r => r.cmd.every((v, i) => v === cmd[i]))
+        if (!item || item.disabled) return fail(item ? item.topic + ' · ' + item.disabled : '此前的批法已不可用')
+        try {
+          preview = play(preview, cmd)
+        } catch (error) {
+          return fail(error.message)
+        }
+        cmds.push(cmd)
+        items.push(item)
+        menu = catalogue(preview)
+      }
     }
   }
-  return { cmds, notes, blocked: false }
+  if (onlySeek) notes.push('仅发寻访或征召文书，未授官职。')
+  if (advice) notes.push('仅索书面方略，不发召书。')
+  if (!cmds.length) return notes.length ? { cmds, notes, blocked: true } : resStop('请写明要办的差事。')
+  return { cmds, notes, items, blocked: false }
 }

@@ -262,7 +262,8 @@ describe('Phase 5 Deep Polish — Exploits, Guardrails, Soil/Rival Resilience & 
       resolved: false,
     }
     const judged = fallbackJudgeRescript(highSuspState, mem, '准')
-    expect(judged.ministerResponse).toContain('折中响应')
+    expect(judged.ministerResponse).toContain('多疑锁定')
+    expect(judged.actions).toEqual([])
   })
 
   it('models rebellion soil vs spark, fated rival resilience (Shangluo hiding -> resurgence), and historical flags in battles & events', () => {

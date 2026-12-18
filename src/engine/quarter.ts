@@ -1,4 +1,5 @@
 import { assembleTurnMemorials } from '../data/fallbackMemorials'
+import { formatImperialDate } from './dateUtils'
 import { executeActions } from './actions'
 import { staleMemorialReason } from './personnel'
 import { resolveQuarter } from './turnResolver'
@@ -14,7 +15,16 @@ export function settlePlayerQuarter(game: GameState): GameState {
     { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
     { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -3 },
   ]).state : game
-  return resolveQuarter(working)
+  const settled = resolveQuarter(working)
+  for (const m of game.memorials) {
+    const meta = m.chainMeta
+    if (!meta || m.resolved || staleMemorialReason(game, m)) continue
+    const chain = settled.activeEventChains?.find(c => c.id === meta.chainId && !c.resolved)
+    if (chain && chain.currentStage === meta.stage) {
+      chain.lastReview = `${formatImperialDate(game.turn)}原折留中，未发新令。今仍奏本回。`
+    }
+  }
+  return settled
 }
 
 // In both the UI and a simulated run, the new desk exists before the first battle.

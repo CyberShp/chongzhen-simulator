@@ -93,7 +93,7 @@ describe('御笔拟旨与落印', () => {
     useGameStore.setState({ game })
     expect(await preview(wei().choices[1].stampText)).toBeNull()
     expect(get().game).toBe(game)
-    await get().submitCustomRescript(id, '准')
+    await get().submitCustomRescript(id, '慰留')
     expect(get().game.flags.wei_lulled).toBe(true)
     expect(HISTORICAL_EVENTS.find((e) => e.id === 'evt_wei_downfall')!.condition!({ ...get().game, turn: 2 })).toBe(true)
   })

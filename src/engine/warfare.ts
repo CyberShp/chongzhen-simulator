@@ -171,6 +171,9 @@ export function getMilitaryBlockReason(state: GameState, action: WhitelistedActi
       return `${REGION_LABELS[region]}无可用驻军，无法${action.stance === 'attack' ? '进攻' : '固守'}。请先调兵抵达或整训当地军团。`
     }
   }
+  if (action.type === 'DELIVER_GUANNING_DONATION' && state.armies.guanning.strength <= 0) {
+    return '关宁军已散，无人具领边饷，请另议处置。'
+  }
   if (action.type === 'DRILL_ARMY' || action.type === 'FUND_ARMY' || action.type === 'REDEPLOY_ARMY') {
     const army = state.armies[action.army]
     if (!army) return '所指兵团不存在'

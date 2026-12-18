@@ -1,5 +1,7 @@
 // History describes the record. Routes, replies, appointments and costs below it
 // describe this playthrough. A commission never confers the person's later title.
+import { frontCommand, sunAuthority } from './frontier.mjs'
+
 const talPeople = [
   {
     id: 'lu', name: '卢象升', volume: 261, role: '文官出身，查户部旧籍',
@@ -30,7 +32,7 @@ const talPeople = [
     history: '天启年间经略关门，后罢归。崇祯二年京师戒严才复召，四年再退。提前请议只取旧日守边经验。',
     route: '往高阳送上关外旧图，请老臣批注', wait: 1,
     offer: '愿按堡分列守费和出兵费。兵、工两部怕守费一发便有人借机出塞。',
-    trial: '核一堡守费与援路', result: '堡图分了两色，常驻守费逐项可核，出堡接援另须军令。',
+    trial: '核一堡守费与援路', result: '堡图分了两色，守费与出援费用已分列。',
     post: '联核各堡守备', rival: '兵、工两部须分押守城与出兵两册',
     trialCost: 0, postCost: 1, pressure: 3, forced: 0,
   },
@@ -98,10 +100,13 @@ function talDetail(s, p, rec) {
     case 'idle': return p.id === 'yuan' ? '可径发召书，也可先索方略。元年夏议定辽事，须在此之前或当季赶到京城。' : p.route + '。答复后可试差或破格。'
     case 'looking': return p.route + '，预计' + talDates[rec.due] + '有回音。'
     case 'reply': return p.offer
-    case 'trial': return p.trial + '，本季已能办差。季末验看回执。'
-    case 'proof': return p.result + (talObstacle(s, p) || '已有凭据，可以转任') + '。未转任仍按试差办。'
-    case 'direct': return p.post + '。已越过原管官，季末验看首批回执。'
-    case 'posted': return p.post + '。' + p.rival + '。'
+    case 'trial': return '本季已能办差。季末验看回执。'
+    case 'proof':
+      if (s.finished) return p.result
+      if (p.id === 'sun') return p.result + '核册暂限一堡。'
+      return p.result + (talObstacle(s, p) || '已有凭据，可以转任') + '。未转任仍按试差办。'
+    case 'direct': return '已越过原管官，季末验看首批回执。'
+    case 'posted': return p.rival + '。'
     case 'called': return '召使已南下，预计' + talDates[rec.due] + '抵京。尚未接掌关宁。'
     case 'travel': return '已答召，预计' + talDates[rec.due] + '抵京。兵马仍听现任节制。'
     case 'here': return '袁已抵京，持宁锦方略候见。须另议督师差遣，尚无调兵权。'
@@ -166,8 +171,11 @@ function talOptions(s, p, rec) {
         return '核过原簿，联署已齐。' + p.rival + '。'
       })
     }
-    add('promote', '凭回执转任', p.postCost, '本季即' + p.post + '。' + p.rival + '。', () => {
+    const extend = p.id === 'sun'
+    add('promote', extend ? '凭回执联核各堡' : '凭回执转任', p.postCost,
+      extend ? '将核册从一堡扩至各堡，由兵、工两部分押守费与出援两册。统兵权照旧。若兼掌守辽，秋防折合兵力多一千。' : '本季即' + p.post + '。' + p.rival + '。', () => {
       talSet(rec, 'posted')
+      if (extend) return '准将核册从一堡扩至各堡，统兵权照旧。'
       return '凭回执转任，' + p.post + '。' + p.rival + '。'
     }, obstacle)
   }
@@ -186,18 +194,36 @@ export function talentList(s) {
     }
     if (passedOver) {
       const here = rec.phase === 'here'
+      const authority = s.front.commander === 'sun' ? frontCommand(s).text + '袁无调兵权。' : '王之臣领辽事，袁无调兵权。'
       return {
         ...card, stage: here ? '抵京未任' : '会推已毕', role: '前辽东巡抚',
-        detail: (here ? '袁已抵京。' : '') + '夏议已定，' + (s.front.commander === 'sun' ? '孙承宗' : '王之臣') + '领辽事，袁无调兵权。',
+        detail: (here ? '袁已抵京。' : '') + '夏议已定，' + authority,
         actions: [],
       }
     }
-    const options = commander ? [] : talOptions(s, p, rec)
+    if (commander) {
+      const { left, text } = frontCommand(s)
+      return {
+        ...card, role: '已奉督师差遣', stage: !left && s.front.handoverDay ? '已接印' : '已受命',
+        detail: text, actions: [],
+      }
+    }
+    const options = talOptions(s, p, rec)
+    const grade = talGrade(rec)
+    let role = grade === 2 ? p.post : grade === 1 ? p.trial : p.role
+    let stage = talStages[rec.phase]
+    let detail = talDetail(s, p, rec)
+    if (p.id === 'sun' && grade) {
+      if (s.front.commander === 'sun') {
+        const command = frontCommand(s)
+        stage = command.left ? '守辽候印' : '守辽已接印'
+        role = '主持守辽，另' + role
+        const timing = command.left ? '交印尚需 ' + command.left + ' 日，军令仍出王之臣。' : '第' + s.front.handoverDay + '日接印。'
+        detail = timing + sunAuthority(s) + detail
+      } else detail = sunAuthority(s) + detail
+    }
     return {
-      ...card,
-      role: commander ? '已奉督师差遣' : talGrade(rec) === 2 ? p.post : talGrade(rec) === 1 ? p.trial : p.role,
-      stage: commander ? '已受命' : talStages[rec.phase],
-      detail: commander ? '已奉命，辖区、给饷与节制权依边务所议。' : talDetail(s, p, rec),
+      ...card, role, stage, detail,
       actions: options.map(({ id, label, desc, disabled }) => ({ id, label, desc, disabled })),
     }
   })
@@ -235,7 +261,8 @@ export function talentEnd(s) {
       const direct = rec.phase === 'direct'
       talSet(rec, direct ? 'posted' : 'proof')
       text = p.result
-      if (!direct && next < talDates.length) text += (talObstacle(s, p) || '下季可凭回执转任') + '。'
+      if (!direct && next < talDates.length) text += (talObstacle(s, p) ||
+        (p.id === 'sun' ? '下季可将核册从一堡扩至各堡，统兵权照旧' : '下季可凭回执转任')) + '。'
     }
     if (text) notes.push(p.name + ' · ' + text)
   }

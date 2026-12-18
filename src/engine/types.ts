@@ -242,6 +242,7 @@ export interface EmperorTraits {
 export type ActionTier = 'tiny' | 'small' | 'medium' | 'large'
 
 export type WhitelistedAction =
+  | { type: 'DELIVER_GUANNING_DONATION' } // 私商案专用签，模型无权生成
   | {
       type: 'ALLOCATE_SILVER'
       treasury: 'taicang' | 'neitang'
@@ -419,6 +420,7 @@ export interface EventChainHistoryStep {
 }
 
 export interface MemorialEventChain {
+  openedTurn?: number
   id: string
   templateId: string
   title: string
@@ -437,6 +439,8 @@ export interface MemorialEventChain {
   history: EventChainHistoryStep[]
   resolved: boolean
   resolutionOutcome?: string
+  lastReview?: string // 退回、留中或另行下旨，未作本回案断
+  dismissed?: boolean
 }
 
 export interface MemorialChainMeta {
@@ -491,6 +495,8 @@ export interface Memorial {
   audited: boolean
   auditReport: string
   choices: MemorialChoice[]
+  /** The petitioner's original request, independent of the cabinet recommendation. */
+  requestedChoiceId?: string
   audienceSeed?: AudienceSeed
   chainMeta?: MemorialChainMeta
   resolved: boolean
@@ -643,6 +649,8 @@ export interface GameState {
   courtMemories: MemoryRecord[]
   commission?: { first: string; second: string; start: number }
   lastCollationTurn?: number
+  /** Prevent collecting an audience reward repeatedly by reopening a petition. */
+  audienceRewardTurns?: Record<string, number>
   protest?: { ministerId: string; subjectId: string; turn: number }
   triggeredSideMemorialIds: string[]
 
@@ -776,6 +784,10 @@ export interface AudienceMessage {
   interrupted?: boolean
   tone?: InterjectionTone
   targetMinisterName?: string
+  // Applied when spoken, never while a reply is still in the queue.
+  stanceAfter?: MinisterDebateStance
+  /** Engine-issued reference to the exhibit confronted in this audience. */
+  confessionFor?: string
 }
 
 export interface ActiveAudience {
@@ -801,6 +813,7 @@ export interface ActiveAudience {
 
 export interface AudienceBreakthroughDecree {
   id: string
+  resolvesPetition?: boolean
   ministerId: string
   ministerName: string
   kind: 'confess_seize' | 'forced_donation' | 'yield_reform' | 'sworn_loyalty'

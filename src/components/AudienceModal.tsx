@@ -12,7 +12,9 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
-import { computeAudienceBreakthroughs, INTERJECTION_TONE_META } from '../ai/courtOrchestrator'
+import {
+  audienceEvidence, computeAudienceBreakthroughs, INTERJECTION_TONE_META, previewAudienceTicket,
+} from '../ai/courtOrchestrator'
 import { orderBlockReason } from '../engine/actions'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { AudienceBreakthroughDecree, InterjectionTone } from '../engine/types'
@@ -101,6 +103,8 @@ export function AudienceModal() {
   const canSpeak = !activeAudience.concluded && activeAudience.round <= activeAudience.maxRounds
   const targetId = activeAudience.targetMinisterId ?? null
   const targetMinister = targetId ? game.ministers[targetId] : null
+  const evidence = targetId && audienceEvidence(game, activeAudience, targetId)
+  const review = previewAudienceTicket(game, activeAudience, finalDecree)
   const tension = activeAudience.courtTension ?? 42
   const stances = activeAudience.ministerStances ?? {}
   const breakthroughs = computeAudienceBreakthroughs(game, activeAudience).filter(b => !orderBlockReason(game, b.actions))
@@ -126,7 +130,7 @@ export function AudienceModal() {
   }
 
   const handleFinalDecree = async () => {
-    if (!finalDecree.trim() || activeAudience.isThinking || activeAudience.concluded) return
+    if (!finalDecree.trim() || typeof review === 'string' || activeAudience.isThinking || activeAudience.concluded) return
     const text = finalDecree.trim()
     await concludeAudienceFreeform(text)
     if (useGameStore.getState().activeAudience?.concluded) setFinalDecree('')
@@ -218,7 +222,7 @@ export function AudienceModal() {
                 if (!m) return null
                 const isTargeted = targetId === id
                 const st = stances[id] ?? { label: '观望圣意', pressure: 30, side: 'neutral' }
-                const isBrokenThrough = st.pressure >= 75
+                const isBrokenThrough = breakthroughs.some(b => b.ministerId === id)
                 const hasRivalHere = activeAudience.participantIds.some(
                   (other) =>
                     other !== id && (m.rivals?.includes(other) || game.ministers[other]?.rivals?.includes(id)),
@@ -264,7 +268,7 @@ export function AudienceModal() {
                     </div>
                     {isBrokenThrough && (
                       <div className="roster-breakthrough-badge">
-                        ⚡ 承压破防 · 已解锁御前红利
+                        ⚡ 可下专旨
                       </div>
                     )}
                   </button>
@@ -394,6 +398,17 @@ export function AudienceModal() {
                       </div>
 
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '7px' }}>
+                        {evidence && (
+                          <button
+                            id="btn-audience-confront"
+                            type="button"
+                            className="btn btn-sm btn-gold"
+                            disabled={activeAudience.isThinking || isMidDebate}
+                            onClick={() => void speakInAudience(`出示${evidence.exhibit}，当面质证`, { tone: 'slam_table' })}
+                          >
+                            出示{evidence.exhibit}，当面质证 · {evidence.charge}
+                          </button>
+                        )}
                         {quickMoves.map((q, i) => (
                           <button
                             key={i}
@@ -489,19 +504,24 @@ export function AudienceModal() {
                                   {BREAKTHROUGH_KIND_LABELS[b.kind]}
                                 </span>
                               </div>
-                              <span className="choice-desc">{b.description}</span>
+                              <span className="choice-desc">
+                                {b.description}
+                                {b.kind !== 'confess_seize' && '每人每项本季限一次。'}
+                                {activeAudience.sourceMemorialId && !b.resolvesPetition && '另下此旨，原折留待另议。'}
+                              </span>
                             </button>
                           ))}
                         </div>
                       </div>
-                    ) : tension >= 45 ? (
+                    ) : null}
+                    {tension >= 45 && !breakthroughs.some(b => b.kind === 'confess_seize') && (
                       <div className="audience-breakthrough-hint">
                         <Zap size={12} />
                         <span>
-                          将任意重臣御前承压逼至 75% 以上，可解锁免寒心抄没/勒令捐饷/迫撤变法阻力等专属圣裁
+                          抄没须有本人罪证。先密查取证，再点名涉案者当面质证，听完本人供词方可画押。
                         </span>
                       </div>
-                    ) : null}
+                    )}
 
                     {activeAudience.fallbackDecrees.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginBottom: '8px' }}>
@@ -526,9 +546,21 @@ export function AudienceModal() {
                       </div>
                     )}
 
+                    {review && (
+                      <div className="rescript-review" role="status" aria-live="polite">
+                        {typeof review === 'string' ? <p>{review}</p> : (
+                          <>
+                            <strong>司礼监复诵 · 尚未落印</strong>
+                            <ul>{review.instructions.map((line, i) => <li key={i}>{line}</li>)}</ul>
+                            <p>越过票拟，耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。</p>
+                          </>
+                        )}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <input
                         id="input-audience-final-decree"
+                        maxLength={activeAudience.sourceMemorialId ? 180 : undefined}
                         type="text"
                         className="form-input"
                         style={{ flex: 1, borderColor: 'var(--vermilion-border)' }}
@@ -544,10 +576,10 @@ export function AudienceModal() {
                         id="btn-audience-conclude"
                         type="button"
                         className="btn btn-vermilion"
-                        disabled={!finalDecree.trim() || activeAudience.isThinking}
+                        disabled={!finalDecree.trim() || typeof review === 'string' || activeAudience.isThinking}
                         onClick={handleFinalDecree}
                       >
-                        拍板圣裁
+                        {review && typeof review !== 'string' ? '确认落印' : '拍板圣裁'}
                       </button>
                     </div>
                   </div>

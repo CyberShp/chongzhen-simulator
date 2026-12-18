@@ -25,6 +25,8 @@ import {
   requestsDeferral,
 } from './decreeIntent'
 import { callChatCompletion, extractJsonObject, isAIConfigured } from './client'
+import { judgeTicket } from './rescriptJudge'
+import { reviewRescript, type RescriptReview } from './rescriptReview'
 import {
   analyzeParticipantRelationships,
   formatMemoriesForPrompt,
@@ -251,6 +253,20 @@ function getActiveTroubledReforms(state: GameState): ReformState[] {
     .sort((a, b) => b.resistance - a.resistance)
 }
 
+/** A flag alone may originate in several unrelated cases. Only present a known charge. */
+export function audienceEvidence(state: GameState, audience: ActiveAudience, id: string) {
+  const m = state.ministers[id]
+  if (!m || !audience.participantIds.includes(id) || m.confiscated || state.flags[`confiscated_${id}`]) return
+  const source = state.memorials.find(mem => mem.id === audience.sourceMemorialId)
+  if (source?.audited && !source.resolved && source.turn === state.turn &&
+      source.id.startsWith('hist_wei_probe_') && id === 'wei_zhongxian' && source.senderId === id) {
+    return { key: source.id, exhibit: '王承恩密报', charge: '指使崔呈秀暗调京营心腹候命' }
+  }
+  if (state.flags[`saboteur_exposed_${id}`] && (m.sabotageCount ?? 0) >= 3 && m.integrity < 55) {
+    return { key: `sabotage_${id}_${state.turn}`, exhibit: '东厂历季稽查簿', charge: '连季敷衍圣旨、从中贪墨' }
+  }
+}
+
 export function computeAudienceBreakthroughs(
   state: GameState,
   audience: ActiveAudience,
@@ -282,25 +298,25 @@ export function computeAudienceBreakthroughs(
       dedupeKey: string
     }> = []
 
-    const hasExposedFlag = Boolean(state.flags[`saboteur_exposed_${m.id}`])
-    if (m.integrity < 55 || hasExposedFlag) {
+    const evidence = audienceEvidence(state, audience, id)
+    if (evidence && audience.messages.some(msg => msg.role === 'minister' && msg.speakerId === id &&
+        !msg.interrupted && msg.confessionFor === evidence.key)) {
       perMinister.push({
         pressure: stance.pressure,
         dedupeKey: `confess_seize:${m.id}`,
         decree: {
           id: `brk_confess_seize_${m.id}`,
+          resolvesPetition: evidence.key === audience.sourceMemorialId,
           ministerId: m.id,
           ministerName: m.name,
           kind: 'confess_seize',
           label: `御前逼供画押 · 铁证抄没${m.name}`,
-          description: hasExposedFlag
-            ? `${m.name}已有铁证在案又于殿前承压破防（${stance.pressure}%），当即抄没家产入内帑（追赃 +25%、寒心仅 +4、威望 +3）。`
-            : `趁${m.name}承压破防（${stance.pressure}%）当殿逼供画押，凭铁证抄没家产入内帑（追赃 +25%、寒心仅 +4、威望 +3）。`,
+          description: `${m.name}已当庭招认${evidence.charge}，与${evidence.exhibit}相合。画押后抄没下狱，追赃归内帑（寒心 +4、威望 +3）。`,
           actions: [
             { type: 'SET_FLAG', flag: `saboteur_exposed_${m.id}`, value: true },
             { type: 'DISCIPLINE_MINISTER', ministerId: m.id, measure: 'confiscate' },
           ],
-          outcomeText: `天威骤降，${m.name}在御前高压逼问下额汗如浆、语无伦次，终于伏地画押招认贪墨实情！陛下当即凭铁证敕令厂卫抄没其府邸并拿问下狱，满朝见罪证确凿无敢置喙。`,
+          outcomeText: `御前出示${evidence.exhibit}，${m.name}供认${evidence.charge}，画押后抄家下狱。`,
         },
       })
     }
@@ -382,7 +398,7 @@ export function computeAudienceBreakthroughs(
     perMinister.sort(
       (a, b) => BREAKTHROUGH_PRIORITY[a.decree.kind] - BREAKTHROUGH_PRIORITY[b.decree.kind],
     )
-    candidates.push(...perMinister.slice(0, 2))
+    candidates.push(...perMinister.filter(item => state.audienceRewardTurns?.[item.decree.id] !== state.turn).slice(0, 2))
   }
 
   candidates.sort((a, b) => {
@@ -1011,6 +1027,11 @@ function buildOfflineAudienceDecree(
   return revise('司礼监未能辨明旨意。请改拟，或直接点选上方圣裁。')
 }
 
+function isBalanceQuestion(text: string): boolean {
+  return /太仓|内帑|库银|国库|余银|银两|存银|银钱|钱粮|多少钱/.test(text) &&
+    /多少|几何|几万|几两|几成|还剩|还余|尚余|结余|余银|余额|报数|存银|余款/.test(text)
+}
+
 function buildOfflineDebateRoundResult(
   state: GameState,
   audience: ActiveAudience,
@@ -1045,8 +1066,37 @@ function buildOfflineDebateRoundResult(
     content,
   })
 
+  // Only the engine can issue a confession. The exhibit is read first. The accused's
+  // answer and pressure remain queued, so the emperor can still interrupt them.
+  const evidence = targetMinister && audienceEvidence(state, audience, targetMinister.id)
+  const question = decreeKey(emperorSpeech)
+  if (targetMinister && evidence && (question === `出示${evidence.exhibit}当面质证` ||
+      /^(?:出示(?:证物|证据|密报))?(?:当面|当庭)?质证$/.test(question))) {
+    const stance = evolveMinisterStance(targetMinister, existingStances[targetMinister.id], 36)
+    const confesses = stance.pressure >= 75
+    const answer = makeMsg(targetMinister, 1, confesses ? '伏地招认' : '低头辩解', confesses
+      ? `臣${targetMinister.name}认罪。${evidence.charge}，确有其事，臣愿画押。`
+      : '臣不敢欺君，只是案中另有隐情，恳请陛下容臣细禀。')
+    if (confesses) {
+      answer.confessionFor = evidence.key
+      stance.label = '当庭招认'
+    }
+    answer.stanceAfter = stance
+    return {
+      newMessages: [{
+        id: `exhibit_${baseTs}`, role: 'narrator', speakerName: '御前质证',
+        content: `当庭宣读${evidence.exhibit}，指${targetMinister.name}${evidence.charge}。请本人答辩。`,
+      }, answer],
+      usedAI: false,
+      stanceUpdates: { ...stanceUpdates, [targetMinister.id]: stance },
+      tensionDelta: 12,
+      debateNote: '当面质证，须听完本人答话。承压不足七成五时，可据证再问。',
+    }
+  }
+
+  const balanceQuestion = isBalanceQuestion(emperorSpeech)
   // Handle targeted interrogation, mid-debate interruption, or autonomous clash with bespoke vivid drama
-  if (participants.length > 0 && (targetMinister || interruptedName || options?.autonomousClash || tone !== 'normal')) {
+  if (participants.length > 0 && (balanceQuestion || targetMinister || interruptedName || options?.autonomousClash || tone !== 'normal')) {
     const messages: AudienceMessage[] = []
     const primary =
       targetMinister ??
@@ -1063,7 +1113,11 @@ function buildOfflineDebateRoundResult(
     const primaryBold = primary.integrity >= 78 || primary.loyalty >= 82
     const speechSnippet = clipText(emperorSpeech || audience.topic, 18)
 
-    if (options?.autonomousClash && secondary) {
+    if (balanceQuestion) {
+      messages.push(makeMsg(primary, 0, '展开户部账册',
+        `回陛下，现有太仓 ${state.fiscal.taicang} 万两，内帑 ${state.fiscal.neitang} 万两。两库分列，动用内帑须另奉旨。`))
+      if (secondary) messages.push(makeMsg(secondary, 1, '拱手补奏', '若要拨银，还请明示用途，令户部核算应支之数。'))
+    } else if (options?.autonomousClash && secondary) {
       // Ministers clash directly with each other while Emperor observes silently
       const isRival =
         Boolean(primary.rivals?.includes(secondary.id)) ||
@@ -1212,10 +1266,11 @@ function buildOfflineDebateRoundResult(
       const m = state.ministers[msg.speakerId]
       if (!m) continue
       const isPrimary = m.id === primary.id
-      const delta =
-        toneMeta.pressureDelta +
-        (isPrimary ? extraTargetBoost + interruptBoost : Math.round(toneMeta.pressureDelta * 0.45))
+      const delta = isPrimary
+        ? toneMeta.pressureDelta + extraTargetBoost + interruptBoost
+        : Math.round(toneMeta.pressureDelta * 0.45)
       stanceUpdates[m.id] = evolveMinisterStance(m, stanceUpdates[m.id], delta)
+      msg.stanceAfter = stanceUpdates[m.id]
     }
 
     const debateNote = interruptedName
@@ -1242,6 +1297,7 @@ function buildOfflineDebateRoundResult(
     const m = state.ministers[msg.speakerId]
     if (!m) continue
     stanceUpdates[m.id] = evolveMinisterStance(m, stanceUpdates[m.id], toneMeta.pressureDelta)
+    msg.stanceAfter = stanceUpdates[m.id]
   }
   return {
     newMessages: baseMessages,
@@ -1269,7 +1325,13 @@ export async function runAudienceRound(
   const existingStances =
     audience.ministerStances ?? buildInitialMinisterStances(state, audience.participantIds)
 
-  if (!isAIConfigured(config) || !config.layers.audience) {
+  if (isBalanceQuestion(emperorSpeech)) {
+    const named = participants.find(m => emperorSpeech.includes(m.name))
+    return buildOfflineDebateRoundResult(state, audience, emperorSpeech, {
+      ...options, targetMinisterId: named?.id ?? options?.targetMinisterId ?? audience.targetMinisterId,
+    })
+  }
+  if (!isAIConfigured(config) || !config.layers.audience || decreeKey(emperorSpeech).endsWith('质证')) {
     return buildOfflineDebateRoundResult(state, audience, emperorSpeech, options)
   }
 
@@ -1389,7 +1451,9 @@ ${
           state.ministers[sp.speakerId] ??
           (participants.length > 0 ? participants[i % participants.length] : undefined)
         if (!m) return null
-        const delta = sp.pressureDelta ?? toneMeta.pressureDelta
+        const delta = targetMinister && m.id !== targetMinister.id
+          ? Math.round((sp.pressureDelta ?? toneMeta.pressureDelta) * 0.45)
+          : sp.pressureDelta ?? toneMeta.pressureDelta
         stanceUpdates[m.id] = evolveMinisterStance(
           m,
           stanceUpdates[m.id],
@@ -1406,6 +1470,7 @@ ${
           faction: m.faction,
           mood: sp.mood,
           content: sp.content,
+          stanceAfter: stanceUpdates[m.id],
         }
       })
       .filter((msg): msg is AudienceMessage => Boolean(msg))
@@ -1433,11 +1498,27 @@ ${
   }
 }
 
+export function previewAudienceTicket(
+  state: GameState, audience: ActiveAudience, text: string, runId = 0,
+): RescriptReview | string | undefined {
+  const clean = text.trim().slice(0, 180)
+  if (!clean || !audience.sourceMemorialId) return
+  const source = state.memorials.find(m => m.id === audience.sourceMemorialId)
+  if (!source || source.resolved) return '本折已不在御案，请重新阅折。'
+  const result = judgeTicket(state, source, clean)
+  if (!result) return
+  const review = reviewRescript(state, runId, source, clean, result)
+  if (typeof review === 'string') return review
+  if (state.actionPoints < 1) return '本季政令点已尽，仍可点选内阁签条或遣东厂密查。'
+  return review
+}
+
 export async function concludeAudienceByDecree(
   config: AIConfig,
   state: GameState,
   audience: ActiveAudience,
   finalDecreeText: string,
+  runId = 0,
 ): Promise<{
   validity: AudienceDecreeValidity
   needsRevision?: string
@@ -1445,7 +1526,19 @@ export async function concludeAudienceByDecree(
   actions: WhitelistedAction[]
   chronicleNote: string
   usedAI: boolean
+  review?: RescriptReview
 }> {
+  const review = previewAudienceTicket(state, audience, finalDecreeText, runId)
+  if (typeof review === 'string') {
+    return { validity: 'valid', needsRevision: review, actions: [], outcomeSummary: '', chronicleNote: '', usedAI: false }
+  }
+  if (review) {
+    const { matchedChoice, judgment } = review.result
+    return {
+      validity: judgment.validity, actions: matchedChoice?.actions ?? judgment.actions,
+      outcomeSummary: judgment.ministerResponse, chronicleNote: judgment.chronicleNote, usedAI: false, review,
+    }
+  }
   if (!isAIConfigured(config) || !config.layers.audience || requestsDeferral(finalDecreeText) ||
       audience.fallbackDecrees.some((d) => decreeKey(d.label) === decreeKey(finalDecreeText))) {
     return buildOfflineAudienceDecree(state, audience, finalDecreeText)

@@ -1,7 +1,7 @@
-import { newMoney, ledgerCases, ledgerAct, ledgerActions, ledgerExtra, ledgerReport, ledgerEnd, rewardSummary, riotTimeline, riotProgress } from './ledger.mjs'
+import { newMoney, ledgerCases, ledgerAct, ledgerActions, ledgerExtra, ledgerReport, ledgerEnd, grainAccount, loanSummary, rewardSummary, riotTimeline, riotProgress } from './ledger.mjs'
 import { newTalent, talentList, talentAct, talentEffects, talentEnd } from './talent.mjs'
 import { newCourt, palaceCases, palaceAct, palaceActions, palaceExtra, palaceReport, palaceEffects, palaceEnd } from './palace.mjs'
-import { seasons, captains, newFront, frontCases, frontAct, guardLevel, frontActions, frontExtra, frontReport, frontEnd } from './frontier.mjs'
+import { seasons, captains, newFront, frontCases, frontAct, frontCommand, guardLevel, frontActions, frontExtra, frontReport, frontEnd } from './frontier.mjs'
 
 // One authoritative sequence of accepted commands. Replaying those commands
 // also powers branch saves, undo, the interactive comparison and off-line tests.
@@ -46,9 +46,9 @@ export function reports(s,group){
 export function figures(s){
   const p=palaceEffects(s), m=s.money, f=s.front
   return {
-    chief:p.chief, wei:p.wei, commander:captains[f.commander], power:p.power, trust:s.trust, seal:s.court.seal,
+    chief:p.chief, wei:p.wei, commander:captains[frontCommand(s).current], power:p.power, trust:s.trust, seal:s.court.seal,
     treasury:m.treasury,inner:m.inner,military:m.military,civilDebt:m.civilDebt,militaryDebt:m.militaryDebt,
-    credit:m.credit,interest:m.interest,rewardPaid:m.rewardPaid,wagesPaid:m.wagesPaid,
+    ...grainAccount(m),credit:m.credit,interest:m.interest,rewardPaid:m.rewardPaid,wagesPaid:m.wagesPaid,
     morale:m.morale,arrears:m.arrears,food:Math.floor(m.campGrain*10),displaced:m.displaced,people:m.people,
     harvest:m.harvest,taxGrain:m.taxGrain,village:m.village,store:m.store,
     riot:m.riot?'兵变未息':m.riotEver?'乱后复定':'未变',hall:f.line||'尚未接敌', lost:f.lost, health:s.health,
@@ -59,6 +59,8 @@ export const metrics=[
   ['chief','阁中主笔'],['wei','魏忠贤'],['power','厂印公权'],['seal','皇命效力'],['trust','朝廷守约'],
   ['commander','辽事主官'],['lu','卢象升'],['cao','曹变蛟'],['treasury','太仓','万两'],
   ['inner','内帑','万两'],['military','新饷','万两'],['civilDebt','积欠常支','万两'],['militaryDebt','别镇欠支','万两'],
+  ['grainLoan','累计借粮','万石'],['grainReturned','已还邻镇','万石'],['grainQueued','归粮候车','万石'],
+  ['grainTransit','归粮在途','万石'],['grainDebt','尚欠邻镇','万石'],
   ['credit','累计借商','万两'],['interest','借商利息','万两'],
   ['rewardPaid','恩赏实领','万两'],['wagesPaid','营饷实领','万两'],['arrears','宁远欠饷','月'],
   ['food','营粮可支','日'],['morale','宁远军心'],['riot','宁远军情'],['displaced','陕北样县迁出','人'],
@@ -209,14 +211,16 @@ export function firstDivergence(current, other){
 export function verdict(s){
   const m=s.money,f=s.front,fx=effects(s)
   const title=m.riot?'营门犹闭':f.lost>=1200?'孤堡秋声':m.displaced>7000?'守关失民':m.arrears>3?'军门索饷':m.riotEver?'乱后重整':s.trust<45?'朝堂失信':'边城有备'
-  const audit=f.plan==='promise'?f.guarantees.filter(g=>g[1]).length+' 部如期兑现了首期条件。以后几年仍有变数。':
+  const unmet=f.guarantees.filter(g=>!g[1]).map(([who,,why])=>who+'未兑现「'+why+'」')
+  const audit=f.plan==='promise'?f.guarantees.filter(g=>g[1]).length+' 部如期兑现了首期条件。'+(unmet.length?unmet.join('，')+'。':'')+'以后几年仍有变数。':
     f.plan==='hold'?'两年守关的约还在，眼下只验过第一季。':'主将获临机之权，朝廷日后收令须另议。'
   return {title,lines:[
     f.attack+' '+f.test,
     '关宁由'+captains[f.commander]+'领事。'+audit,
     '营饷实领 '+fmt(m.wagesPaid)+' 万两，尚欠 '+fmt(m.arrears)+' 个月。'+(m.riotEver?'宁远兵变始末 · '+riotTimeline(m)+'。'+m.riotCause+'。':'本局未发生兵变。'),
     rewardSummary(m),
-    '内帑由六十万余下 '+fmt(m.inner)+' 万两。'+(m.credit?'向商户借 '+fmt(m.credit)+' 万，已偿本息 '+fmt(m.repaid)+' 万。':'未借商银。')+'别镇与粮运尚欠 '+fmt(m.militaryDebt)+' 万。',
+    '内帑由六十万余下 '+fmt(m.inner)+' 万两。'+(m.credit?'向商户借 '+fmt(m.credit)+' 万，已偿本息 '+fmt(m.repaid)+' 万。':'未借商银。')+'别镇与粮运尚欠银 '+fmt(m.militaryDebt)+' 万两。',
+    '宁远营粮余'+fmt(m.campGrain)+'万石，可支'+Math.floor(m.campGrain*10)+'日。'+loanSummary(m),
     '陕北样县四万口，迁出 '+m.displaced+' 人，留住 '+m.residents+' 人。秋收 '+fmt(m.harvest)+' 万石，征入县仓 '+fmt(m.taxGrain)+' 万石。封卷时农户余粮 '+fmt(m.village)+' 万石，县仓存粮 '+fmt(m.store)+' 万石。',
     '朝中由'+fx.chief+'主稿，魏忠贤'+fx.wei+'，崔呈秀'+s.court.cui+'。军功册一案，'+s.court.finding+'。'+(fx.check?'仍有一路独立凭证可用。':'核实来报仍须另找经手人。'),
     ...talentList(s).filter(t=>t.id!=='yuan'&&fx[t.id]).map(t=>t.name+' · '+t.role+'。'+t.detail)

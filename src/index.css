@@ -1973,6 +1973,12 @@ select {
   white-space: nowrap;
 }
 
+.choice-desc.funding-line {
+  display: block;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .choice-desc {
   font-size: 0.78rem;
   line-height: 1.5;
@@ -3449,6 +3455,27 @@ select {
   border-radius: 5px;
   background: linear-gradient(180deg, #b89558 0%, #866634 100%);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+}
+
+.ending-head {
+  flex-wrap: wrap;
+}
+.ending-head .seal-stamp {
+  white-space: normal;
+  line-height: 1.55;
+}
+.ending-rescripts {
+  margin: 12px 0;
+  line-height: 1.65;
+  font-size: 0.85rem;
+}
+.ending-rescripts summary {
+  cursor: pointer;
+  color: var(--gold-bright);
+}
+.ending-rescripts p,
+.ending-scroll-box {
+  overflow-wrap: anywhere;
 }
 
 .ending-scroll-box {

@@ -3,6 +3,16 @@ import { formatImperialDate } from './dateUtils'
 import { countEnactedReforms } from './reforms'
 import type { EndingResult, GameState } from './types'
 
+export function weiRecord(state: GameState): string {
+  const wei = state.ministers.wei_zhongxian
+  if (wei?.status === 'executed') return '魏忠贤伏诛'
+  if (wei?.status === 'imprisoned') return '魏忠贤系狱'
+  if (wei?.status === 'dead') return '魏忠贤已故'
+  if (state.offices.director_ceremonial === wei?.id && wei?.status === 'active') return '魏忠贤仍掌司礼监印'
+  if (wei?.status === 'dismissed') return '魏忠贤革职交印'
+  return '魏忠贤不掌司礼监印'
+}
+
 function makeEnding(
   state: GameState,
   data: Omit<EndingResult, 'triggeredTurn' | 'dateLabel'>,
@@ -67,12 +77,12 @@ export function evaluateEndings(state: GameState): EndingResult | null {
     return makeEnding(state, {
       id: 'puppet_emperor',
       title: '傀儡天子·政出厂卫',
-      subtitle: '你除掉了魏忠贤，却亲手养出了第二个魏忠贤',
+      subtitle: `${weiRecord(state)}，厂卫专权`,
       templeName: '怀宗 · 愍皇帝',
       tier: 'satire',
       summary:
         '因猜忌文官而一再放权厂卫与骄兵，紫禁城外政令皆由司礼监与边镇截留。你虽端坐龙椅，奏折所见尽是太平颂歌，实已沦为笼中天子。',
-      historicalEpitaph: '初诛逆珰，天下称快；晚复寄耳目于近习，威福下移，惜哉。',
+      historicalEpitaph: `${weiRecord(state)}。帝寄耳目于近习，威福下移，惜哉。`,
     })
   }
 

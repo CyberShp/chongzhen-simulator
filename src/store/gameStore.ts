@@ -2,8 +2,10 @@ import { create } from 'zustand'
 import { DEFAULT_AI_CONFIG, isAIConfigured, resolveEffectiveProxyMode } from '../ai/client'
 import {
   buildInitialMinisterStances,
+  computeAudienceBreakthroughs,
   concludeAudienceByDecree,
   INTERJECTION_TONE_META,
+  previewAudienceTicket,
   runAudienceRound,
 } from '../ai/courtOrchestrator'
 import { generateAIGazette, streamMingBiography } from '../ai/historian'
@@ -34,6 +36,7 @@ import {
 import { clamp, formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
 import { evaluateEndings } from '../engine/endings'
 import { resolvePetition } from '../engine/resolvePetition'
+import { chainOrder } from '../engine/chainOrders'
 import { advanceEventChainAfterResolution } from '../engine/eventChains'
 import { createInitialGameState } from '../engine/initialState'
 import { getImperialMandate } from '../engine/mandates'
@@ -45,6 +48,7 @@ import type {
   ActiveAudience,
   AIConfig,
   AudienceBreakthroughDecree,
+  AudienceMessage,
   BattleId,
   BattleTactic,
   Difficulty,
@@ -949,7 +953,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     try {
       const { judgment, usedAI, errorNote, matchedChoice } = draft.result
-      if (matchedChoice && (!deskChoices(currentGame, target).includes(matchedChoice) || choiceBlockReason(currentGame, target, matchedChoice))) return
+      if (matchedChoice && !deskChoices(currentGame, target).includes(matchedChoice) &&
+          chainOrder(target, clean) !== matchedChoice) {
+        get().pushToast('warn', '原签已变，请重新核旨。')
+        return
+      }
+      const currentReview = reviewRescript(currentGame, runId, target, clean, draft.result)
+      if (typeof currentReview === 'string' || currentReview.instructions.join('\n') !== draft.instructions.join('\n')) {
+        get().pushToast('warn', typeof currentReview === 'string' ? currentReview : '钱粮或案情已变，请重新拟旨核对。')
+        return
+      }
       const draftAdvice = evaluateCabinetDraft(currentGame, target)
       const prevEnacted = countEnactedReforms(currentGame)
       // Script-only flags and appointments must come from the live, eligible ticket.
@@ -988,7 +1001,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
               resolutionResponse: judgment.ministerResponse,
               resolutionEffects: [
                 usedAI ? '【AI 司礼监亲译】' : '【本地司礼监规则解析】',
-                '【中旨直发·越过票拟】政令点 -1、刚愎 +3、寒心 +4、东林不满 -4',
+                '【中旨直发·越过票拟】政令点 -1、刚愎 +3、寒心 +4、东林满意 -4',
                 ...report.effectSummaries,
                 ...(cabinetFeedback ? [cabinetFeedback] : []),
                 ...report.warnings,
@@ -1022,7 +1035,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       const chainProgress = advanceEventChainAfterResolution(nextState, target, {
         decisionLabel: matchedChoice?.label ?? `御笔亲批「${affirmativeClauses(clean)}」`,
-        branchTag: matchedChoice?.chainBranch,
+        branchTag: matchedChoice && (matchedChoice.chainBranch ?? (matchedChoice.requiresAudited ? 'audit_reveal' : 'pragmatic')),
         usedAuditReveal: Boolean(matchedChoice?.requiresAudited),
         outcomeSummary: judgment.ministerResponse,
         isCustomRescript: true,
@@ -1046,6 +1059,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
       if (judgment.validity === 'absurd_magic') {
         get().pushToast('crimson', '圣旨违背天道时局，遭户部与司礼监惊恐婉拒！')
+      } else if (chainProgress?.chain.dismissed || chainProgress?.chain.lastReview) {
+        get().pushToast('info', chainProgress.chain.dismissed ? '奉旨撤案，不再续奏。' : chainProgress.chain.lastReview!)
       } else if (chainProgress) {
         get().pushToast(
           'gold',
@@ -1186,7 +1201,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         maxRounds: 8,
         messages: openingMessages,
         fallbackDecrees: seed?.fallbackDecrees.filter(d => {
-          const ticket = memorial.choices.find(c => c.label === d.label)
+          const ticket = sourceTicket(memorial, d)
           return !(ticket && choiceBlockReason(game, memorial, ticket)) && !memorialOrderBlockReason(game, memorial, d.actions)
         }) ?? [],
         isThinking: false,
@@ -1280,7 +1295,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return {
         activeAudience: {
           ...aud,
-          messages: [...aud.messages, nextMsg],
+          ...showReplies(aud, [nextMsg]),
           pendingQueue: rest,
         },
       }
@@ -1294,7 +1309,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return {
         activeAudience: {
           ...aud,
-          messages: [...aud.messages, ...aud.pendingQueue],
+          ...showReplies(aud, aud.pendingQueue),
           pendingQueue: [],
         },
       }
@@ -1309,10 +1324,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const tone: InterjectionTone = options?.tone ?? 'normal'
     const hadPending = (activeAudience.pendingQueue?.length ?? 0) > 0
     const isInterrupt = Boolean(options?.interrupt || hadPending)
-    const lastMinisterMsg = [...activeAudience.messages]
-      .reverse()
-      .find((m) => m.role === 'minister')
-    const interruptedMinisterName = isInterrupt ? (lastMinisterMsg?.speakerName ?? null) : null
+    const last = activeAudience.messages.at(-1)
+    const lastMinisterMsg = last?.role === 'minister' ? last : undefined
+    const interruptedMinisterName = isInterrupt
+      ? lastMinisterMsg?.speakerName ?? activeAudience.pendingQueue?.find(m => m.role === 'minister')?.speakerName ?? null
+      : null
     const targetMinister = activeAudience.targetMinisterId
       ? game.ministers[activeAudience.targetMinisterId]
       : null
@@ -1365,12 +1381,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const { activeAudience, game } = get()
     if (!canActInAudience(game, activeAudience)) return
 
+    const heard = showReplies(activeAudience, activeAudience.pendingQueue ?? [])
     const updatedAudience: ActiveAudience = {
       ...activeAudience,
+      ministerStances: heard.ministerStances,
       isThinking: true,
       messages: [
-        ...activeAudience.messages,
-        ...(activeAudience.pendingQueue ?? []),
+        ...heard.messages,
         {
           id: `obs_${Date.now()}`,
           role: 'narrator',
@@ -1403,7 +1420,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       ? game.memorials.find((m) => m.id === activeAudience.sourceMemorialId)
       : undefined
     const draftAdvice = sourceMem ? evaluateCabinetDraft(game, sourceMem) : null
-    const ticket = sourceMem?.choices.find(c => c.label === decree.label || `仍行原旨：${c.label}` === decree.label)
+    const ticket = sourceMem && sourceTicket(sourceMem, decree)
     const blocked = sourceMem
       ? (ticket && choiceBlockReason(game, sourceMem, ticket)) || memorialOrderBlockReason(game, sourceMem, decree.actions)
       : orderBlockReason(game, decree.actions)
@@ -1426,7 +1443,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           ? {
               ...m,
               resolved: true,
-              chosenLabel: `廷议圣裁：${decree.label.slice(0, 14)}`,
+              chosenLabel: `廷议圣裁 · ${decree.label}`,
               resolutionResponse: decree.outcomeText,
               resolutionEffects: allEffects,
             }
@@ -1447,7 +1464,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         turn: nextState.turn,
         dateLabel: formatImperialDate(nextState.turn),
         category: 'audience' as const,
-        text: `御前廷议「${activeAudience.topic.slice(0, 18)}」，帝决断：${decree.label}。`,
+        text: `御前廷议「${activeAudience.topic}」，帝决断「${decree.label}」。`,
       },
       ...nextState.chronicle,
     ].slice(0, 160)
@@ -1478,50 +1495,48 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
-  concludeAudienceBreakthrough: (breakthrough) => {
+  concludeAudienceBreakthrough: (selection) => {
     const { activeAudience, game } = get()
     if (!canActInAudience(game, activeAudience)) return
-    if (!activeAudience.participantIds.includes(breakthrough.ministerId)) return
+    const breakthrough = computeAudienceBreakthroughs(game, activeAudience).find(b => b.id === selection.id)
+    if (!breakthrough) return
 
     const sourceMem = activeAudience.sourceMemorialId
       ? game.memorials.find((m) => m.id === activeAudience.sourceMemorialId)
       : undefined
-    const draftAdvice = sourceMem ? evaluateCabinetDraft(game, sourceMem) : null
+    // Rewards for other matters do not decide this petition or advance its chain.
+    const decidesPetition = sourceMem && !sourceMem.chainMeta && breakthrough.resolvesPetition
+    const draftAdvice = decidesPetition ? evaluateCabinetDraft(game, sourceMem) : null
     const blocked = orderBlockReason(game, breakthrough.actions)
     if (blocked) { get().pushToast('warn', blocked); return }
     const report = executeActions(game, breakthrough.actions, { provenByAudit: breakthrough.kind === 'confess_seize' })
     if (nothingEnacted(report, get().pushToast)) return
     const nextState = report.state
+    nextState.audienceRewardTurns = { ...nextState.audienceRewardTurns, [breakthrough.id]: game.turn }
+    const pendingNote = sourceMem && !decidesPetition ? '原折尚未裁决，请回御案另批。' : ''
     const cabinetNote = draftAdvice
       ? applyAudienceCabinetReaction(nextState, draftAdvice, breakthrough.actions)
       : null
     nextState.executionEfficiency = computeExecutionEfficiency(nextState)
     const allEffects = [
-      `【御前破防红利】${breakthrough.ministerName}承压失守，圣上趁势定案`,
+      `【廷议圣裁】${breakthrough.label}`,
       ...report.effectSummaries,
       ...(cabinetNote ? [cabinetNote] : []),
       ...report.warnings,
     ]
 
-    if (activeAudience.sourceMemorialId) {
+    if (decidesPetition) {
       nextState.memorials = nextState.memorials.map((m) =>
-        m.id === activeAudience.sourceMemorialId
+        m.id === sourceMem.id
           ? {
               ...m,
               resolved: true,
-              chosenLabel: `御前逼供：${breakthrough.label.slice(0, 14)}`,
+              chosenLabel: breakthrough.label,
               resolutionResponse: breakthrough.outcomeText,
               resolutionEffects: allEffects,
             }
           : m,
       )
-    }
-    if (sourceMem) {
-      advanceEventChainAfterResolution(nextState, sourceMem, {
-        decisionLabel: `廷议破防圣裁：${breakthrough.label}`,
-        outcomeSummary: breakthrough.outcomeText,
-        usedAuditReveal: breakthrough.kind === 'confess_seize',
-      })
     }
 
     nextState.chronicle = [
@@ -1530,7 +1545,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         turn: nextState.turn,
         dateLabel: formatImperialDate(nextState.turn),
         category: 'audience' as const,
-        text: `御前廷议逼问${breakthrough.ministerName}破防，帝趁势敕行「${breakthrough.label}」。`,
+        text: breakthrough.kind === 'confess_seize'
+          ? `${breakthrough.outcomeText}追赃 ${nextState.fiscal.neitang - game.fiscal.neitang} 万两归入内帑。`
+          : `御前廷议，帝下旨「${breakthrough.label}」。${pendingNote ? '原折留待另议。' : ''}`,
       },
       ...nextState.chronicle,
     ].slice(0, 160)
@@ -1552,7 +1569,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...activeAudience,
         pendingQueue: [],
         concluded: true,
-        finalSummary: `${breakthrough.outcomeText}${allEffects.length ? `\n\n【朝局变动】${allEffects.join('；')}` : ''}`,
+        finalSummary: `${breakthrough.outcomeText}${pendingNote}\n\n【朝局变动】${allEffects.join('；')}`,
       },
     })
     get().pushToast('gold', `⚡ 廷议破防圣裁落地：${breakthrough.label}`)
@@ -1563,8 +1580,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   concludeAudienceFreeform: async (finalDecreeText) => {
-    const clean = finalDecreeText.trim()
-    const { activeAudience: original, aiConfig, game } = get()
+    const { activeAudience: original, aiConfig, game, runId } = get()
+    const clean = original?.sourceMemorialId ? finalDecreeText.trim().slice(0, 180) : finalDecreeText.trim()
     if (!clean || !canActInAudience(game, original)) return
 
     const auditSource = () => {
@@ -1579,7 +1596,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         set({ activeAudience: null, selectedMemorialId: source.id })
       }
     }
-    if (!SHARED_MAGIC_CHEAT_PATTERN.test(clean)) {
+    if (!SHARED_MAGIC_CHEAT_PATTERN.test(clean) && previewAudienceTicket(game, original, clean, runId) === undefined) {
       const exact = original.fallbackDecrees.filter(d => decreeKey(d.label) === decreeKey(clean))
       if (exact.length === 1) {
         get().concludeAudiencePreset(original.fallbackDecrees.indexOf(exact[0]))
@@ -1593,25 +1610,40 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const pending: ActiveAudience = {
       ...original,
-      messages: [...original.messages, ...(original.pendingQueue ?? [])],
+      messages: [...original.messages],
       pendingQueue: [],
       isThinking: true,
     }
     const finish = beginAudienceRequest(get, set, pending)
     let res: Awaited<ReturnType<typeof concludeAudienceByDecree>>
     try {
-      res = await concludeAudienceByDecree(aiConfig, game, pending, clean)
+      res = await concludeAudienceByDecree(aiConfig, game, pending, clean, runId)
     } catch {
       finish('廷议圣裁未能送达，请重新拟旨。')
       return
     }
-    const activeAudience = finish(res.needsRevision || (!res.actions.length ? '未拟出可执行的圣裁，请改拟。' : undefined))
+    const activeAudience = finish(res.needsRevision || (!res.review && !res.actions.length ? '未拟出可执行的圣裁，请改拟。' : undefined))
     if (!activeAudience) return
     const validity = res.validity ?? 'valid'
     const currentGame = get().game
     const sourceMem = activeAudience.sourceMemorialId
       ? currentGame.memorials.find((m) => m.id === activeAudience.sourceMemorialId)
       : undefined
+    if (res.review && sourceMem) {
+      // A written ruling on the original petition is a direct rescript, including
+      // the same action point, cabinet feedback, chain branch and chronicle.
+      await get().submitCustomRescript(sourceMem.id, clean, res.review)
+      if (get().activeAudience !== activeAudience) return
+      const resolved = get().game.memorials.find(m => m.id === sourceMem.id && m.resolved)
+      const effects = resolved?.resolutionEffects?.join('；')
+      set({
+        activeAudience: {
+          ...activeAudience, isThinking: false, concluded: Boolean(resolved),
+          finalSummary: resolved ? `${resolved.resolutionResponse}${effects ? `\n\n【朝局变动】${effects}` : ''}` : undefined,
+        },
+      })
+      return
+    }
     const draftAdvice = sourceMem ? evaluateCabinetDraft(currentGame, sourceMem) : null
     if (res.actions.some(a => a.type === 'LAUNCH_SECRET_AUDIT')) {
       set({ activeAudience: { ...activeAudience, isThinking: false } })
@@ -1873,6 +1905,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 }))
 
+// The opening audience uses shorter captions than the desk. Bind both
+// variants to the original eligibility checks, including pre-R5 saves.
+function sourceTicket(memorial: Memorial, decree: ActiveAudience['fallbackDecrees'][number]) {
+  if (memorial.id.startsWith('hist_wei_probe_')) {
+    const ruling = decree.actions.find(a => a.type === 'SET_FLAG')
+    if (ruling?.flag === 'wei_lulled') return memorial.choices.find(c => c.id === 'wei_lull')
+    if (ruling?.flag === 'wei_struck_early') return memorial.choices.find(c => c.id === 'wei_strike_now')
+  }
+  return memorial.choices.find(c => c.label === decree.label || `仍行原旨：${c.label}` === decree.label)
+}
+
 function nothingEnacted(report: ReturnType<typeof executeActions>, toast: GameStore['pushToast']) {
   if (report.effectSummaries.length || !report.warnings.length) return false
   toast('warn', report.warnings[0])
@@ -1922,6 +1965,14 @@ function beginAudienceRequest(get: () => GameStore, set: SetAudience, pending: A
   }
 }
 
+function showReplies(audience: ActiveAudience, replies: AudienceMessage[]) {
+  const ministerStances = { ...audience.ministerStances }
+  for (const msg of replies) {
+    if (msg.role === 'minister' && msg.speakerId && msg.stanceAfter) ministerStances[msg.speakerId] = msg.stanceAfter
+  }
+  return { messages: [...audience.messages, ...replies], ministerStances }
+}
+
 async function resolveAudienceRound(
   get: () => GameStore,
   set: SetAudience,
@@ -1950,9 +2001,8 @@ async function resolveAudienceRound(
       round: audience.round + 1,
       isThinking: false,
       courtTension: clamp((audience.courtTension ?? 40) + result.tensionDelta, 0, 100),
-      ministerStances: result.stanceUpdates,
+      ...showReplies(audience, firstReply ? [firstReply] : []),
       debateSummaryNote: result.debateNote ?? audience.debateSummaryNote,
-      messages: firstReply ? [...audience.messages, firstReply] : audience.messages,
       pendingQueue: queuedReplies,
     },
   })

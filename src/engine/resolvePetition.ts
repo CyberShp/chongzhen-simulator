@@ -56,6 +56,7 @@ export function resolvePetition(
   })
   nextState.chronicle = nextState.chronicle.slice(0, 160)
   const chainProgress = advanceEventChainAfterResolution(nextState, target, {
+    obsolete,
     decisionLabel: choice.label,
     outcomeSummary: choice.responseText,
     branchTag: choice.chainBranch,

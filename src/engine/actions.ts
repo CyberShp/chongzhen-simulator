@@ -1,3 +1,4 @@
+import { donationReceipt, GUANNING_DONATION } from './chainOrders'
 import { applyMinisterFate, personnelBlockReason } from './personnel'
 import { activeProtest, commissionMembers, dismissInvalidSessions, petitionForAlly } from './courtPolitics'
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
@@ -507,6 +508,13 @@ export function executeActions(
         break
       }
 
+      case 'DELIVER_GUANNING_DONATION': {
+        const army = state.armies.guanning
+        const paid = payArmyDebt(army, GUANNING_DONATION, army.arrearsMonths)
+        army.morale = clamp(army.morale + STAT_TIERS.tiny, 0, 100)
+        effectSummaries.push(donationReceipt(paid))
+        break
+      }
       case 'FUND_ARMY': {
         const army = state.armies[action.army]
         const cost = getMilitaryCosts(action.tier).fund

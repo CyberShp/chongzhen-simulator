@@ -21,6 +21,7 @@ import { soundEngine } from '../audio/soundEngine'
 import {
   choiceBlockReason, deskChoices, evaluateCabinetDraft, getAuditVerdict, staleMemorialReason, withdrawObsoletePetition,
 } from '../engine/cabinetDraft'
+import { fundingPreview } from '../engine/fundingPreview'
 import { pendingPetitionCount } from '../engine/quarter'
 import { summarizeChoiceDirectionTags } from '../engine/telemetry'
 import type { FactionId, MemorialChoice, RemonstranceResolutionMode } from '../engine/types'
@@ -37,7 +38,7 @@ const FACTION_BADGE: Record<FactionId, string> = {
 }
 
 const RESCRIPT_INSPIRATIONS = [
-  '减半核拨，另着锦衣卫暗查其中有无贪墨虚冒！',
+  '先密查',
   '发朕内帑贴补急需，切勿加派苦我百姓！',
 ]
 
@@ -355,7 +356,7 @@ export function MemorialDesk() {
                     </div>
                   ) : (
                     <div className="event-chain-history-item">
-                      本折系三季连环大案开篇，你今日之朱批或选项将直接决定次季分支走向。
+                      此为首回。退回复核仍奏本回，撤案则不再续奏。
                     </div>
                   )}
                 </div>
@@ -638,6 +639,9 @@ export function MemorialDesk() {
                           <span className="choice-desc">
                             {blocked || choice.description}
                           </span>
+                          {(!blocked || blocked.startsWith('太仓无银')) && fundingPreview(game, choice.actions).map((line, i) =>
+                            <span className="choice-desc funding-line" key={i}>{line}</span>
+                          )}
                           {!blocked && (() => {
                             const dirTags = summarizeChoiceDirectionTags(choice.actions)
                             if (dirTags.length === 0) return null
@@ -694,7 +698,7 @@ export function MemorialDesk() {
                         <ul>{draft.instructions.map((line, i) => <li key={i}>{line}</li>)}</ul>
                         <p>{draft.auditOnly
                           ? '只呈密报，原折留待裁决。不耗政令点，猜忌 +5，东林满意 -6。'
-                          : '落印后即结案。越过票拟，耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。'}</p>
+                          : '越过票拟，耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。'}</p>
                       </div>
                     )}
                     <div className="rescript-footer" ref={reviewFooter}>
@@ -704,7 +708,7 @@ export function MemorialDesk() {
                           document.getElementById('input-custom-rescript')?.focus()
                         }}>改拟</button>
                       ) : <div className="rescript-hints">
-                        {RESCRIPT_INSPIRATIONS.map((hint, idx) => (
+                        {(activeMemorial.chainMeta ? ['退回复核', '撤案不再追究'] : RESCRIPT_INSPIRATIONS).map((hint, idx) => (
                           <button
                             key={idx}
                             type="button"

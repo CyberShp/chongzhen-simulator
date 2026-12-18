@@ -1,3 +1,5 @@
+import { HISTORICAL_EVENTS } from '../data/historicalEvents'
+import { donationTicket } from './chainOrders'
 import { restoreMinisterFates } from './personnel'
 import { dismissInvalidSessions } from './courtPolitics'
 import { createInitialMinisters } from '../data/ministers'
@@ -276,6 +278,19 @@ export function migrateGameState(raw: GameState): GameState {
   }
   if (state.activeBattle === undefined) {
     state.activeBattle = null
+  }
+
+  // Replace only pending R4 tickets. Historical receipts must remain intact.
+  for (const m of [...(state.memorials ?? []), ...(state.pregeneratedMemorials ?? [])]) {
+    if (!m || m.resolved || m.isAiGenerated) continue
+    if (m.id?.startsWith('hist_capital_plague_') && m.choices?.some(c => c.stampText.startsWith('库藏已空'))) {
+      const plague = HISTORICAL_EVENTS.find(e => e.id === 'evt_capital_plague')?.build(state)
+      if (plague) m.choices = plague.choices
+    }
+    if (m.chainMeta) {
+      const deal = m.choices?.find(c => c.id === 'ch_smug_2_deal')
+      if (deal) Object.assign(deal, donationTicket())
+    }
   }
 
   // Backfill V3.2 event chains & battle reports onto older saves

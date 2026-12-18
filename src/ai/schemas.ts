@@ -204,6 +204,7 @@ export const PlayerDecreeActionSchema = z.discriminatedUnion('type', [...PLAYER_
 
 export const WhitelistedActionSchema = z.discriminatedUnion('type', [
   ...PLAYER_SAFE_ACTION_SCHEMAS,
+  z.object({ type: z.literal('DELIVER_GUANNING_DONATION') }),
   z.object({
     type: z.literal('APPOINT_MINISTER'),
     ministerId: z.string(),

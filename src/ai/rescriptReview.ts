@@ -1,5 +1,6 @@
-import { getMilitaryCosts, orderBlockReason, SOUTHERN_PREP_COST } from '../engine/actions'
+import { orderBlockReason, SOUTHERN_PREP_COST } from '../engine/actions'
 import { choiceBlockReason, staleMemorialReason } from '../engine/cabinetDraft'
+import { fundingAt, fundingPreview } from '../engine/fundingPreview'
 import { previewReformFunding } from '../engine/reforms'
 import { operationRegion } from '../engine/warfare'
 import type { GameState, Memorial } from '../engine/types'
@@ -15,8 +16,9 @@ export interface RescriptReview {
   instructions: string[]
 }
 
-// Describe the actual orders, without simulating the outcome or leaking the hidden dossier.
-function describe(state: GameState, a: RescriptJudgment['actions'][number]): string {
+// Keep receipts in dispatch order, without disclosing the hidden dossier.
+function describe(state: GameState, actions: RescriptJudgment['actions'], i: number): string | string[] {
+  const a = actions[i]
   switch (a.type) {
     case 'DISCIPLINE_MINISTER': {
       const id = a.ministerId ?? (a.office && state.offices[a.office])
@@ -32,10 +34,10 @@ function describe(state: GameState, a: RescriptJudgment['actions'][number]): str
       return label + `，需太仓 ${cost} 万两，不足按实拨折减`
     }
     case 'REDEPLOY_ARMY': return `${ARMY_LABELS[a.army]}调往${REGION_LABELS[a.destination]}`
-    case 'RELIEF_DISASTER': return `${REGION_LABELS[a.region]}赈灾，需太仓 ${getMilitaryCosts(a.tier).relief} 万两`
-    case 'FUND_ARMY': return `${ARMY_LABELS[a.army]}补饷，需太仓 ${getMilitaryCosts(a.tier).fund} 万两`
-    case 'FORTIFY_REGION': return `${REGION_LABELS[a.region]}筑防，需太仓 ${getMilitaryCosts(a.tier).fortify} 万两`
-    case 'DRILL_ARMY': return `整训${ARMY_LABELS[a.army]}，需太仓 ${getMilitaryCosts(a.tier).drill} 万两`
+    case 'RELIEF_DISASTER':
+    case 'FUND_ARMY':
+    case 'FORTIFY_REGION':
+    case 'DRILL_ARMY': return fundingAt(state, actions, i)
     case 'ALLOCATE_SILVER': return (a.treasury === 'taicang' ? '太仓' : '内帑') + (a.direction === 'collect' ? '征收' : '拨银')
     case 'TRANSFER_NEITANG_TO_TAICANG': return '拨内帑补太仓'
     case 'ADJUST_SANXIANG': return a.delta > 0 ? '加派三饷' : '减免三饷'
@@ -60,7 +62,10 @@ export function reviewRescript(state: GameState, runId: number, target: Memorial
   const audits = actions.filter((a) => a.type === 'LAUNCH_SECRET_AUDIT')
   if (!matchedChoice && !actions.length) return result.usedAI ? '未拟出可执行的旨意，请改拟。' : judgment.ministerResponse
   const blocked = matchedChoice ? choiceBlockReason(state, target, matchedChoice) : orderBlockReason(state, actions)
-  if (blocked) return blocked
+  if (blocked) {
+    if (!blocked.startsWith('太仓无银')) return blocked
+    return fundingPreview(state, matchedChoice?.actions ?? actions).join('') || blocked
+  }
   if (!matchedChoice && audits.length) {
     if (target.audited) return '本折已有密报，请阅后另拟批法。'
     if (state.fiscal.neitang < 8) return '内帑不足 8 万两，未遣东厂，原折保留。'
@@ -68,7 +73,10 @@ export function reviewRescript(state: GameState, runId: number, target: Memorial
   }
   const auditOnly = !matchedChoice && actions.length === 1 && audits.length === 1
   const instructions = matchedChoice
-    ? [`照「${matchedChoice.stampText}」办理`, matchedChoice.description]
-    : actions.map((a) => describe(state, a))
+    ? [`照「${matchedChoice.stampText}」办理`, matchedChoice.description, ...fundingPreview(state, matchedChoice.actions)]
+    : actions.flatMap((_, i) => describe(state, actions, i))
+  if (target.chainMeta && !auditOnly && !matchedChoice) {
+    instructions.push('这道旨未裁定本案，下季仍奏本回。')
+  }
   return { runId, target, text, result, auditOnly, instructions }
 }

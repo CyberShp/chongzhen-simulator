@@ -194,7 +194,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     if (distortion === 'inflate_victory') summary += '所报斩首两千三百余系杀良冒功。'
     recommendedActionHint = distortion === 'honest' ? '拨饷可提振士气' : '先核实军功，再议赏银'
   } else {
-    summary = `太仓实存 ${state.fiscal.taicang} 万两。`
+    summary = `具奏时太仓实存 ${state.fiscal.taicang} 万两。`
     recommendedActionHint = '可酌情劝捐或以内帑补贴太仓'
   }
 

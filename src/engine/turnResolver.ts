@@ -216,7 +216,7 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
   } else if (events.length > 0) {
     items.push({
       source: '九边军谣',
-      text: `塘报传遍九边：${events[0].slice(0, 38)}`,
+      text: `塘报传遍九边：${events[0]}`,
     })
   } else {
     items.push({
@@ -234,7 +234,7 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
   } else if (state.courtMemories && state.courtMemories.length > 0) {
     items.push({
       source: '宫禁密闻',
-      text: `朝臣私下犹窃议往事：「${state.courtMemories[0].summary.slice(0, 42)}」`,
+      text: `朝臣私下犹窃议往事：「${state.courtMemories[0].summary}」`,
     })
   }
 

@@ -206,6 +206,10 @@ export const WhitelistedActionSchema = z.discriminatedUnion('type', [
   ...PLAYER_SAFE_ACTION_SCHEMAS,
   z.object({ type: z.literal('DELIVER_GUANNING_DONATION') }),
   z.object({
+    type: z.literal('SETTLE_STORY_FUNDS'),
+    purpose: z.enum(['four_cities', 'macau_guns', 'zhou_one', 'zhou_ten', 'zhou_raid', 'kitchen']),
+  }),
+  z.object({
     type: z.literal('APPOINT_MINISTER'),
     ministerId: z.string(),
     office: OfficeIdSchema,

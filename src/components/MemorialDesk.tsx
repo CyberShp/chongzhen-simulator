@@ -22,6 +22,7 @@ import {
   choiceBlockReason, deskChoices, evaluateCabinetDraft, getAuditVerdict, staleMemorialReason, withdrawObsoletePetition,
 } from '../engine/cabinetDraft'
 import { fundingPreview } from '../engine/fundingPreview'
+import { chainDuration } from '../engine/eventChains'
 import { pendingPetitionCount } from '../engine/quarter'
 import { summarizeChoiceDirectionTags } from '../engine/telemetry'
 import type { FactionId, MemorialChoice, RemonstranceResolutionMode } from '../engine/types'
@@ -171,6 +172,8 @@ export function MemorialDesk() {
     if (updated?.resolved) {
       setRescriptInput('')
       scheduleNextUnresolved(targetId)
+    } else if (draft.keepOpen && updated !== activeMemorial) {
+      setRescriptInput('')
     } else if (draft.auditOnly && updated?.audited) {
       setRescriptInput('')
       requestAnimationFrame(() => document.querySelector('.audit-report-box')?.scrollIntoView({ block: 'center' }))
@@ -258,6 +261,7 @@ export function MemorialDesk() {
         {/* Authentic Red-Ruled Ming Memorial Sheet (Warm Xuan-Paper inside Dark Lacquer Window) */}
         {activeMemorial ? (() => {
           const draftAdvice = evaluateCabinetDraft(game, activeMemorial)
+          const suggested = activeMemorial.choices.find(c => c.id === draftAdvice.recommendedChoiceId)
           const auditVerdict = activeMemorial.audited ? getAuditVerdict(activeMemorial) : null
           const visibleChoices = deskChoices(game, activeMemorial).filter((c) => {
             if (c.id.endsWith('_liaodong_empty') && choiceBlockReason(game, activeMemorial, c)) return false
@@ -339,6 +343,16 @@ export function MemorialDesk() {
                       })}
                     </div>
                   </div>
+                  {linkedChain?.reviews?.length ? (
+                    <details className="event-chain-history-item">
+                      <summary>
+                        历时 {chainDuration(linkedChain, activeMemorial.turn)} 季 · 退回复核 {linkedChain.reviews.filter(r => r.kind === 'return').length} 次 · 展阅候裁记录
+                      </summary>
+                      {linkedChain.reviews.map(r => (
+                        <div key={r.turn}>第 {r.stage} 回 · {r.note}</div>
+                      ))}
+                    </details>
+                  ) : null}
                   {linkedChain && linkedChain.history.length > 0 ? (
                     <div className="event-chain-history-list">
                       {linkedChain.history.map((step) => (
@@ -363,6 +377,11 @@ export function MemorialDesk() {
               )}
 
               <p className="memorial-body-text">{activeMemorial.content}</p>
+              {activeMemorial.choices.some(c => c.id === 'hon_fis_donate') && (
+                <p className="choice-desc funding-line">
+                  户部现账 · 太仓现有 {game.fiscal.taicang} 万两，内帑现有 {game.fiscal.neitang} 万两。
+                </p>
+              )}
 
               {/* Secret Audit & Platform Audience Actions */}
               {!activeMemorial.resolved && !stale && (
@@ -461,6 +480,14 @@ export function MemorialDesk() {
                         )}
                       </div>
                       <div className="cabinet-draft-note">{draftAdvice.draftNote}</div>
+                      {suggested && !stale && !activeMemorial.resolved && (
+                        <button type="button" className="rescript-hint-chip" disabled={isRescriptPending}
+                          onClick={() => {
+                            setReview(null)
+                            setRescriptInput(suggested.stampText)
+                            document.getElementById('input-custom-rescript')?.focus()
+                          }}>将原签带入御笔</button>
+                      )}
                       {draftAdvice.personalBiasNote && (
                         <div className="cabinet-bias-note" role="note" aria-label="首辅门户私心提示">
                           <span className="cabinet-bias-tag">
@@ -671,9 +698,9 @@ export function MemorialDesk() {
                         <span
                           className="seal-stamp"
                           style={{ fontSize: '0.69rem' }}
-                          title={draft?.auditOnly ? "只查不结，原折留待裁决" : "中旨直发越过票拟与封驳，耗 1 点政令，刚愎 +3、寒心 +4、东林满意 -4"}
+                          title={draft?.auditOnly ? "只查不结，原折留待裁决" : "手批另耗 1 政令点，刚愎 +3、寒心 +4、东林满意 -4"}
                         >
-                          {draft?.auditOnly ? '密查 · 内帑 8 万两' : '中旨直发 · 1 政令点'}
+                          {draft?.auditOnly ? '密查 · 内帑 8 万两' : '手批另耗 1 政令点'}
                         </span>
                         <span className="seal-stamp seal-stamp-muted" style={{ fontSize: '0.69rem' }}>
                           {(draft ? draft.result.usedAI : aiRescriptOn) ? 'AI 转译' : '本地拟办'}
@@ -698,7 +725,7 @@ export function MemorialDesk() {
                         <ul>{draft.instructions.map((line, i) => <li key={i}>{line}</li>)}</ul>
                         <p>{draft.auditOnly
                           ? '只呈密报，原折留待裁决。不耗政令点，猜忌 +5，东林满意 -6。'
-                          : '越过票拟，耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。'}</p>
+                          : '手批另耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。'}</p>
                       </div>
                     )}
                     <div className="rescript-footer" ref={reviewFooter}>
@@ -716,7 +743,7 @@ export function MemorialDesk() {
                             onClick={() => setRescriptInput(hint)}
                             disabled={isRescriptPending}
                           >
-                            示例：{hint.slice(0, 14)}…
+                            示例：{hint}
                           </button>
                         ))}
                       </div>}
@@ -736,7 +763,8 @@ export function MemorialDesk() {
                         ) : (
                           <>
                             <Sparkles size={15} />
-                            {!draft ? '请司礼监拟旨' : draft.auditOnly ? '遣东厂密查' : '确认落印'}
+                            {!draft ? '请司礼监拟旨' : draft.auditOnly ? '遣东厂密查'
+                              : draft.keepOpen ? '另旨办理，保留原折' : '确认落印'}
                           </>
                         )}
                       </button>

@@ -1,5 +1,5 @@
 import { computeRegionGarrisonPower } from './warfare'
-import { appendCourtMemory, orderBlockReason } from './actions'
+import { appendCourtMemory, executeActions, orderBlockReason } from './actions'
 import { canServe, staleMemorialReason } from './personnel'
 export { staleMemorialReason } from './personnel'
 import { clamp } from './dateUtils'
@@ -397,7 +397,7 @@ function risksSixOfficeRemonstrance(state: GameState, choice: MemorialChoice): b
 }
 
 function buildDraftNote(secretary: Minister, recChoice: MemorialChoice | null): string {
-  const label = recChoice ? `「${recChoice.stampText.slice(0, 14)}」` : '请旨圣裁'
+  const label = recChoice ? `「${recChoice.stampText}」` : '请旨圣裁'
   if (secretary.id === 'wen_tiren') {
     return `首辅温体仁拟票：此案关涉门户，臣拟${label}，余者皆可推与有司，免招怨谤。`
   }
@@ -464,7 +464,7 @@ export function memorialOrderBlockReason(state: GameState, memorial: Memorial, a
   return orderBlockReason(state, actions)
 }
 
-export function choiceBlockReason(state: GameState, memorial: Memorial, choice: MemorialChoice): string {
+export function choiceBlockReason(state: GameState, memorial: Memorial, choice: MemorialChoice, ticketAt = 0): string {
   const stale = staleMemorialReason(state, memorial)
   if (choice.id === withdrawObsoletePetition.id) return stale ? '' : '原折尚可办理，无须撤回。'
   if (stale) return stale
@@ -484,10 +484,11 @@ export function choiceBlockReason(state: GameState, memorial: Memorial, choice: 
   if (choice.id.endsWith('_liaodong_empty') && computeRegionGarrisonPower(state, 'liaodong') > 0) {
     return '辽东尚有守军，另议迎敌之策。'
   }
+  const available = ticketAt ? executeActions(state, choice.actions.slice(0, ticketAt)).state.fiscal.taicang : state.fiscal.taicang
   if (choice.actions.some(a => a.type === 'SET_FLAG' && a.flag === 'dongjiang_stabilized' && a.value) &&
-      state.fiscal.taicang < 28) return '东江专饷须备足太仓 28 万两。'
+      available < 28) return '东江专饷须备足太仓 28 万两。'
   // The post-station memorial grants campaign-wide benefits only if grain can be sent.
-  if (choice.id === 'post_relief_shaanxi' && state.fiscal.taicang < 1) {
+  if (choice.id === 'post_relief_shaanxi' && available < 1) {
     return '太仓无银，无法赈陕。可先拨内帑贴补太仓，或密查后改筹驿银。'
   }
   if (memorial.id.startsWith('hist_wei_downfall_') &&
@@ -898,15 +899,19 @@ export function applyCustomRescriptCabinetReaction(
   advice: CabinetDraftAdvice,
   rescriptText: string,
   actions: WhitelistedAction[],
+  choiceId?: string,
 ): string | null {
   const gs = advice.secretaryId ? state.ministers[advice.secretaryId] : undefined
   const notes: string[] = []
 
   if (gs && gs.status === 'active') {
-    const alignment = scoreActionsForSecretary(gs, actions, state, rescriptText)
-    if (alignment >= 3) {
+    const followed = choiceId && choiceId === advice.recommendedChoiceId
+    const declined = choiceId && advice.recommendedChoiceId && !followed
+    const alignment = followed ? 3 : scoreActionsForSecretary(gs, actions, state, rescriptText)
+    if (declined) notes.push('原折未采纳首辅' + gs.name + '的票拟，奉御笔另办')
+    if (!declined && alignment >= 3) {
       gs.loyalty = clamp(gs.loyalty + 2, 0, 100)
-      notes.push(`御笔正合首辅之意，${gs.name}欣然领旨（首辅忠诚 +2）`)
+      notes.push(`${followed ? '御笔采纳首辅票拟' : '首辅赞同御笔所定处置'}，${gs.name}欣然领旨（首辅忠诚 +2）`)
     } else if (alignment <= -3 && advice.isStrongSecretary) {
       gs.loyalty = clamp(gs.loyalty - 2, 0, 100)
       notes.push(`御笔径行独断，首辅颇感失权（${gs.name}忠诚 -2）`)

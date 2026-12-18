@@ -1,8 +1,9 @@
 // 这是一组本局拟答。远在军中、乡里的当事人由当朝臣工讨论，不能隔空入殿。
 import { effects, pending, play } from './game.mjs'
-import { talentList } from './talent.mjs'
-import { frontCommand, scoutReport, sunAuthority } from './frontier.mjs'
-import { hasPayReview } from './ledger.mjs'
+import { talentList, sunReviewCost, leisureTip } from './talent.mjs'
+import { frontCommand, scoutReport, sunAuthority, promiseProgress } from './frontier.mjs'
+import { hasPayReview, loanProgress, wageProgress, wageReceipt } from './ledger.mjs'
+import { interpret } from './rescript.mjs'
 
 export function roster(s) {
   const c = s.court
@@ -154,6 +155,87 @@ function cnTalent(s, id) {
 
 function cnBalances(m) {
   return '太仓' + cnNum(m.treasury) + '万，内帑' + cnNum(m.inner) + '万，新饷' + cnNum(m.military) + '万。'
+}
+
+// 只把问价前的完整办差语句送去试算。余暇不足仍可问价，核旨时照常逐条验收。
+function cnQuote(s, text) {
+  const end = text.search(/多少|几次|几两|几万|几何|余暇|费用|开销|成本|耗银|够不够/)
+  if (end <= 0) return
+  const order = text.slice(0, end).replace(/^(?:请问|朕问|若要|若|如果|假如|想要|朕想)/, '')
+    .replace(/(?:动用|扣|用|支|花)(?:新饷|内帑|太仓)(?:银两?)?$/, '')
+    .replace(/(?:一共|总共|合计|共计|总计|共|总)?(?:(?:还|尚)(?:差|缺)?|缺)?(?:需要|需|须|要|得)?(?:花费|用去|花|耗|用|动用|支出|扣|支)?$/, '')
+    .replace(/[,;。]$/, '')
+    .replace(/发((?:军|营)?饷)(?:之后|以后|后|再)(?=再|对册|核册|派人|遣人|赴营)/, '发$1,')
+    .replace(/(^|,)(再)?(?:对册|核册)$/, '$1$2赴营对册')
+  if (!order || order.length > 360) return
+  const scratch = { ...s, ap: 5 }
+  const result = interpret(scratch, order)
+  if (!result.cmds.length) {
+    if (!result.blocked || !/发(?:军|营)?饷|对册|赴营/.test(order)) return
+    if (/本季应发已尽数列票|本季已经办过/.test(result.notes.join(''))) return wageProgress(s.money)
+    return result.notes.join('') + cnBalances(s.money)
+  }
+  return cnEstimate(s, scratch, result.cmds)
+}
+
+function cnEstimate(s, scratch, cmds) {
+  const funds = [['military', '新饷'], ['treasury', '太仓'], ['inner', '内帑']]
+  const payments = []
+  let preview = scratch
+  for (const cmd of cmds) {
+    const before = preview.money
+    preview = play(preview, cmd)
+    for (const [key, name] of funds) {
+      const amount = cnNum(before[key] - preview.money[key])
+      if (amount > 0) payments.push(name + '支' + amount + '万两')
+    }
+  }
+  const ap = scratch.ap - preview.ap
+  const left = s.ap < ap ? '余暇还差' + (ap - s.ap) + '次' : '尚余' + (s.ap - ap) + '次'
+  const balance = funds.filter(([key]) => preview.money[key] !== s.money[key])
+    .map(([key, name]) => name + cnNum(s.money[key]) + '万→' + cnNum(preview.money[key]) + '万')
+  const receipts = preview.decisions.slice(s.decisions.length)
+  const actions = receipts.map(d => (s.talent[d.id] ? d.title : '') + d.label).join('、')
+  const dates = receipts.filter(d => /第\d+日/.test(d.reply)).map(d => d.reply.replace(/^新饷支[^，]+，/, '')).join('')
+  const accord = receipts.find(d => d.id === 'accord')
+  const choice = ap > s.ap && s.turn === 1 && /卢象升/.test(actions) && /曹变蛟/.test(actions) ? leisureTip(s) : ''
+  return '若办「' + actions + '」，' + (payments.join('、') || '不另支银') + '，需余暇' + ap + '次，' + left + '。' +
+    (balance.length ? balance.join('，') + '。' : '') + dates + wageReceipt(preview.money, s.money.orders.length) +
+    (dates ? '此为拟办日期，未据此销账。' : '') + (accord ? accord.reply : '') + choice
+}
+
+// 追问只承接上一次明确问话，新题不能被旧旨或先前答复抢走。
+export function accountAnswer(s, ctx) {
+  const tidy = str => (str || '').normalize('NFKC').replace(/\s/g, '').replace(/孫承宗/g, '孙承宗')
+  const question = tidy(ctx.text)
+  const follow = /^(?:那|这事|这笔|此事|再问|到底|现在|如今|究竟)*(?:还差|尚缺|还缺|还要|还需|还得|还欠|差|缺|需|还剩|要|用|花|得花)?(?:多少|几万|几两|几次|几支|几何)(?:银两|银子|银|钱|两|次|余暇|万石|粮|支)?[?。呢]*$/
+  const prior = (ctx.history || []).findLast(row => row.id === 'emperor' && !follow.test(tidy(row.text)))
+  const topic = follow.test(question) ? tidy(prior?.text || ctx.draft || ctx.orders?.at(-1)) : ''
+  const text = topic ? topic.replace(/[?。]+$/, '') + ',' + question : question
+  const fact = (id, stance, text) => text && { id, stance, text }
+  const cmds = ctx.cmds || []
+  if (cmds.some(c => c[1] === 'finance') && cmds.some(c => c[1] === 'accord')) {
+    return fact('revenue', '合核两案', cnEstimate(s, s, cmds))
+  }
+  if (/合格炮|炮队|试炮|火炮/.test(text) && /几支|几队|多少|有无|有几|合格|缺|验过/.test(text) ||
+      /四部|五年之约|三年之约|联署|工部/.test(text) && /兑现|履约|失约|缺|办到|办成|办妥|进度|达标|还差|做到了|交付|验收/.test(text)) {
+    return fact('works', '核四部', promiseProgress(s, effects(s)))
+  }
+  if (/邻镇|借粮|归粮|还粮|借券|购还/.test(text) && /多少|几万|几何|还差|几时|何日|哪天|到仓|抵仓|在途|候车|销券|启运|还了|还清|还上|欠|进度|钱|余银|银两|用银|几日/.test(text)) {
+    return fact('revenue', '核借券', loanProgress(s, effects(s)))
+  }
+  const cost = /多少|几万|几两|几次|几何|费用|耗银|开销|成本|余暇|还差|够不够/.test(text)
+  if (cost && /孙承宗|孙阁老|孙卿/.test(text) && /核册|联核|各堡|扩核|一堡|转任/.test(text)) {
+    return fact('personnel', '核差费', sunReviewCost(s))
+  }
+  if (/饷车|营饷|军饷|发饷|对册/.test(text) && /到营|抵营|候车|在途|到了|何日|哪天|几时|实领|已发|发了|领了|领到|进度|还欠|领状|回单/.test(text) && !/需|须|开销|余暇/.test(text)) {
+    return fact('revenue', '据路单', wageProgress(s.money))
+  }
+  if (cost) {
+    const estimate = cnQuote(s, text)
+    if (/守费|扩核|联核各堡/.test(text) && effects(s).sun) return fact('revenue', '分核两案', (estimate || '') + sunReviewCost(s))
+    return fact('revenue', '先核开销', estimate)
+  }
 }
 
 function cnOpinions(s, ctx, subject, repeated) {
@@ -380,6 +462,7 @@ function cnReactionBench(s, id) {
 
 function cnReceive(id, action, actor) {
   if (id === 'lu' || id === 'cao') return cnRecruit(id, action, actor)
+  if (id === 'yuan' && action === 'seek') return ['只索方略', '给袁崇焕的书中只问方略，未发召书。回使若带回军前旧图，臣请兵部另取关防册校验。']
   if (id === 'yuan') return ['请明统属', '袁崇焕的旧部一听风声，难免先来探问。请给关外一封明文，旧帅未交印前，仍照谁的调令出兵。']
   if (id === 'sun') return ['别列守费', '孙承宗若将守堡、出援两笔银分列，兵部和工部便可各自签押。切勿教一张守费的票成了出关凭据。']
   if (id === 'bi') return ['请分核销', '毕自严熟悉旧账，户部只怕新查出一笔重支，便要今人代赔。请把前后经手的名字分开。']
@@ -395,7 +478,10 @@ function cnReceive(id, action, actor) {
     ? ['请先解释', '请明告边营，未许新赏，旧欠仍认。只发前半句，军士恐怕连往年的领票也不肯交来。']
     : ['为工部请', '修仓的款一借，今冬车位便要少两处。届时若银车和粮车挤在同一关口，请别独问押运官迟误之罪。']
   if (['led-famine', 'led-autumn', 'led-seed'].includes(id) || ['led-store', 'led-market'].includes(action)) return ['请留户册', '离乡的名字若从赈册勾掉，明年回来，便要拿别人家的口粮养他们。请先留原户一栏。']
+  if (id === 'led-payday' && action === 'repay') return ['候仓收单', '购粮银已从新饷支出。臣请向邻镇索取仓收单，粮未到仓，原借券仍须留档。']
+  if (id === 'finance' && action === 'led-fund') return ['核内帑', '臣请两库各存收支簿。内帑移入太仓的这一笔，不可再给宫中支用。']
   if (id.startsWith('led-') || id === 'finance') return ['请验实领', '臣敢在支出簿上具名，军前的领状却万不敢代签。请准留一联给士卒，万一欠数不合，容他们持来分说。']
+  if (id === 'accord' && action === 'open') return ['请存军令', '既不定死期，准边将临机调兵，臣请逐营留存调令，事后凭册查核。']
   if (id === 'accord') return ['请列到期', '前线等不起一纸空约。臣请把头一批军需的期限写明，迟误时也好知道该催哪一部。']
   if (id === 'command') return ['请明交割', '军中最怕两道调令同到。请将原将最后一道关文编号封存，过了哪一号便只认一人。']
   return ['请补原防', '前线一动，原守处便有人来讨接替。请把马队交接、守兵轮换写在同一张单上，免得两头都说缺人。']
@@ -507,6 +593,11 @@ export function debate(s, ctx = {}) {
   if (ctx.phase === 'reaction') {
     const result = cnReaction(s, ctx, people)
     if (result.length) return result.map((line, i) => cnExpress(line, ctx, i))
+  }
+  const answer = ctx.phase !== 'reaction' && (ctx.account || accountAnswer(s, ctx))
+  if (answer) {
+    const speaker = people.find(p => p.id === answer.id) || people[0]
+    return [cnExpress({ ...answer, id: speaker.id }, ctx, 0)]
   }
   const { subject, named = [], text } = cnSubject(s, ctx)
   if (named.length > 1 && !(named.length === 2 && subject === 'pair')) return cnJoint(s, ctx, people, named, text)

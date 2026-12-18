@@ -1,3 +1,4 @@
+import { REBEL_NODE_LABELS } from './warfare'
 import { canServe } from './personnel'
 import { formatImperialDate } from './dateUtils'
 import { countEnactedReforms } from './reforms'
@@ -89,6 +90,17 @@ export function evaluateEndings(state: GameState): EndingResult | null {
   // 3. Capital collapse condition (Jingji falls, rebels breach Beijing gates, OR catastrophic collapse)
   const capitalCollapsed = capitalCollapse(state)
   if (capitalCollapsed) {
+    const node = state.rebelCampaign?.currentNode
+    const front = node ? `末次塘报，流寇主锋仍在${REBEL_NODE_LABELS[node]}。` : ''
+    const siegeLoss = state.battleReports?.find(r =>
+      r.battleId === 'beijing_siege' && r.outcome.victoryTier === 'defeat' && r.turn === state.turn)
+    const cause = {
+      rebel_gate_breach: '大顺军攻抵京师城下，广宁门洞开。',
+      jingji_fell: (siegeLoss ? (node === 'beijing_gate' ? '广宁门一战失利，' : '京畿近郊一战失利，') : '') + '京畿失去掌控，京师失守。',
+      central_rebel_collapse: front + '中原防线崩溃，京畿自顾不暇，诏令已难出都门。',
+      liaodong_qing_collapse: '辽东防线崩溃，边镇再难调度，朝廷威令尽失。',
+    }[capitalCollapsed.cause]
+    const breached = capitalCollapsed.cause === 'rebel_gate_breach'
     // 3a. Secret Maritime Escape: 东宁天子 (requires surviving to mid-game & intact southern logistics)
     if (
       state.turn >= 28 &&
@@ -105,8 +117,8 @@ export function evaluateEndings(state: GameState): EndingResult | null {
         templeName: '海宗 · 靖海皇帝',
         tier: 'secret',
         summary:
-          '眼见中原与辽东回天乏术，你果断启用多年经营的东南海商水师，率百官宗室与工匠扬帆东渡东宁（台湾）及南洋。大明自陆权帝国意外转型为海上霸主，留下一段令后世瞠目的沧海传奇。',
-        historicalEpitaph: '中原既不可守，帝遂乘巨舶浮海而东，衣冠礼乐，播于沧溟。',
+          cause + '你果断启用多年经营的东南海商水师，率百官宗室与工匠扬帆东渡东宁（台湾）及南洋。大明自陆权帝国意外转型为海上霸主，留下一段令后世瞠目的沧海传奇。',
+        historicalEpitaph: '国势危急，帝遂乘巨舶浮海而东，衣冠礼乐，播于沧溟。',
       })
     }
 
@@ -125,7 +137,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
         templeName: '毅宗 · 康皇帝',
         tier: 'bittersweet',
         summary:
-          '你顶着满朝清议提前整备南京留都与漕运水师，在京师合围前夕毅然南迁金陵。虽痛失北疆与祖陵，却凭借长江天险与江南财赋稳住阵脚，大明正朔得以延绵百载。',
+          cause + '你顶着满朝清议，凭借先前整备的漕运水师，毅然南迁金陵。朝廷凭借长江天险与江南财赋稳住阵脚，大明正朔得以延绵百载。',
         historicalEpitaph: '时议皆以南迁为讳，帝独忍辱决断，保江左半壁，犹胜于烬。',
       })
     }
@@ -144,8 +156,8 @@ export function evaluateEndings(state: GameState): EndingResult | null {
         templeName: '思宗 · 端皇帝',
         tier: 'satire',
         summary:
-          '你处处顺从清议、未敢触动士绅勋贵分毫利益。直至大顺军炮轰广宁门，阁臣仍在争论祭天仪轨与东林名节；开城之日，诸臣排队递交劝进表，独留你在空殿仰天长叹：“朕非亡国之君，诸臣皆亡国之臣！”',
-        historicalEpitaph: '满朝皆以正人君子自居，而国库如洗、边军呼庚癸。城破之日，降表盈门。',
+          cause + '太仓告罄，阁臣仍在争论祭天仪轨与东林名节。廷议散去，独留你在空殿仰天长叹：“朕非亡国之君，诸臣皆亡国之臣！”',
+        historicalEpitaph: '满朝皆以正人君子自居，而国库如洗、边军呼庚癸。国事至此，徒托空言。',
       })
     }
 
@@ -153,13 +165,14 @@ export function evaluateEndings(state: GameState): EndingResult | null {
     if (state.emperor.prestige >= 68 && state.peopleMorale >= 52) {
       return makeEnding(state, {
         id: 'die_for_country',
-        title: '君王死社稷·血战德胜门',
+        title: breached ? '君王死社稷·血战德胜门' : '君王死社稷·誓守神京',
         subtitle: '天子守国门，不降不走，以身殉国',
         templeName: '烈宗 · 武毅皇帝',
         tier: 'tragic',
-        summary:
-          `京师危在旦夕，你拒绝劝降、亦不忍独活，亲披御甲登城督战，与${wangPresent ? '王承恩及' : ''}残余忠勇之士力战德胜门至最后一刻。虽未能挽狂澜于既倒，然“天子守国门，君王死社稷”之气节震铄古今。`,
-        historicalEpitaph: '京师既陷，帝亲擐甲胄死战城头，百世之下，犹凛凛有生气。',
+        summary: cause + (breached
+          ? `你拒绝劝降、亦不忍独活，亲披御甲登城督战，与${wangPresent ? '王承恩及' : ''}残余忠勇之士力战德胜门至最后一刻。虽未能挽狂澜于既倒，然“天子守国门，君王死社稷”之气节震铄古今。`
+          : '你谢绝南行之议，亲披御甲，誓与社稷共存亡。最后一道勤王诏再无回音，遂以身殉国。'),
+        historicalEpitaph: breached ? '京师既陷，帝亲擐甲胄死战城头，百世之下，犹凛凛有生气。' : '帝不肯去，终以身殉社稷。',
       })
     }
 
@@ -170,9 +183,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
       subtitle: wangPresent ? '鸣钟无人至，独留王承恩相伴景山' : '鸣钟无人至，孤身登景山',
       templeName: '毅宗 · 烈皇帝',
       tier: 'tragic',
-      summary: (capitalCollapsed.cause === 'rebel_gate_breach'
-        ? '大顺军一路攻破重镇直抵京师城下、广宁门洞开，煤山钟鸣竟无一官赴朝。'
-        : '城破钟鸣，百官无一人赴朝。') +
+      summary: cause + '宫中鸣钟，竟无一官赴朝。' +
         `你${wangPresent ? '与忠仆王承恩' : '独自'}登上景山，在老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明国祚至此黯然落幕。`,
       historicalEpitaph: '夙夜焦劳，终登煤山。遗诏犹念百姓，读史者未尝不掩卷长叹。',
     })

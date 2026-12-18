@@ -1,4 +1,5 @@
 import { donationReceipt, GUANNING_DONATION } from './chainOrders'
+import { fundingPosition, isZhouEstate, liaodongAttack, storyFunds } from './storyFunds'
 import { applyMinisterFate, personnelBlockReason } from './personnel'
 import { activeProtest, commissionMembers, dismissInvalidSessions, petitionForAlly } from './courtPolitics'
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
@@ -236,6 +237,19 @@ function recordSaboteurTick(state: GameState): void {
   }
 }
 
+// A handwritten amount is a firm order. Only the suggested tiers can scale down.
+export function exactPaymentBlock(state: GameState, a: WhitelistedAction, opening = state): string {
+  if ((a.type !== 'FUND_ARMY' && a.type !== 'RELIEF_DISASTER' && a.type !== 'TRANSFER_NEITANG_TO_TAICANG') ||
+      a.amount === undefined) return ''
+  if (!Number.isSafeInteger(a.amount) || a.amount <= 0) return '银数须为正整数（万两），整道旨意未发。'
+  const transfer = a.type === 'TRANSFER_NEITANG_TO_TAICANG'
+  const balance = fundingPosition(opening, state, transfer ? 'neitang' : 'taicang')
+  const cash = transfer ? state.fiscal.neitang : state.fiscal.taicang
+  if (cash >= a.amount) return ''
+  const item = transfer ? '补太仓' : a.type === 'FUND_ARMY' ? '补饷' : '赈灾'
+  return `${balance}，${item}需 ${a.amount} 万两，尚缺 ${a.amount - cash} 万两。整道旨意未发。`
+}
+
 // Check in dispatch order. Only simulate a prefix when the next order can depend
 // on it. This reuses actual receipts (leakage, confiscation, transfers and partial pay).
 export function orderBlockReason(state: GameState, actions: readonly WhitelistedAction[]): string {
@@ -246,7 +260,9 @@ export function orderBlockReason(state: GameState, actions: readonly Whitelisted
         a.type === 'RECORD_GRUDGE' || a.type === 'ADJUST_EXTERNAL_POWER' || a.type === 'ADJUST_ZHANG_THREAT') continue
     if (dirty) live = executeActions(state, actions.slice(0, i)).state
     dirty = true
-    const blocked = getMilitaryBlockReason(live, a) || personnelBlockReason(live, a)
+    const blocked = getMilitaryBlockReason(live, a) || personnelBlockReason(live, a) ||
+      exactPaymentBlock(live, a, state) || (a.type === 'SETTLE_STORY_FUNDS' && storyFunds(live, a.purpose, state).blocked) ||
+      (isZhouEstate(a) && storyFunds(live, 'zhou_estate').blocked)
     if (blocked) return blocked
     if (a.type === 'LAUNCH_SECRET_AUDIT' && a.costNeitang !== false && live.fiscal.neitang < 8) return '内帑不足 8 万两，未遣东厂。'
     if ((a.type === 'TRANSFER_NEITANG_TO_TAICANG' ||
@@ -258,6 +274,7 @@ export function orderBlockReason(state: GameState, actions: readonly Whitelisted
           (a.type === 'ADVANCE_REFORM' && a.stance !== 'suspend' && live.reforms[a.reform].status !== 'enacted') ||
           (a.type === 'POLICY_TOGGLE' && a.policy === 'southern_prep' && a.value) ||
           (a.type === 'ALLOCATE_SILVER' && a.direction === 'spend' && a.treasury === 'taicang'))) {
+      if (state.fiscal.taicang > 0) return fundingPosition(state, live, 'taicang') + '。请先筹款，或改拟从内帑拨银。'
       return '太仓无银，未发中旨。请先筹款，或改拟从内帑拨银。'
     }
   }
@@ -272,8 +289,9 @@ export function executeActions(
   const state = cloneGameState(baseState)
   const effectSummaries: string[] = []
   const warnings: string[] = []
-  const limit = options?.maxActions ?? 8
-  const safeActions = actions.slice(0, limit)
+  // Model orders are capped in the schema. A verified script can have more
+  // than eight effects, especially when the player appends a transfer.
+  const safeActions = options?.maxActions === undefined ? actions : actions.slice(0, options.maxActions)
 
   const initialEfficiency = computeExecutionEfficiency(state)
   state.executionEfficiency = initialEfficiency
@@ -305,6 +323,8 @@ export function executeActions(
   }
 
   for (const action of safeActions) {
+    const invalid = exactPaymentBlock(state, action, baseState)
+    if (invalid) return { state: cloneGameState(baseState), effectSummaries: [], warnings: [invalid] }
     const blocked = getMilitaryBlockReason(state, action) || personnelBlockReason(state, action)
     if (blocked) {
       // A scripted event and its rewards stand or fall together.
@@ -352,14 +372,14 @@ export function executeActions(
       }
 
       case 'TRANSFER_NEITANG_TO_TAICANG': {
-        const amount = SILVER_TIERS[action.tier]
+        const amount = action.amount ?? SILVER_TIERS[action.tier]
         const actual = Math.min(amount, Math.round(state.fiscal.neitang))
         if (actual <= 0) {
           warnings.push('内帑空虚，已无私银可贴补太仓')
         } else {
           state.fiscal.neitang = Math.round(state.fiscal.neitang - actual)
           state.fiscal.taicang = Math.round(state.fiscal.taicang + actual)
-          state.emperor.prestige = clamp(state.emperor.prestige + (actual >= 50 ? 4 : 2), 0, 100)
+          state.emperor.prestige = clamp(state.emperor.prestige + (actual >= 50 ? 4 : actual >= 10 ? 2 : 0), 0, 100)
           effectSummaries.push(`发内帑 ${actual} 万两贴补太仓，朝野微感圣恩`)
         }
         break
@@ -477,11 +497,12 @@ export function executeActions(
 
       case 'RELIEF_DISASTER': {
         const region = state.regions[action.region]
-        const cost = getMilitaryCosts(action.tier).relief
+        const normalCost = getMilitaryCosts(action.tier).relief
+        const cost = action.amount ?? normalCost
         const paid = payTaicang(cost, `${region.shortName}赈灾`)
         if (!paid) break
         const reliefPower = STAT_TIERS[action.tier] + 4
-        const ratio = paid / cost
+        const ratio = Math.min(1, paid / normalCost)
         const effFactor = hasSabotage ? initialEfficiency : 1
         const effPower = Math.max(
           3,
@@ -503,8 +524,18 @@ export function executeActions(
           state.rebelStrength = clamp(state.rebelStrength - Math.round(effPower * 0.4), 0, 100)
         }
         effectSummaries.push(
-          `${region.shortName}放粮赈灾（拨银 ${paid} 万两），灾情缓解 ${disasterBefore - region.disaster} 点`,
+          `${region.shortName}${action.purpose === 'quarantine' ? '隔离施药' : '放粮赈灾'}（拨银 ${paid} 万两），灾情缓解 ${disasterBefore - region.disaster} 点`,
         )
+        break
+      }
+
+      case 'SETTLE_STORY_FUNDS': {
+        const plan = storyFunds(state, action.purpose, baseState)
+        if (plan.blocked) return { state: cloneGameState(baseState), effectSummaries: [], warnings: [plan.blocked] }
+        state.fiscal.taicang += plan.taicangDelta
+        if (action.purpose === 'zhou_raid') state.flags.zhou_kui_raid = true
+        state.regions.jingji.disaster -= plan.relief
+        effectSummaries.push(plan.receipt)
         break
       }
 
@@ -517,10 +548,11 @@ export function executeActions(
       }
       case 'FUND_ARMY': {
         const army = state.armies[action.army]
-        const cost = getMilitaryCosts(action.tier).fund
+        const normalCost = getMilitaryCosts(action.tier).fund
+        const cost = action.amount ?? normalCost
         const paid = payTaicang(cost, `${army.shortName}补饷`)
         if (!paid) break
-        const ratio = paid / cost
+        const ratio = Math.min(1, paid / normalCost)
         const effFactor = hasSabotage ? Math.max(0.65, initialEfficiency) : 1
         if (hasSabotage) {
           warnSabotageOnce(`户兵二部互相推诿，拨往${army.shortName}之军饷未能如数及时抵营！`)
@@ -561,14 +593,9 @@ export function executeActions(
         const armies = getStationedArmies(state, region).filter((army) => army.strength > 0)
         const arrears = effectiveArrears(armies)
         if (action.target === 'qing') {
-          const liaodongGarrison = computeRegionGarrisonPower(state, 'liaodong')
-          const commanderId = state.offices.liaodong_commander
-          const cmdAbility =
-            commanderId && state.ministers[commanderId] ? state.ministers[commanderId].ability : 45
-          const techBonus = Math.round(state.westernTech * 0.12)
-          const effective = Math.round((liaodongGarrison * 0.55 + cmdAbility * 0.45 + techBonus) / 10)
           if (action.stance === 'attack') {
-            if (liaodongGarrison >= 25 && effective >= 7 && arrears <= 4) {
+            const { garrison, reason } = liaodongAttack(state)
+            if (!reason) {
               state.qingPressure = clamp(state.qingPressure - (power + 4), 0, 100)
               state.regions.liaodong.control = clamp(state.regions.liaodong.control + power, 0, 100)
               effectSummaries.push(applyCombatLosses(armies, 6, 0))
@@ -579,7 +606,7 @@ export function executeActions(
               effectSummaries.push(applyCombatLosses(armies, 14, -12))
               state.emperor.suspicion = clamp(state.emperor.suspicion + 7, 0, 100)
               effectSummaries.push(
-                liaodongGarrison < 25
+                garrison < 25
                   ? '辽东主力不在关外，仓促出击反遭建奴大败！'
                   : '辽东轻进失利，驻军折损惨重，建奴气焰更炽',
               )
@@ -784,17 +811,23 @@ export function executeActions(
             })
           }
         } else if (action.measure === 'confiscate') {
+          const estate = isZhouEstate(action) ? storyFunds(state, 'zhou_estate') : null
+          if (estate?.blocked) return { state: cloneGameState(baseState), effectSummaries: [], warnings: [estate.blocked] }
+          const treasury = estate ? '太仓' : '内帑'
           const alreadyConfiscated = Boolean(
             minister.confiscated || state.flags[`confiscated_${minister.id}`],
           )
           // Seize corrupt wealth: more silver if low integrity, +25% with Dongchang evidence!
           // Each minister's estate can only be confiscated once to prevent prison-reappoint farming.
-          const seized = alreadyConfiscated
+          const seized = estate ? estate.taicangDelta : alreadyConfiscated
             ? 0
             : hasEvidence
               ? clamp(Math.round((105 - minister.integrity) * 1.1 * 1.25), 20, 140)
               : clamp(Math.round((105 - minister.integrity) * 1.1), 15, 110)
-          if (seized > 0) {
+          if (estate) {
+            state.fiscal.taicang += seized
+            effectSummaries.push(estate.receipt)
+          } else if (seized > 0) {
             state.fiscal.neitang = Math.round(state.fiscal.neitang + seized)
           }
           minister.confiscated = true
@@ -816,22 +849,22 @@ export function executeActions(
             state.flags[evidenceKey] = false
             minister.sabotageCount = 0
             effectSummaries.push(
-              `凭东厂铁证抄没${minister.name}家产并下诏狱，追赃 ${seized} 万两归入内帑（寒心仅 +4、威望 +3）`,
+              `凭东厂铁证抄没${minister.name}家产并下诏狱，追赃 ${seized} 万两归入${treasury}（寒心仅 +4、威望 +3）`,
             )
             appendCourtMemory(state, {
               kind: 'factional_purge',
               involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 2)],
-              summary: `陛下凭东厂铁证籍没${priorOfficeLabel}${minister.name}家产追赃 ${seized} 万两充内帑，百官见罪证确凿不敢多言。`,
+              summary: `陛下凭东厂铁证籍没${priorOfficeLabel}${minister.name}家产追赃 ${seized} 万两充${treasury}，百官见罪证确凿不敢多言。`,
               weight: 5,
             })
           } else {
             faction.satisfaction = clamp(faction.satisfaction - 18, 0, 100)
             state.chillingEffect = clamp(state.chillingEffect + 14, 0, 100)
-            effectSummaries.push(`抄没${minister.name}家产，得脏银 ${seized} 万两归入内帑`)
+            effectSummaries.push(estate ? '周奎家产已抄没，押入诏狱。' : `抄没${minister.name}家产，得脏银 ${seized} 万两归入内帑`)
             appendCourtMemory(state, {
               kind: 'factional_purge',
               involvedIds: [minister.id, minister.faction, ...(minister.allies ?? []).slice(0, 2)],
-              summary: `陛下籍没${priorOfficeLabel}${minister.name}家产得银 ${seized} 万两充内帑，${faction.shortName}人人自危。`,
+              summary: `陛下籍没${priorOfficeLabel}${minister.name}家产得银 ${seized} 万两充${treasury}，${faction.shortName}人人自危。`,
               weight: 8,
             })
           }

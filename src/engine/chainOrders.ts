@@ -52,7 +52,8 @@ export function chainOrder(memorial: Memorial, text: string): MemorialChoice | s
   // Keep a lone “密查” for the paid, non-final audit. Pursuing the merchants
   // under cover is the actual first-stage order, including its cost and risk.
   if (memorial.isAiGenerated) return
-  if (/^(?:派人|命密探|派密探|着密探)?(?:暗查|暗访|密查|追查|查清|查缉)(?:私商|商队|幕后主使|幕后黑手|幕后主谋|商队幕后主使)$/.test(key)) {
+  const probe = key.replace(/(?:暂勿|切勿|暂不|不可|不要|勿|不得)(?:抓人|拿人|抓捕|拘捕|拿问|打草惊蛇)/g, '')
+  if (/^(?:派人|命密探|派密探|着密探)?(?:暗查|跟查|暗访|密查|追查|查清|查缉)(?:私商|商队|幕后主使|幕后黑手|幕后主谋|商队幕后主使)$/.test(probe)) {
     return memorial.choices.find(c => c.id === 'ch_smug_1_probe')
   }
   if (/^(?:暗捐|令勋贵暗捐)(?:边饷|助饷)(?:十|10)万(?:两)?$/.test(key)) {

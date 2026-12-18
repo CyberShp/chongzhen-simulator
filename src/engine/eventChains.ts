@@ -1,6 +1,7 @@
 import { donationTicket } from './chainOrders'
+import { shaanxiPostsCut } from './petitionContinuity'
 import { canServe } from './personnel'
-import { appendCourtMemory } from './actions'
+import { appendCourtMemory, orderBlockReason } from './actions'
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
 import type {
   ArmyId,
@@ -219,6 +220,58 @@ export function getDueEventChains(state: GameState, targetTurn?: number): Memori
     })
 }
 
+// A review changes the due date, never the branch or the count of rulings.
+export function noteChainReview(
+  chain: MemorialEventChain, turn: number,
+  kind: 'return' | 'hold' | 'separate',
+) {
+  const summary = {
+    return: '原议已驳回，奉旨复核',
+    separate: '另有旨意，本案未断',
+    hold: '原折留中，未发新令',
+  }[kind]
+  const note = `${formatImperialDate(turn)}，${summary}。`
+  const entry = { stage: chain.currentStage, turn, kind, note }
+  chain.reviews = [...(chain.reviews ?? []), entry]
+  chain.lastReview = note + '仍候本回裁决。'
+  chain.dueTurn = turn + 1
+}
+
+export function chainDuration(chain: MemorialEventChain, turn: number) {
+  const first = chain.openedTurn ?? chain.history[0]?.turn ?? chain.reviews?.[0]?.turn ?? chain.dueTurn
+  return Math.max(1, turn - first + 1)
+}
+
+// Only copy the underlying AI petition once. Otherwise the introductions to
+// repeated hearings would accumulate and the original date would be lost.
+export function retainPendingCase(chain: MemorialEventChain, m: Memorial) {
+  const meta = m.chainMeta
+  if (!meta || chain.resolved || meta.chainId !== chain.id || meta.stage !== chain.currentStage ||
+      (meta.branchTag && meta.branchTag !== chain.branchTag)) return
+  if (m.audited && !chain.evidence) {
+    chain.evidence = { stage: meta.stage, branch: chain.branchTag, turn: m.turn, report: m.auditReport }
+  }
+  if (m.isAiGenerated && !chain.pendingGenerated) {
+    const { turn, title, content, choices, groundTruth, auditReport } = m
+    chain.pendingGenerated = structuredClone({ turn, title, content, choices, groundTruth, auditReport })
+  }
+}
+
+function reviewNote(state: GameState, chain: MemorialEventChain, choices: MemorialChoice[], audited: boolean) {
+  if (!chain.lastReview && !chain.evidence) return ''
+  const hearings = (chain.reviews ?? []).filter(r => r.stage === chain.currentStage)
+  const notes = [chain.lastReview ?? '原折改由现任衙门复奏。']
+  if (chain.evidence && audited) notes.push(`${formatImperialDate(chain.evidence.turn)}所得密报随卷呈上，毋须重查。`)
+  if (hearings.length >= 2) {
+    const open = choices.filter(c => !c.requiresAudited || audited)
+    const blocks = open.map(c => orderBlockReason(state, c.actions))
+    const missing = !open.length ? '尚待核查原据。'
+      : blocks.every(Boolean) ? blocks[0] : '已有可行签条，尚候裁择。'
+    notes.push(`本回已复奏 ${hearings.length} 次，${audited ? '原证仍在' : '尚无新证'}。${missing}可另筹钱粮、留中缓议，或批「撤案不再追究」。`)
+  }
+  return notes.join('') + '\n'
+}
+
 export function inferBranchTagFromDecision(
   decisionText: string,
   explicitBranch?: string,
@@ -270,8 +323,10 @@ export function advanceEventChainAfterResolution(
       deferred.dismissed = true
       deferred.resolutionOutcome = resolution.outcomeSummary
       deferred.lastReview = undefined
+      deferred.pendingGenerated = undefined
     } else if (!resolution.obsolete) {
-      deferred.lastReview = `${formatImperialDate(state.turn)}，${sentBack ? '原议已驳回，奉旨复核' : '另有旨意，本案未断'}。仍候本回裁决。`
+      noteChainReview(deferred, state.turn, sentBack ? 'return' : 'separate')
+      retainPendingCase(deferred, memorial)
     }
     chains[idx] = deferred
     return { chain: deferred, completedNow: false }
@@ -299,8 +354,8 @@ export function advanceEventChainAfterResolution(
       turn: state.turn,
       dateLabel: formatImperialDate(state.turn),
       memorialTitle: memorial.title,
-      playerDecision: resolution.decisionLabel.slice(0, 70),
-      outcomeSummary: resolution.outcomeSummary.slice(0, 140),
+      playerDecision: resolution.decisionLabel,
+      outcomeSummary: resolution.outcomeSummary,
       branchTag,
     },
   ]
@@ -311,13 +366,15 @@ export function advanceEventChainAfterResolution(
     leadMinisterId: sender.id,
     antagonistMinisterId: antagonist?.id,
     lastReview: undefined,
+    evidence: undefined,
+    pendingGenerated: undefined,
     history: updatedHistory,
     branchTag,
     tension: clamp(chain.tension + tensionShift, 10, 100),
     currentStage: completedNow ? chain.maxStages : meta.stage + 1,
     dueTurn: completedNow ? state.turn : state.turn + 1,
     resolved: completedNow,
-    resolutionOutcome: completedNow ? resolution.outcomeSummary.slice(0, 160) : undefined,
+    resolutionOutcome: completedNow ? resolution.outcomeSummary : undefined,
   }
 
   state.activeEventChains = chains.map((c, i) => (i === idx ? nextChain : c))
@@ -331,7 +388,7 @@ export function advanceEventChainAfterResolution(
         nextChain.leadMinisterId,
         ...(nextChain.antagonistMinisterId ? [nextChain.antagonistMinisterId] : []),
       ],
-      summary: `历时 ${state.turn - (chain.openedTurn ?? updatedHistory[0].turn) + 1} 季的「${nextChain.title}」连环大案终告落幕（终局圣裁「${resolution.decisionLabel}」）。`,
+      summary: `共 ${updatedHistory.length} 回，历时 ${chainDuration(chain, state.turn)} 季的「${nextChain.title}」连环大案终告落幕（终局圣裁「${resolution.decisionLabel}」）。`,
       weight: 7,
     })
   }
@@ -365,6 +422,9 @@ export function buildChainMemorialOffline(
   const stage = chain.currentStage
   const prev = chain.history[chain.history.length - 1]
   const prevQuote = buildBranchContextQuote(chain)
+  const elapsed = chainDuration(chain, state.turn)
+  const evidence = chain.evidence?.stage === stage && chain.evidence.branch === chain.branchTag ? chain.evidence : undefined
+  const pending = chain.pendingGenerated
   const antName = antagonist?.name ?? '京中权贵'
 
   let title = ''
@@ -374,7 +434,12 @@ export function buildChainMemorialOffline(
   let distortion: Memorial['groundTruth']['distortion'] = 'honest'
   let urgency: Memorial['urgency'] = stage === 3 ? 'crisis' : stage === 2 ? 'urgent' : 'normal'
 
-  if (chain.templateId === 'liaodong_smuggling') {
+  if (pending) {
+    title = pending.title
+    content = `【${formatImperialDate(pending.turn)}原折照录】${pending.content}`
+    auditReport = pending.auditReport
+    choices = structuredClone(pending.choices)
+  } else if (chain.templateId === 'liaodong_smuggling') {
     if (stage === 1) {
       distortion = 'embezzle_request'
       title = '【连环案·一】宣大晋商暗运铁锅粮草出关资敌疏'
@@ -612,7 +677,7 @@ export function buildChainMemorialOffline(
       distortion = 'honest'
       urgency = 'crisis'
       title = '【连环案·终章】重订《大明漕运新章》与清江浦总账疏'
-      content = `${prevQuote}。历时三季的漕运风波终于水落石出！如今漕帮魁首已被迫低头，河道诸闸尽归朝廷掌控。臣等拟定《漕运新章》：裁撤沿途冗闸私税、改行“官雇水手实饷制”，唯需太仓一次拨付修堤启动银。伏乞陛下御笔定鼎！`
+      content = `${prevQuote}。历时 ${elapsed} 季的漕运风波终于水落石出！如今漕帮魁首已被迫低头，河道诸闸尽归朝廷掌控。臣等拟定《漕运新章》：裁撤沿途冗闸私税、改行“官雇水手实饷制”，唯需太仓一次拨付修堤启动银。伏乞陛下御笔定鼎！`
       auditReport = `【东厂核实】新章账目清白，若能落定，大运河漕运命脉将获长久稳固，秋赋折损亦将大减。`
       choices = [
         {
@@ -777,7 +842,7 @@ export function buildChainMemorialOffline(
       distortion = 'honest'
       urgency = 'crisis'
       title = '【连环案·终章】《苏松商税鱼鳞永例》定案与江南豪族总议疏'
-      content = `${prevQuote}。历时三季的「${chain.title}」终于迎来终局定鼎！如今苏松隐田底数与丝绸茶盐税额已尽入户部掌中：若顺势颁行《苏松商税鱼鳞永例》，废除豪绅滥受投献之弊、定额按律征商，则大明财赋重镇从此源源输血；若念及东南元气，准许涉案大户一次性巨额认捐赎免旧罪，亦可立解太仓燃眉之急并缓和东林怨气。伏乞陛下御前终裁！`
+      content = `${prevQuote}。历时 ${elapsed} 季的「${chain.title}」终于迎来终局定鼎！如今苏松隐田底数与丝绸茶盐税额已尽入户部掌中：若顺势颁行《苏松商税鱼鳞永例》，废除豪绅滥受投献之弊、定额按律征商，则大明财赋重镇从此源源输血；若念及东南元气，准许涉案大户一次性巨额认捐赎免旧罪，亦可立解太仓燃眉之急并缓和东林怨气。伏乞陛下御前终裁！`
       auditReport = `【东厂结案密折】苏松各府鱼鳞清册均已核验无讹。颁行永例利在千秋且阻力已大减；大户认捐则来银迅猛、立安东林，唯须防日后豪绅故态复萌。`
       choices = [
         {
@@ -955,7 +1020,7 @@ export function buildChainMemorialOffline(
       distortion = 'honest'
       urgency = 'crisis'
       title = '【连环案·终章】京师囤粮大案总清算：立常平官仓或籍没充军疏'
-      content = `${prevQuote}。历时三季的「${chain.title}」终于真相大白，东市囤粮巨贾与幕后勾结网已尽入法网！眼下摆在御前有两条终局大策：其一，由朝廷接管涉案粮廒设立「京师常平官仓」，丰年收储、荒年平粜，永绝奸商操盘神京粮价之患；其二，将黑心粮商与涉案勋贵私仓全数籍没折银充作边关与京营军粮，一解九边燃眉急饷。伏乞陛下御笔终断！`
+      content = `${prevQuote}。历时 ${elapsed} 季的「${chain.title}」终于真相大白，东市囤粮巨贾与幕后勾结网已尽入法网！眼下摆在御前有两条终局大策：其一，由朝廷接管涉案粮廒设立「京师常平官仓」，丰年收储、荒年平粜，永绝奸商操盘神京粮价之患；其二，将黑心粮商与涉案勋贵私仓全数籍没折银充作边关与京营军粮，一解九边燃眉急饷。伏乞陛下御笔终断！`
       auditReport = `【东厂终呈】涉案私仓存米与现银皆已清点造册。立「京师常平官仓」可固京畿根本、大得天下民心；全数籍没充军则最解财政军饷渴急。`
       choices = [
         {
@@ -996,7 +1061,10 @@ export function buildChainMemorialOffline(
     if (stage === 1) {
       distortion = 'partisan_slander'
       title = '【连环案·一】王恭厂试铸红夷巨炮炸膛、守旧攻讦洋器酿祸疏'
-      content = `臣${sender.name}惊惶急奏：昨日王恭厂新式红夷巨炮试放之际骤然炸膛，伤及匠役十余人！消息方传出，守旧科道言官与工部监工即刻联名上疏，痛斥西洋火器“耗银十万而自伤国人，纯系奇技淫巧”，力请裁撤炮局、罢遣西洋教官！然火器局匠师却泣血喊冤，称炮膛铁质诡异绝非图式之过。请陛下速断：系力挺火器局彻查炸膛真相，抑或暂减炉灶以平物议？`
+      const incident = elapsed > 1
+        ? `${formatImperialDate(state.turn - elapsed + 1)}所报王恭厂炸膛旧案，伤及匠役十余人，祸因至今未定。`
+        : '昨日王恭厂新式红夷巨炮试放之际骤然炸膛，伤及匠役十余人！'
+      content = `臣${sender.name}谨奏：${incident}守旧科道言官与工部监工联名上疏，痛斥西洋火器“耗银十万而自伤国人，纯系奇技淫巧”，力请裁撤炮局、罢遣西洋教官！然火器局匠师却泣血喊冤，称炮膛铁质诡异绝非图式之过。请陛下速断：系力挺火器局彻查炸膛真相，抑或暂减炉灶以平物议？`
       auditReport = `【东厂暗验密报】王恭厂炸膛绝非西洋图式失准！东厂密查炉渣与采买簿册发现，工部采买监工勾结${antName}门下内官，克扣精铁预算、暗中掺入劣质脆铁与潮湿黑药以中饱私囊，事发后反倒栽赃洋炮匠师！`
       const auditExtra: WhitelistedAction[] =
         antagonist?.status === 'active'
@@ -1120,7 +1188,7 @@ export function buildChainMemorialOffline(
       distortion = 'honest'
       urgency = 'crisis'
       title = '【连环案·终章】王恭厂新炮落成：建神机红夷新炮局或收赃归库疏'
-      content = `${prevQuote}。历经三季暗战，王恭厂炸膛与泄密积弊终告肃清！今日校场试放新式千斤红夷巨炮，十里之外贯石穿甲、声震京畿，满朝守旧无不色变！眼下御前亟待定案：若将抄没铁料银尽数投入，正式扩建落成「神机红夷新炮局」并配发关宁与京营，则大明火器威震九边；若将查获工部贪墨巨额铁料银悉数收缴归库，则可立解太仓燃眉之急。伏乞陛下御笔定鼎！`
+      content = `${prevQuote}。历经 ${elapsed} 季暗战，王恭厂炸膛与泄密积弊终告肃清！今日校场试放新式千斤红夷巨炮，十里之外贯石穿甲、声震京畿，满朝守旧无不色变！眼下御前亟待定案：若将抄没铁料银尽数投入，正式扩建落成「神机红夷新炮局」并配发关宁与京营，则大明火器威震九边；若将查获工部贪墨巨额铁料银悉数收缴归库，则可立解太仓燃眉之急。伏乞陛下御笔定鼎！`
       auditReport = `【东厂终结密折】新炮试射弹道精准、绝无虚报。落成「神机红夷新炮局」可大幅推进西学火器变法并强军固边；收缴贪墨铁银归库则稳赚巨款，各有千秋。`
       choices = [
         {
@@ -1159,15 +1227,20 @@ export function buildChainMemorialOffline(
   } else if (chain.templateId === 'shaanxi_mutiny_network') {
     if (stage === 1) {
       distortion = 'underreport_disaster'
-      title = '【连环案·一】裁驿后陕晋密信频失、秦军进剿屡中闯营埋伏疏'
-      content = `臣${sender.name}焦灼急报：自朝廷裁撤陕晋驿站、缩减驿饷以省国用以来，关中至山西沿途八百里军报屡屡中途截失！近月秦军三度奇袭闯营老巢，皆未至伏击地便反遭贼兵张网以待，阵亡将士数百人！军中盛传昔日遭裁撤流离之驿卒旧部熟稔山川暗号，已暗投流寇充当耳目内应。臣伏乞陛下明断：系严查沿途驿站推行连坐清肃，抑或速复要道官驿、收编失业驿卒与饥民？`
-      auditReport = `【东厂密探急呈】裁驿省银未及三万，却逼反陕北米脂、绥德一带数百精干驿卒！更有人暗借官驿火牌替闯营传递秦军移防路线，且${antName}一系言官在朝堂掣肘主剿将领。若借那批暗桩反向递出“秦军粮草过谷”之假军令，可一举反诱闯营精锐前锋入瓮！`
+      const cut = shaanxiPostsCut(state)
+      const prior = cut ? '前奉旨裁驿，陕晋要道缺了人手。'
+        : state.flags.shaanxi_saved_early || state.flags.shaanxi_posts_preserved
+          ? '前蒙陛下保全陕驿，沿途驿卒尚在当差。' : '陕晋沿途驿站仍在递送军报。'
+      title = cut ? '【连环案·一】裁驿后陕晋密信频失、秦军进剿屡中闯营埋伏疏'
+        : '【连环案·一】陕晋驿道军报截失，请查火牌冒领疏'
+      content = `臣${sender.name}焦灼急报：${prior}关中至山西的军报却屡在途中截失，秦军数度扑空，反遭伏击！${cut ? '或有失业驿卒暗投流寇充当耳目。' : '核对交接簿，数封密信竟有两人先后持同号火牌来领。'}臣请旨：系严查沿途驿站推行连坐，抑或${cut ? '复设要道官驿，收编失业驿卒' : '勘合火牌，接济驿卒与饥民'}？`
+      auditReport = `【东厂密探急呈】${cut ? '陕北米脂、绥德一带数百驿卒失业，已有旧卒暗通闯营。' : '查有闯营细作私刻火牌，趁交班截取军报。'}有人借官驿火牌替闯营传递秦军移防路线，且${antName}一系言官在朝堂掣肘主剿将领。若借暗桩递出“秦军粮草过谷”之假军令，可反诱闯营前锋入瓮！`
       choices = [
         {
           id: 'ch_post_1_harsh',
           label: '严查驿站推行连坐！凡失密驿递全站拿问、清肃军中内奸',
           stampText: '通贼泄密罪同叛逆！着沿途驿站严行连坐！',
-          description: '不耗银两且立肃军纪，但裁驿旧卒走投无路，下季恐激起关中驿卒大哗变！',
+          description: '不耗银两且立肃军纪，但受牵连的驿卒走投无路，下季恐激起关中驿卒大哗变！',
           tone: 'harsh',
           chainBranch: 'iron_fist',
           actions: [
@@ -1175,23 +1248,24 @@ export function buildChainMemorialOffline(
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'tiny' },
           ],
-          responseText: '沿途驿丞与杂役人人自危，十余名嫌疑驿卒遭斩示众，然关中荒野间数百名失业驿卒连夜聚众扬言反投闯王！',
-          chronicleText: '陕晋驿道泄密，帝令严行连坐清肃，关中流离驿卒暗涌杀机。',
+          responseText: '沿途驿丞与杂役人人自危，十余名嫌疑驿卒遭斩示众，然关中荒野间数百名驿卒连夜聚众扬言反投闯王！',
+          chronicleText: '陕晋驿道泄密，帝令严行连坐清肃，关中驿卒怨愤日深。',
         },
         {
           id: 'ch_post_1_restore',
-          label: '复设要道官驿收编饥民！拨银恤驿卒并赈济陕豫灾区',
-          stampText: '裁驿过甚反失耳目！速复陕晋要道官驿收编流民！',
+          label: cut ? '复设要道官驿收编饥民！拨银恤驿卒并赈济陕豫灾区' : '勘合火牌，拨银恤驿卒并赈济陕豫灾区',
+          stampText: cut ? '裁驿过甚反失耳目！速复陕晋要道官驿收编流民！' : '沿途验牌交接，赈恤驿卒与饥民！',
           description: '耗小额太仓银缓解中原灾情、回升民心并分化流寇耳目，但需持续供饷。',
           tone: 'compromise',
           chainBranch: 'compromise',
           actions: [
+            ...(cut ? [{ type: 'SET_FLAG', flag: 'shaanxi_posts_restored', value: true } as const] : []),
             { type: 'RELIEF_DISASTER', region: 'central', tier: 'small' },
             { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'tiny' },
             { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 3 },
           ],
-          responseText: '潼关至延安十二处要道官驿重新升起大明旗号，数百名濒临绝境的旧驿卒领到口粮热泪归队！',
-          chronicleText: '帝诏复设陕晋要道官驿、收编饥民旧卒，中原民心稍安。',
+          responseText: cut ? '潼关至延安十二处要道官驿重新升起大明旗号，旧驿卒领到口粮热泪归队！' : '各站改用双簿勘合火牌，驿卒与沿途饥民领得口粮，递报渐安。',
+          chronicleText: cut ? '帝诏复设陕晋要道官驿、收编饥民旧卒，中原民心稍安。' : '帝令沿途勘合火牌，赈恤秦晋驿卒与饥民。',
         },
         {
           id: 'ch_post_1_audit',
@@ -1215,7 +1289,9 @@ export function buildChainMemorialOffline(
       const isIron = chain.branchTag === 'iron_fist'
       title = isIron
         ? '【连环案·二】关中驿卒哗变劫掠粮台、秦军欠饷告急疏'
-        : '【连环案·二】反间重创闯营哨探、乘势补饷秦军清剿中原疏'
+        : chain.branchTag === 'audit_reveal'
+          ? '【连环案·二】反间重创闯营哨探、乘势补饷秦军清剿中原疏'
+          : '【连环案·二】驿道复安，秦军请补饷安民疏'
       content = isIron
         ? `${prevQuote}。岂料严查连坐逼得走投无路的关中驿卒彻底哗变！数百名熟知官道隘口的旧驿卒纠合饥民夜袭渭南粮台，烧毁秦军过冬草料，甚至扬言引闯营精骑叩关！秦军本已粮饷吃紧、战区旱蝗未息，若再不速补秦军军饷并赈抚流民，陕豫全局恐将崩盘！伏乞圣裁！`
         : `${prevQuote}。前番稳妥处置立见奇效！闯营安插在陕晋官道的暗桩接连暴露，贼军哨探网遭秦军连根拔起，流寇自此如盲人瞎马！眼下秦军将士士气高昂，唯欠饷尚重、陕豫灾民亟待安抚；更有急报称张献忠余部在湖广观望动向，若此时乘势拨饷补强秦军并纾解中原灾情，下季便可彻底锁定胜局！`
@@ -1238,12 +1314,12 @@ export function buildChainMemorialOffline(
             { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 3 },
           ],
           responseText: '太仓银鞘星夜驰抵潼关，秦军将士领足欠饷刀枪齐鸣，沿途饥民得粥活命纷纷弃贼归乡！',
-          chronicleText: '帝急发银饷秦军兼赈中原，关中哗变渐息、军心复振。',
+          chronicleText: isIron ? '帝急发银饷秦军兼赈中原，关中哗变渐息、军心复振。' : '帝饷秦军兼赈中原，关中军民稍安。',
         },
         {
           id: 'ch_post_2_suppress',
-          label: '严催秦军带饥出击！火速镇压哗变驿卒并强攻闯营外围',
-          stampText: '刻不容缓！着秦军立行痛剿哗变与贼哨！',
+          label: isIron ? '严催秦军带饥出击！火速镇压哗变驿卒并强攻闯营外围' : '严催秦军带饥出击，强攻闯营外围',
+          stampText: isIron ? '刻不容缓！着秦军立行痛剿哗变与贼哨！' : '着秦军出击，痛剿贼哨！',
           description: '省下银两即刻弹压贼势，但若秦军战力或军饷不足易遭反扑且损民心！',
           tone: 'harsh',
           chainBranch: 'iron_fist',
@@ -1252,8 +1328,8 @@ export function buildChainMemorialOffline(
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'small' },
             { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' },
           ],
-          responseText: '秦军奉严旨冒雪出击，虽强行驱散渭南哗变人众，然疲师苦战怨声渐起。',
-          chronicleText: '帝严催秦军出击镇压关中驿变，官军苦战。',
+          responseText: isIron ? '秦军奉严旨出击，虽强行驱散渭南哗变人众，然疲师苦战怨声渐起。' : '秦军奉命强攻闯营外围，疲师苦战怨声渐起。',
+          chronicleText: isIron ? '帝严催秦军出击镇压关中驿变，官军苦战。' : '帝严催秦军攻闯营，官军苦战。',
         },
         {
           id: 'ch_post_2_audit',
@@ -1276,13 +1352,13 @@ export function buildChainMemorialOffline(
     } else {
       distortion = 'honest'
       urgency = 'crisis'
-      title = '【连环案·终章】陕晋军邮平贼总定案：重兴快驿屯田或奇袭闯营粮道疏'
-      content = `${prevQuote}。历经三季激战与暗战，秦晋驿道内应之患终告廓清！眼下中原战局迎来难得战略良机：陛下既可趁势重建「秦晋军邮快驿与招抚屯田」，以官驿通军情、以屯田安流民，从根子上釜底抽薪瓦解闯营兵源；亦可借掌握的秘道情报，敕令秦军主力合围奇袭闯营粮道老巢，一战打出大明中兴军威！伏乞陛下御前定鼎！`
-      auditReport = `【东厂终结密报】秦晋各要冲暗桩已肃清完毕。重建军邮快驿与屯田稳扎稳打，大削贼势兼收中原民心；奇袭粮道则凌厉刚猛，可借势猛推战线并大振圣威。`
+      title = '【连环案·终章】陕晋军邮平贼总定案：整饬快驿屯田或奇袭闯营粮道疏'
+      content = `${prevQuote}。历经 ${elapsed} 季激战与暗战，秦晋驿道内应之患终告廓清！眼下中原战局迎来难得战略良机：陛下既可趁势整饬「秦晋军邮快驿与招抚屯田」，以官驿通军情、以屯田安流民，从根子上釜底抽薪瓦解闯营兵源；亦可借掌握的秘道情报，敕令秦军主力合围奇袭闯营粮道老巢，一战打出大明中兴军威！伏乞陛下御前定鼎！`
+      auditReport = `【东厂终结密报】秦晋各要冲暗桩已肃清完毕。整饬军邮快驿与屯田稳扎稳打，大削贼势兼收中原民心；奇袭粮道则凌厉刚猛，可借势猛推战线并大振圣威。`
       choices = [
         {
           id: 'ch_post_3_relay',
-          label: '重建「秦晋军邮快驿与招抚屯田」！釜底抽薪稳控中原、大安民心',
+          label: '整饬「秦晋军邮快驿与招抚屯田」！釜底抽薪稳控中原、大安民心',
           stampText: '准兴秦晋快驿屯田，安民即所以靖贼！',
           description: '完美收官！大幅削弱流寇声势、推进中原稳控与赈灾，并大幅回升天下民心！',
           tone: 'rational',
@@ -1294,7 +1370,7 @@ export function buildChainMemorialOffline(
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
           ],
           responseText: '陕晋官道快马复驰，屯田荒地重见青苗，流寇裹挟之饥民成群脱营归农，闯营势头骤衰！',
-          chronicleText: '秦晋驿变连环案终结，帝重兴军邮快驿与招抚屯田，中原大定、民心回升。',
+          chronicleText: '秦晋驿变连环案终结，帝整饬军邮快驿与招抚屯田，中原大定、民心回升。',
         },
         {
           id: 'ch_post_3_raid',
@@ -1422,7 +1498,7 @@ export function buildChainMemorialOffline(
       distortion = 'honest'
       urgency = 'crisis'
       title = `【连环案·终章】${chain.title}：尘埃落定总奏疏`
-      content = `${prevQuote}。历经三季博弈，「${chain.title}」终于迎来终局收官！如今大势已明：陛下既可借势立下永久新规、将此役战果化为大明长远红利，亦可顺势追赃充库以解燃眉边饷。请陛下御笔落印，为这桩连环大案画下句点！`
+      content = `${prevQuote}。历经 ${elapsed} 季博弈，「${chain.title}」终于迎来终局收官！如今大势已明：陛下既可借势立下永久新规、将此役战果化为大明长远红利，亦可顺势追赃充库以解燃眉边饷。请陛下御笔落印，为这桩连环大案画下句点！`
       auditReport = `【东厂结案密折】涉案余党均已肃清，此刻定鼎章程恰逢其时，绝无虚妄。`
       choices = [
         {
@@ -1441,8 +1517,8 @@ export function buildChainMemorialOffline(
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
           ],
-          responseText: '三季连环大案完美收官！朝野上下无不叹服天子深谋远虑、终成大功！',
-          chronicleText: `历时三季，「${chain.title}」圆满定鼎，载入大明典章。`,
+          responseText: `历时 ${elapsed} 季，连环大案完美收官！朝野上下无不叹服天子深谋远虑、终成大功！`,
+          chronicleText: `历时 ${elapsed} 季，「${chain.title}」圆满定鼎，载入大明典章。`,
         },
         {
           id: `ch_gen_${chain.templateId}_3_treasury`,
@@ -1484,10 +1560,10 @@ export function buildChainMemorialOffline(
     category: chain.category,
     urgency,
     isHistorical: false,
-    isAiGenerated: false,
-    content: (chain.lastReview ? chain.lastReview + '\n' : '') +
+    isAiGenerated: !!pending,
+    content: reviewNote(state, chain, choices, !!evidence) +
       (sender.id === 'court_registry' ? content.replace('臣通政司', '通政司汇呈，') : content),
-    groundTruth: {
+    groundTruth: pending ? { ...pending.groundTruth, involvedMinisterId: servingMinister(state, pending.groundTruth.involvedMinisterId)?.id } : {
       distortion,
       summary: `事件链「${chain.title}」第 ${stage}/${chain.maxStages} 回（当前分支：${chain.branchTag}，张力 ${chain.tension}）。`,
       region: chain.region,
@@ -1496,8 +1572,8 @@ export function buildChainMemorialOffline(
       severity: stage === 3 ? 'large' : 'medium',
       recommendedActionHint: '结合前情抉择与东厂密查稳妥定案，本折结果将直接决定后续分支走势。',
     },
-    audited: false,
-    auditReport,
+    audited: !!evidence,
+    auditReport: evidence?.report ?? auditReport,
     choices,
     audienceSeed:
       stage === chain.maxStages && participants.length >= 2

@@ -1,5 +1,5 @@
 import { assembleTurnMemorials } from '../data/fallbackMemorials'
-import { formatImperialDate } from './dateUtils'
+import { noteChainReview, retainPendingCase } from './eventChains'
 import { executeActions } from './actions'
 import { staleMemorialReason } from './personnel'
 import { resolveQuarter } from './turnResolver'
@@ -18,11 +18,12 @@ export function settlePlayerQuarter(game: GameState): GameState {
   const settled = resolveQuarter(working)
   for (const m of game.memorials) {
     const meta = m.chainMeta
-    if (!meta || m.resolved || staleMemorialReason(game, m)) continue
+    if (!meta) continue
     const chain = settled.activeEventChains?.find(c => c.id === meta.chainId && !c.resolved)
-    if (chain && chain.currentStage === meta.stage) {
-      chain.lastReview = `${formatImperialDate(game.turn)}原折留中，未发新令。今仍奏本回。`
-    }
+    if (!chain || chain.currentStage !== meta.stage || (meta.branchTag && meta.branchTag !== chain.branchTag)) continue
+    const stale = staleMemorialReason(game, m)
+    if (!m.resolved && !stale) noteChainReview(chain, game.turn, 'hold')
+    if (m.audited || !stale) retainPendingCase(chain, m)
   }
   return settled
 }

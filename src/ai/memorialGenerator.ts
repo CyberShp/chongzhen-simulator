@@ -1,7 +1,9 @@
 import { buildFallbackMemorialFromSeed } from '../data/fallbackMemorials'
+import { earlierOrders } from '../engine/petitionContinuity'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import {
   buildChainMemorialOffline,
+  chainDuration,
   createAIEmergentChain,
   getDueEventChains,
 } from '../engine/eventChains'
@@ -80,7 +82,7 @@ function getTroubledReforms(state: GameState): ReformState[] {
 }
 
 function buildContinuityHotspotsSection(state: GameState, focusReform?: ReformState): string {
-  const lines: string[] = []
+  const lines: string[] = [`【已行旧旨】${earlierOrders(state)}`]
 
   // 1. Five Reforms status & high-resistance friction
   const troubled = getTroubledReforms(state)
@@ -174,7 +176,7 @@ function buildContinuityHotspotsSection(state: GameState, focusReform?: ReformSt
     .join('\n')
   const recentRescripts = state.customRescriptHistory
     .slice(0, 2)
-    .map((r) => `- ${r.dateLabel} 御批《${r.memorialTitle}》：「${r.rescript}」`)
+    .map((r) => `- ${r.dateLabel} 御批《${r.memorialTitle}》：「${r.rescript}」${r.receipt ? `；当时实办 ${r.receipt}` : ''}`)
     .join('\n')
 
   if (recentChronicles || recentRescripts) {
@@ -234,7 +236,7 @@ export async function generateAIChainFollowUpMemorial(
   chain: MemorialEventChain,
   salt = 1,
 ): Promise<Memorial> {
-  if (chain.lastReview || !isAIConfigured(config) || !config.layers.memorials) {
+  if (chain.lastReview || chain.evidence || chain.pendingGenerated || !isAIConfigured(config) || !config.layers.memorials) {
     return buildChainMemorialOffline(state, chain)
   }
 
@@ -302,6 +304,7 @@ ${ACTION_CATALOG_PROMPT}
 }`
 
   const userPrompt = `【事件链档案】：《${chain.title}》（当前第 ${chain.currentStage}/${chain.maxStages} 回，当前分支：${chain.branchTag}，事件张力：${chain.tension}/100）
+【实际历时】至下季共 ${chainDuration(chain, state.turn + 1)} 季，退回复核 ${chain.reviews?.filter(r => r.kind === 'return').length ?? 0} 次。不得按回次推算季数。
 ${chain.nextStagePrompt ? `【上回预埋悬念】：${chain.nextStagePrompt}` : ''}
 
 【前情抉择脉络（务必直接承接！）】：
@@ -481,7 +484,7 @@ export async function generateAIDynamicMemorial(
    - 当某个严苛/阴险/戏剧化选项会引发君臣失信、替罪顶缸或强推变法宿怨时，可附带 1 条 RECORD_GRUDGE（weight 5–9）！
 ${
   canSuggestEmergentChain
-    ? '5. **可选事件链钩子 (chainHook)**：若本折牵扯极佳的跨季悬念（如走私黑幕、贪腐窝案、变法串联），可附带 `chainHook: { title, nextStagePrompt }`，引擎将自动把它升级为三季连载的动态事件链！'
+    ? '5. **可选事件链钩子 (chainHook)**：若本折牵扯极佳的跨季悬念（如走私黑幕、贪腐窝案、变法串联），可附带 `chainHook: { title, nextStagePrompt }`，引擎将自动把它升级为三回连载的动态事件链！'
     : ''
 }
 

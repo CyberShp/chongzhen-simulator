@@ -28,10 +28,10 @@ export function wantsApproval(text: string): boolean {
 }
 
 const penalties = [
-  ['execute', /凌迟|处死|正法|赐死|斩|杀/],
+  ['execute', /凌迟|处决|处死|正法|赐死|斩|杀/],
   ['confiscate', /抄家|籍没|抄没/],
   ['imprison', /拿问|下狱|押入诏狱/],
-  ['dismiss', /罢官|革职|免职|滚回家/],
+  ['dismiss', /罢免|罢官|革职|免职|滚回家/],
 ] as const
 
 // Apply the same interpretation to both the desk and the live audience.
@@ -43,7 +43,17 @@ export function ambiguousDiscipline(text: string, targets: number) {
   return targets !== 1 || /若|倘|一旦|如有|查实后|再议|是否|暂缓|缓刑|斩获|斩敌|杀敌|滥杀|杀良|[？?]/.test(text)
 }
 
+// A paid investigation cannot be hidden in an order sealing the privy purse.
+// Split it from any instruction to spend or move the money.
+export function auditConflict(text: string): boolean {
+  return requestsAudit(text) && (
+    (/内帑|私银|私房/.test(text) && /封存|封库|封缄|勿动|不动|严禁|禁止|勿|毋|不得|禁动|不许|莫动|不准|不可|不拨|停拨|暂缓/.test(text)) ||
+    /(?:再|另|并|随后|然后|后)(?:动用|拨|发|给|补|调|取|支|赈)|(?:拨|发|调|动用)(?:朕之?)?(?:内帑|私银|私房)(?!去向)/.test(text)
+  )
+}
+
 export function isAuditOnly(text: string): boolean {
+  if (auditConflict(text)) return false
   if (requestsDeferral(text) || conflictingOrders(text) || /若|倘/.test(text)) return false
   const clauses = affirmativeClauses(text).split('，')
   return clauses.some(requestsAudit) && clauses.every((clause) =>

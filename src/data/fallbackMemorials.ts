@@ -1,4 +1,5 @@
 import { canServe, staleMemorialReason } from '../engine/personnel'
+import { contradictsEarlierOrders } from '../engine/petitionContinuity'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import {
   buildChainMemorialOffline,
@@ -403,7 +404,7 @@ export function buildFallbackMemorialFromSeed(
       )
     } else {
       title = '陈太仓存银、请议筹饷疏'
-      content = `太仓现存银 ${state.fiscal.taicang} 万两。为备诸边军饷，请议劝捐${state.fiscal.sanxiangLevel < 3 ? '、加派' : ''}或以内帑补助。`
+      content = `具奏时太仓存银 ${state.fiscal.taicang} 万两。为备诸边军饷，请议劝捐${state.fiscal.sanxiangLevel < 3 ? '、加派' : ''}或以内帑补助。`
       auditReport = `【户部实账】${groundTruth.summary}贪腐漏银率为 ${Math.round(state.fiscal.corruptionRate * 100)}%。`
       choices.push(
         {
@@ -502,6 +503,7 @@ function pickNextSideMemorial(
     if (!def.condition(state)) continue
 
     const built = def.build(state)
+    if ((built.senderId === 'zheng_zhilong' || built.senderId === 'zhou_kui') && usedSenders.has(built.senderId)) continue
     if (!canServe(state.ministers[built.senderId], state.turn)) continue
     const target = built.groundTruth.involvedMinisterId
     if (built.groundTruth.distortion === 'partisan_slander' && target) {
@@ -566,6 +568,12 @@ export function assembleTurnMemorials(state: GameState): {
   let consumedPregeneratedCount = 0
   const targetCount = memorials.length > 0 ? 2 : 3
   const due = getDueEventChains(state, state.turn)
+  // A petition held for review must keep its exhibits even if new AI drafts fill the queue.
+  const pending = due.find(c => c.evidence || c.pendingGenerated || c.lastReview)
+  if (pending) {
+    memorials.push(buildChainMemorialOffline(state, pending))
+    coveredChainIds.add(pending.id)
+  }
   for (const pre of state.pregeneratedMemorials) {
     // The store removes a prefix. Discard invalid and duplicate entries even after the desk fills.
     const meta = pre.chainMeta
@@ -576,13 +584,13 @@ export function assembleTurnMemorials(state: GameState): {
       ? pre.groundTruth.distortion === 'partisan_slander'
       : target && !servingMinister(state, target)
     const staleChain = meta && (
-      !chain || chain.lastReview || coveredChainIds.has(meta.chainId) ||
+      !chain || chain.lastReview || chain.evidence || chain.pendingGenerated || coveredChainIds.has(meta.chainId) ||
       chain.currentStage !== meta.stage || chain.maxStages !== meta.maxStages ||
       (meta.branchTag && meta.branchTag !== chain.branchTag) ||
       chain.leadMinisterId !== pre.senderId ||
       (target && target !== pre.senderId && target !== chain.antagonistMinisterId)
     )
-    if (!signer || invalidTarget || staleChain || pre.resolved || memorials.some(m => m.id === pre.id)) {
+    if (!signer || invalidTarget || staleChain || pre.resolved || contradictsEarlierOrders(state, pre) || memorials.some(m => m.id === pre.id)) {
       consumedPregeneratedCount++
       continue
     }

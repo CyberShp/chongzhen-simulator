@@ -1,4 +1,5 @@
 import { formatImperialDate } from '../engine/dateUtils'
+import { zhouEstateBalance } from '../engine/storyFunds'
 import type { GameState, Memorial } from '../engine/types'
 
 export interface HistoricalEventDef {
@@ -67,7 +68,7 @@ function weiVerdict(s: GameState, report: Memorial): Memorial {
     report.groundTruth.summary = '赃银已收，今日只议魏忠贤本罪与余党处置。'
     report.choices = report.choices.filter(c => c.id !== 'wei_execute_taicang')
     Object.assign(report.choices[0], {
-      label: '依律正法魏忠贤，余党另案查办', stampText: '逆产已入内帑，毋庸复抄',
+      label: '依律正法魏忠贤，余党另案查办', stampText: '依律处决在押的魏忠贤，逆产已入内帑，毋庸复抄',
       description: '只办首恶，暂缓追究余党。', responseText: '魏忠贤伏诛，旧日抄没账册封存。',
       chronicleText: '帝正魏忠贤之罪，不再追赃。',
     })
@@ -386,7 +387,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         {
           id: 'wei_execute_taicang',
           label: '正法魏忠贤，抄家实银全拨太仓解边饷',
-          stampText: '着拿问正法，家产悉充太仓边饷',
+          stampText: '着将魏忠贤拿问正法，家产悉充太仓边饷',
           description: '大快天下人心，重振威望，补足太仓，整顿内阁与司礼监。',
           tone: 'rational',
           actions: [
@@ -406,7 +407,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         {
           id: 'wei_execute_neitang',
           label: '正法魏忠贤，抄家银两悉入内帑留作私蓄',
-          stampText: '逆产尽归内帑，另议定逆案',
+          stampText: '处决魏忠贤，逆产尽归内帑，另议定逆案',
           description: '充实皇帝私库以备不时之需，略留温体仁等制衡东林，但清流略有微词。',
           tone: 'compromise',
           actions: [
@@ -422,8 +423,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
         {
           id: 'wei_purge_all',
-          label: '大兴《钦定逆案》，凡沾阉党者一律抄家下狱',
-          stampText: '逆党余孽，务须除恶务尽！',
+          label: '处决魏忠贤，大兴《钦定逆案》，株连抄没阉党',
+          stampText: '处决魏忠贤，追究逆党余孽！',
           description: '彻底清除阉党、狂捞一笔抄家银，但东林一家独大且寒心值暴涨。',
           tone: 'harsh',
           actions: [
@@ -821,6 +822,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           tone: 'audit_reveal',
           requiresAudited: true,
           actions: [
+            { type: 'SET_FLAG', flag: 'shaanxi_posts_preserved', value: true },
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
             { type: 'RELIEF_DISASTER', region: 'central', tier: 'large' },
             { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'large' },
@@ -1184,7 +1186,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         '臣孙承宗顿首：皇太极主力虽暂退关外，犹留贝勒阿敏率八旗劲旅死守永平、遵化、迁安、滦州京东四城，如尖刀抵在紫禁城咽喉！臣已驰书稳住祖大寿与关宁诸将，今阿敏孤军深入、补给拉长，正宜趁春融发兵合围，一举收复四城！唯需太仓先拨三十万两行粮火药，且须严禁朝中监军指手画脚。伏乞圣断！',
       groundTruth: {
         distortion: 'honest',
-        summary: '绝佳反攻战机！贝勒阿敏在永平屠城泄愤已失民心，且孤军畏战。只要放权老帅孙承宗并足额拨付火器行粮，明军必能一战连复四城，重铸己巳之变后崩塌的帝国信心！',
+        summary: '绝佳反攻战机！贝勒阿敏在永平屠城泄愤已失民心，且孤军畏战。须先核实辽东兵力与欠饷，足额拨付行粮火药，方有望一战连复四城，重铸己巳之变后崩塌的帝国信心！',
         involvedMinisterId: 'sun_chengzong',
         region: 'liaodong',
         army: 'guanning',
@@ -1193,29 +1195,29 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       },
       audited: false,
       auditReport:
-        '【东厂京东密报】守城清将阿敏每日饮酒虐民、与麾下汉军将领离心离德！关宁军中红夷大炮已运抵滦州城外，只差户部这笔行粮与一道“不得掣肘”的死命令，十日内四城必克！',
+        '【东厂京东密报】守城清将阿敏每日饮酒虐民、与麾下汉军将领离心离德！关宁军中红夷大炮已运抵滦州城外，须再核营中兵力与欠饷，待户部三十万两行粮火药到齐，方可进兵！',
       choices: [
         {
           id: 'sun_four_full_push',
           label: '全力支持！拨付行粮火药，赐老帅便宜行事之权连复四城',
-          stampText: '京东四城乃肘腋之患！着速拨粮饷，一应军务尽付孙卿专断！',
-          description: '耗费一笔军饷，但大胜收复四城、重挫后金并大幅提振军民士气与威望！',
+          stampText: '京东四城乃肘腋之患！着速拨三十万两行粮火药，一应军务尽付孙卿专断！',
+          description: '拨足行粮火药，交孙承宗督军进击，收复四城可振作军民士气。',
           tone: 'rational',
           actions: [
-            { type: 'FUND_ARMY', army: 'guanning', tier: 'small' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'four_cities' },
             { type: 'MILITARY_OPERATION', target: 'qing', stance: 'attack', tier: 'medium' },
             { type: 'DISCIPLINE_MINISTER', ministerId: 'sun_chengzong', measure: 'praise' },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 7 },
             { type: 'SET_FLAG', flag: 'four_cities_recovered', value: true },
           ],
-          responseText: '红夷大炮轰塌滦州城垛，阿敏吓破胆连夜屠城弃永平北逃！孙承宗与祖大寿三日连复四城，京师百姓焚香欢呼！',
+          responseText: '三十万两行粮火药运抵军前，辽东诸营合围，红夷大炮轰塌滦州城垛，阿敏吓破胆连夜屠城弃永平北逃！孙承宗与祖大寿三日连复四城，京师百姓焚香欢呼！',
           chronicleText: '崇祯三年春，老帅孙承宗督祖大寿等连复永平、遵化、迁安、滦州四城，京师解严。',
         },
         {
           id: 'sun_four_cautious',
-          label: '太仓拮据，仅令围而不攻、待敌粮尽自退以省军费',
-          stampText: '库藏奇绌，着稳扎围困、勿轻损锐卒',
+          label: '暂缓拨款，围而不攻，待敌粮尽自退',
+          stampText: '着稳扎围困、勿轻损锐卒',
           description: '省下银两，但战机拖延、京东百姓惨遭屠戮，后金从容满载而归。',
           tone: 'compromise',
           actions: [
@@ -1229,11 +1231,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         {
           id: 'sun_four_audit_ambush',
           label: '【密查解锁】密令祖大寿轻骑抄截冷口归路，重创阿敏夺回被掠银口！',
-          stampText: '阿敏内乱欲遁！着孙卿正面炮轰、祖大寿伏兵冷口截杀！',
-          description: '不仅收复四城，更截获八旗掠夺的巨额金银充实太仓，令皇太极大震！',
+          stampText: '阿敏内乱欲遁！拨三十万两行粮火药，着孙卿正面炮轰、祖大寿伏兵冷口截杀！',
+          description: '先拨足行粮火药。战后若有缴获，再另行解交太仓。',
           tone: 'audit_reveal',
           requiresAudited: true,
           actions: [
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'four_cities' },
             { type: 'MILITARY_OPERATION', target: 'qing', stance: 'attack', tier: 'large' },
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
             { type: 'DISCIPLINE_MINISTER', ministerId: 'sun_chengzong', measure: 'praise' },
@@ -1241,7 +1244,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: -1, tier: 'small' },
             { type: 'SET_FLAG', flag: 'four_cities_recovered', value: true },
           ],
-          responseText: '阿敏仓皇北遁撞进冷口伏击圈，丢下满车辎重与万余被掠百姓狼狈逃回沈阳，皇太极怒将阿敏圈禁终身！',
+          responseText: '三十万两行粮火药先期抵营，孙承宗督师炮击，连复四城。阿敏仓皇北遁撞进冷口伏击圈，丢下满车辎重与万余被掠百姓狼狈逃回沈阳，皇太极怒将阿敏圈禁终身！',
           chronicleText: '帝凭密报敕孙承宗、祖大寿夹击冷口，大破阿敏尽复四城，夺还资畜无算。',
         },
         {
@@ -3798,12 +3801,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           description: '从太仓拨款设坊施药。银不足可先救急，隔离与施药规模随实拨缩减。',
           tone: 'rational',
           actions: [
-            { type: 'RELIEF_DISASTER', region: 'jingji', tier: 'large' },
+            { type: 'RELIEF_DISASTER', region: 'jingji', tier: 'large', purpose: 'quarantine' },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
             { type: 'EMPEROR_TRAIT', trait: 'health', delta: 4 },
           ],
-          responseText: '顺天府按实领银数设坊，先在九门外隔离病患，分发汤药。余款不足处，另候户部接济。',
+          responseText: '顺天府按实领银数设坊，在九门外隔离病患，清鼠施药。',
           chronicleText: '京师大疫，帝发银设坊，隔离清鼠施药。',
         },
         {
@@ -3847,10 +3850,11 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_zhou_kui_stingy',
     minTurn: 64,
     maxTurn: 65,
+    condition: s => !s.flags.confiscated_zhou_kui && !s.ministers.zhou_kui?.confiscated,
     build: (s) => ({
       id: `hist_zhou_kui_${s.turn}`,
       turn: s.turn,
-      title: '京师鼠疫横行、太仓无银，劝谕国丈周奎与勋贵捐输助饷疏',
+      title: '京师鼠疫横行，劝谕国丈周奎与勋贵捐输助饷疏',
       senderId: 'zhou_kui',
       senderName: '周奎（嘉定伯/国丈）',
       senderTitle: '外戚勋贵',
@@ -3863,49 +3867,50 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         '老臣周奎泣血叩奏：闻陛下命外戚勋贵捐银助饷，老臣恨不得砸锅卖铁以报皇恩！奈何老臣家徒四壁、每日粗茶淡饭，连屋瓦漏雨都无钱修葺，实实榨不出半文余银……经周皇后私下反复规劝，老臣东拼西凑、变卖老妻钗环，勉强凑出白银一万两（注：其中三千两还系周皇后暗中贴补！），聊表寸心，伏乞皇婿体恤老臣清苦！',
       groundTruth: {
         distortion: 'embezzle_request',
-        summary: '明末第一冷幽默名场面！周奎府中地窖实藏现银五十二万两、缎匹珠宝无数，他竟敢私吞皇后贴补的银子来跟女婿装穷哭死！历史上京城破后李自成一顿夹棍直接从他家抄出百万巨款。',
+        summary: `周府原有窖银五十二万两，现存 ${zhouEstateBalance(s)} 万两。周奎还截下了皇后贴补的银两。`,
         involvedMinisterId: 'zhou_kui',
         severity: 'large',
-        recommendedActionHint: '别再顾念老丈人情面了！与其留给李自成夹棍拷饷，不如朕先帮他“保管”！',
+        recommendedActionHint: '按现存窖银追缴，交户部充饷。其余勋贵须凭收据另计。',
       },
       audited: false,
       auditReport:
-        '【王承恩气得直哆嗦的密报】皇爷！奴婢暗查周国丈府，他后院地窖堆着整整五十二万两雪花银，昨晚还在数银子呢！皇后娘娘悄悄给他的五千两助捐银，他竟扣下两千两私吞了！',
+        '【王承恩密报】周府窖银原有五十二万两。' +
+        (s.flags.zhou_kui_raid ? '前次奉旨起走三十万两，尚余二十二万两。' : '经查现银俱在。') +
+        '皇后娘娘悄悄给他的五千两助捐银，他竟扣下两千两私吞了！',
       choices: [
         {
           id: 'zhou_confiscate',
-          label: '气笑当场！派锦衣卫直接抄查嘉定伯府并逼勋贵百官吐银！',
+          label: '派锦衣卫抄查嘉定伯府，周奎下诏狱，所获窖银交库充饷！',
           stampText: '与其留与闯贼拷饷，不如先借朕保社稷！着锦衣卫入府核验！',
-          description: '抄出巨额雪花银立救京师燃眉之急，但外戚勋贵恨之入骨。',
+          description: '按周府实存窖银交库，外戚勋贵恨之入骨。',
           tone: 'harsh',
           actions: [
-            { type: 'DISCIPLINE_MINISTER', ministerId: 'zhou_kui', measure: 'confiscate' },
-            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'large' },
+            { type: 'DISCIPLINE_MINISTER', ministerId: 'zhou_kui', measure: 'confiscate', purpose: 'zhou_estate' },
             { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: -1, tier: 'large' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 5 },
             {
               type: 'RECORD_GRUDGE',
               kind: 'factional_purge',
               involvedIds: ['zhou_kui', 'zhu_chunchen', 'nobles'],
-              summary: '崇祯十六年国丈周奎哭穷藏银五十三万遭锦衣卫抄窖，外戚勋贵自此人人自危。',
+              summary: `国丈周奎哭穷，锦衣卫抄窖追银 ${zhouEstateBalance(s)} 万两，外戚勋贵自此人人自危。`,
               weight: 8,
             },
           ],
-          responseText: '锦衣卫撬开周府地窖，五十余万两白银晃瞎了满朝文武的眼！勋贵们顿时腿软，连夜排着队往太仓送银子，竟奇迹般凑出京师守城军饷！',
-          chronicleText: '嘉定伯周奎伪称贫寒，帝怒命锦衣卫籍其私窖，得银五十余万，勋贵股栗争捐。',
+          responseText: `锦衣卫起出周府现存窖银 ${zhouEstateBalance(s)} 万两，全数解入太仓。周奎已下诏狱，尚无勋贵跟捐。`,
+          chronicleText: `嘉定伯周奎伪称贫寒，帝命锦衣卫籍其私窖，得银 ${zhouEstateBalance(s)} 万两入太仓。`,
         },
         {
           id: 'zhou_accept_10k',
           label: '顾念皇后情面，强忍怒火收下这一万两（史实名场面）',
           stampText: '……朕知道了。退下吧。',
-          description: '保住天家体面，太仓几乎一毛没多，满朝百官看懂后纷纷跟着装穷。',
+          description: '收足一万两，保住天家体面，满朝百官纷纷跟着装穷。',
           tone: 'compromise',
           actions: [
-            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'tiny' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'zhou_one' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -5 },
             { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 6 },
           ],
-          responseText: '百官见连国丈都只捐一万两，纷纷把门口大宅挂上“此房急售”牌子哭穷。你在空荡荡的太仓前气得几乎吐血。',
+          responseText: '国丈一万两已交太仓。百官纷纷在大宅门口挂上“此房急售”的牌子哭穷，无人跟捐。',
           chronicleText: '帝劝勋戚捐助，国丈周奎哭穷仅献万金，百官效之，饷卒无所出。',
         },
       ],

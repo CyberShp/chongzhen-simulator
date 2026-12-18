@@ -66,6 +66,20 @@ export function newTalent() {
   return Object.fromEntries(talPeople.map(p => [p.id, { phase: 'idle', due: 0, signed: false }]))
 }
 
+export function leisureTip(s) {
+  if (!s.ap) {
+    const wait = s.turn === 5 ? '本卷已到末季。' : '其余差事可留待下季。'
+    return '本季余暇已尽。' + (s.night ? '今夜已加批一次。' : '可秉烛夜批一次，多办一差，龙体减十五。') + wait
+  }
+  if (s.turn !== 1) return '额外差事每件用一次余暇，裁折不扣。'
+  const waiting = ['lu', 'cao'].filter(id => s.talent[id].phase === 'idle')
+  if (!waiting.length) return '卢象升、曹变蛟的访书都已发出，入冬候复。'
+  if (waiting.length === 1) return '一封访书已发。再用一次余暇可访' + (waiting[0] === 'lu' ? '卢象升' : '曹变蛟') + '，入冬候复。'
+  if (s.ap === 1) return '余暇只剩一次，卢象升、曹变蛟先择一人发书。' +
+    (s.night ? '今夜已加批，另一人留待下季。' : '发书后可秉烛夜批再访一人，龙体减十五。')
+  return '想让二将冬天就办差，今秋先发两封访书，需两次余暇。'
+}
+
 function talSet(rec, phase, due = 0) {
   rec.phase = phase
   rec.due = due
@@ -227,6 +241,24 @@ export function talentList(s) {
       actions: options.map(({ id, label, desc, disabled }) => ({ id, label, desc, disabled })),
     }
   })
+}
+
+export function sunReviewCost(s) {
+  const p = talPeople.find(p => p.id === 'sun')
+  const rec = s.talent.sun
+  const fee = p.postCost
+  if (talGrade(rec) === 2) return '孙承宗已联核各堡，毋须再支银或另用余暇。' + sunAuthority(s)
+  const price = '孙承宗凭回执从一堡扩核至各堡，须支太仓' + fee + '万两，用余暇1次。'
+  if (rec.phase !== 'proof' || s.finished) return price + '眼下' + talDetail(s, p, rec) +
+    (s.finished ? '已封卷。' : '未凭回执，暂不能扩核。')
+  const missing = talObstacle(s, p)
+  const balance = Number((s.money.treasury - fee).toFixed(2))
+  const cost = balance < 0 ? '还差' + -balance + '万两' : '支后余' + balance + '万两'
+  const ap = missing ? 2 : 1
+  return price + '太仓现有' + Number(s.money.treasury.toFixed(2)) + '万两，' + cost + '。' +
+    (missing ? missing + '，须先会勘，合计用余暇2次。' : '') +
+    (s.ap < ap ? '余暇还差' + (ap - s.ap) + '次。' : '') +
+    '统兵权照旧。' + (s.front.commander === 'sun' ? '秋防折合兵力多一千。' : '') + sunAuthority(s)
 }
 
 export function talentAct(s, personId, actionId) {

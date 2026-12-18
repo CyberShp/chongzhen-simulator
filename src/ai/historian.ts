@@ -1,4 +1,4 @@
-import { weiRecord } from '../engine/endings'
+import { capitalCollapse, weiRecord } from '../engine/endings'
 import { formatImperialDate } from '../engine/dateUtils'
 import { getScenarioDef, scenarioDuration } from '../engine/scenarios'
 import type {
@@ -307,13 +307,13 @@ export function buildFallbackMingBiography(state: GameState): string {
   if (reforms.abortedNames.length > 0) {
     policyNotes.push(`而「${reforms.abortedNames.join('」「')}」终因掣肘中途罢止`)
   }
-  if (state.secretPeaceActive) policyNotes.push('密遣使臣与关外款议缓兵')
-  if (state.southernPrep >= 55) policyNotes.push('暗筹金陵留都以备南迁')
-
-  const policySentence =
-    policyNotes.length > 0
-      ? `临危变法，帝${policyNotes.join('，')}。`
-      : '守成维艰，五大变法无一竟功。'
+  let policySentence = policyNotes.length > 0
+    ? `临危变法，${policyNotes.join('，')}。`
+    : '守成维艰，五大变法无一竟功。'
+  if (state.secretPeaceActive) policySentence += '朝廷遣使与关外款议缓兵。'
+  // A late start comes with southern reserves. They do not prove that this
+  // emperor issued a relocation decree.
+  if (state.southernPrep >= 55) policySentence += `留都筹备已达 ${state.southernPrep}%。`
 
   const canalSentence =
     canal < 45
@@ -399,7 +399,7 @@ export async function streamMingBiography(
     state.customRescriptHistory.length > 0
       ? state.customRescriptHistory
           .slice(0, 6)
-          .map((r) => `- ${r.dateLabel} 批《${r.memorialTitle}》：「${r.rescript}」（${r.validity}）`)
+          .map((r) => `- ${r.dateLabel} 批《${r.memorialTitle}》：「${r.rescript}」（${r.validity}）${r.receipt ? `；当时实办 ${r.receipt}` : ''}`)
           .join('\n')
       : '（本局未留亲笔自由朱批）'
 
@@ -417,6 +417,7 @@ export async function streamMingBiography(
 
   const userPrompt = `【达成结局】：${state.ending?.title}（${state.ending?.subtitle}）
 【庙号谥号】：${state.ending?.templeName}
+【终局实录】${state.ending?.summary ?? ''} 须依实录及最后战线写结局，防线崩溃不得擅补京师城破、入城战。
 【本局起讫】：${formatImperialDate(getScenarioDef(state.scenarioId ?? 'tianqi_accession').startTurn)}至${formatImperialDate(state.turn)}（共推演 ${scenarioDuration(state)} 季）
 【终局国势】：
 ${summarizeStateForPrompt(state)}
@@ -444,6 +445,8 @@ ${keyChronicles}
 
 请挥毫撰写这篇独一无二的《明史 · 毅宗本纪》！`
 
+  const cause = capitalCollapse(state)?.cause
+  const checkFront = cause === 'central_rebel_collapse' || cause === 'liaodong_qing_collapse'
   try {
     const full = await streamChatCompletion(
       config,
@@ -451,9 +454,14 @@ ${keyChronicles}
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      onDelta,
+      checkFront ? () => {} : onDelta,
       { temperature: 0.82, maxTokens: 1800 },
     )
+    if (checkFront &&
+        /城破钟鸣|京师(?:城破|陷落|失守|沦陷|已?陷)|攻破京师|广宁门(?:洞开|失守)|血战德胜门|闯军入京/.test(full)) {
+      throw new Error('本纪所记入城战与终局实录不符')
+    }
+    if (checkFront) onDelta(full)
     return { text: full, usedAI: true }
   } catch {
     const fallback = buildFallbackMingBiography(state)

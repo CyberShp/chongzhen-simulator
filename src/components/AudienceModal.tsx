@@ -18,7 +18,7 @@ import {
 import { orderBlockReason } from '../engine/actions'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { AudienceBreakthroughDecree, InterjectionTone } from '../engine/types'
-import { useGameStore } from '../store/gameStore'
+import { useGameStore, type AudienceDraft } from '../store/gameStore'
 import { MinisterPortrait } from './MinisterPortrait'
 
 const BREAKTHROUGH_KIND_LABELS: Record<AudienceBreakthroughDecree['kind'], string> = {
@@ -70,12 +70,20 @@ export function AudienceModal() {
   const [speech, setSpeech] = useState('')
   const [tone, setTone] = useState<InterjectionTone>('normal')
   const [finalDecree, setFinalDecree] = useState('')
+  const [prepared, setPrepared] = useState<AudienceDraft | null>(null)
+  const prepare = useGameStore(s => s.prepareAudienceFreeform)
   const feedRef = useRef<HTMLDivElement>(null)
+  const decreeRow = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (finalDecree.trim()) decreeRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [finalDecree, prepared])
 
   useEffect(() => {
     if (!activeAudience) {
       setSpeech('')
       setFinalDecree('')
+      setPrepared(null)
       setTone('normal')
     }
   }, [activeAudience])
@@ -104,7 +112,11 @@ export function AudienceModal() {
   const targetId = activeAudience.targetMinisterId ?? null
   const targetMinister = targetId ? game.ministers[targetId] : null
   const evidence = targetId && audienceEvidence(game, activeAudience, targetId)
-  const review = previewAudienceTicket(game, activeAudience, finalDecree)
+  const draft = prepared && prepared.game === game && prepared.audience === activeAudience && prepared.text === finalDecree.trim()
+    ? prepared : undefined
+  const ticket = previewAudienceTicket(game, activeAudience, finalDecree)
+  const review = ticket ?? draft
+  const hand = typeof ticket === 'object' ? ticket : draft?.result.review
   const tension = activeAudience.courtTension ?? 42
   const stances = activeAudience.ministerStances ?? {}
   const breakthroughs = computeAudienceBreakthroughs(game, activeAudience).filter(b => !orderBlockReason(game, b.actions))
@@ -132,7 +144,11 @@ export function AudienceModal() {
   const handleFinalDecree = async () => {
     if (!finalDecree.trim() || typeof review === 'string' || activeAudience.isThinking || activeAudience.concluded) return
     const text = finalDecree.trim()
-    await concludeAudienceFreeform(text)
+    if (!review) {
+      setPrepared(await prepare(text))
+      return
+    }
+    await concludeAudienceFreeform(text, draft)
     if (useGameStore.getState().activeAudience?.concluded) setFinalDecree('')
   }
 
@@ -552,20 +568,21 @@ export function AudienceModal() {
                           <>
                             <strong>司礼监复诵 · 尚未落印</strong>
                             <ul>{review.instructions.map((line, i) => <li key={i}>{line}</li>)}</ul>
-                            <p>越过票拟，耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。</p>
+                            <p>{hand?.auditOnly ? '本次只查不判，原折保留。' : hand
+                              ? '手批另耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。' : '确认前可改写，尚未执行。'}</p>
                           </>
                         )}
                       </div>
                     )}
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div ref={decreeRow} style={{ display: 'flex', gap: '8px' }}>
                       <input
                         id="input-audience-final-decree"
-                        maxLength={activeAudience.sourceMemorialId ? 180 : undefined}
+                        maxLength={180}
                         type="text"
                         className="form-input"
                         style={{ flex: 1, borderColor: 'var(--vermilion-border)' }}
                         value={finalDecree}
-                        onChange={(e) => setFinalDecree(e.target.value)}
+                        onChange={(e) => { setPrepared(null); setFinalDecree(e.target.value) }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleFinalDecree()
                         }}
@@ -579,7 +596,7 @@ export function AudienceModal() {
                         disabled={!finalDecree.trim() || typeof review === 'string' || activeAudience.isThinking}
                         onClick={handleFinalDecree}
                       >
-                        {review && typeof review !== 'string' ? '确认落印' : '拍板圣裁'}
+                        {review && typeof review !== 'string' ? '确认落印' : '拟旨核对'}
                       </button>
                     </div>
                   </div>

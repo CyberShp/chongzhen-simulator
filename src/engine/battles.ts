@@ -16,6 +16,7 @@ import {
   computeRegionGarrisonPower,
   getStationedArmies,
   pushBackRebelCampaign,
+  REBEL_NODE_LABELS,
   REGION_LABELS,
 } from './warfare'
 
@@ -468,9 +469,24 @@ function collectCandidateCommanders(state: GameState, tpl: BattleTemplate): stri
   return candidates.slice(0, 4)
 }
 
+// Weak control can trigger the capital battle before the main rebel column arrives.
+function battleAtCurrentFront(state: GameState, tpl: BattleTemplate): BattleTemplate {
+  const node = state.rebelCampaign.currentNode
+  if (tpl.id !== 'beijing_siege' || node === 'beijing_gate') return tpl
+  return {
+    ...tpl,
+    title: '京畿近郊守备战',
+    subtitle: '畿辅不靖 · 护卫京师粮道',
+    enemyName: '畿辅游寇',
+    briefing: `流寇主锋尚在${REBEL_NODE_LABELS[node]}。京畿掌控仅余 ${state.regions.jingji.control}，近郊游寇趁虚袭扰粮道，守军请命出击。`,
+    stakes: '败退将损失 10 点京畿掌控。掌控降至 12 即失守。',
+  }
+}
+
 export function buildActiveBattle(state: GameState, battleId: BattleId): ActiveBattle | null {
-  const tpl = BATTLE_TEMPLATES.find((b) => b.id === battleId)
-  if (!tpl) return null
+  const template = BATTLE_TEMPLATES.find((b) => b.id === battleId)
+  if (!template) return null
+  const tpl = battleAtCurrentFront(state, template)
 
   const candidates = collectCandidateCommanders(state, tpl)
   const pressureScale =
@@ -508,7 +524,7 @@ export function getEligibleBattleTemplates(state: GameState, preferredRegion?: R
     if (tpl.id === 'beijing_siege' && defendCapital) return 2
     return tpl.theater === preferredRegion ? 1 : 0
   }
-  return eligible.sort((a, b) => priority(b) - priority(a))
+  return eligible.sort((a, b) => priority(b) - priority(a)).map(tpl => battleAtCurrentFront(state, tpl))
 }
 
 export function checkEligibleDecisiveBattle(state: GameState): ActiveBattle | null {

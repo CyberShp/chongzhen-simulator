@@ -127,7 +127,8 @@ describe('原请、票拟与手批圣裁', () => {
     expect(audience().concluded).toBe(true)
     expect(get().game.fiscal.taicang).toBe(0)
     expect(get().game.actionPoints).toBe(before.actionPoints - 1)
-    expect(get().game.chronicle[0].text).toBe(draft?.result.judgment.chronicleNote)
+    expect(get().game.chronicle[0].text).toContain(draft?.result.judgment.chronicleNote)
+    expect(get().game.chronicle[0].text).toContain('28 万两')
   })
 })
 

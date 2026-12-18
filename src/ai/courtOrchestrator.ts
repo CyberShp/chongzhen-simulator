@@ -1,3 +1,6 @@
+import { fundingPreview } from '../engine/fundingPreview'
+import { storyFundingAnswer } from './storyFundingAnswer'
+import { arrearsTotal } from '../engine/payroll'
 import { clamp, OFFICE_LABELS } from '../engine/dateUtils'
 import type {
   ActiveAudience,
@@ -25,7 +28,8 @@ import {
   requestsDeferral,
 } from './decreeIntent'
 import { callChatCompletion, extractJsonObject, isAIConfigured } from './client'
-import { judgeTicket } from './rescriptJudge'
+import { judgeCustomRescript, judgeTicket, rescriptActions, unrequestedAction } from './rescriptJudge'
+import { writtenPlan } from './writtenOrders'
 import { reviewRescript, type RescriptReview } from './rescriptReview'
 import {
   analyzeParticipantRelationships,
@@ -267,6 +271,12 @@ export function audienceEvidence(state: GameState, audience: ActiveAudience, id:
   }
 }
 
+function heardConfession(state: GameState, audience: ActiveAudience, id: string) {
+  const evidence = audienceEvidence(state, audience, id)
+  if (evidence && audience.messages.some(msg => msg.role === 'minister' && msg.speakerId === id &&
+      !msg.interrupted && msg.confessionFor === evidence.key)) return evidence
+}
+
 export function computeAudienceBreakthroughs(
   state: GameState,
   audience: ActiveAudience,
@@ -298,9 +308,8 @@ export function computeAudienceBreakthroughs(
       dedupeKey: string
     }> = []
 
-    const evidence = audienceEvidence(state, audience, id)
-    if (evidence && audience.messages.some(msg => msg.role === 'minister' && msg.speakerId === id &&
-        !msg.interrupted && msg.confessionFor === evidence.key)) {
+    const evidence = heardConfession(state, audience, id)
+    if (evidence) {
       perMinister.push({
         pressure: stance.pressure,
         dedupeKey: `confess_seize:${m.id}`,
@@ -458,7 +467,7 @@ function formatParticipants(state: GameState, participantIds: string[]): string 
       const lines = [
         `- ${m.name}（id:${m.id}，${title}，派系:${FACTION_LABELS[m.faction]}/${m.faction}，能力:${m.ability}，廉洁:${m.integrity}，忠诚:${m.loyalty}，畏罪戒心:${fearDesc}）`,
         `  性格：${m.personality}`,
-        `  隐藏私心/议程：${m.agenda}`,
+        `  隐藏私心/议程（仅供判断立场，严禁复述为台词）：${m.agenda}`,
       ]
       if (m.historicalQuote) {
         lines.push(`  惯用口吻参考：「${m.historicalQuote}」`)
@@ -612,9 +621,9 @@ function buildOfflineAudienceRound(
       grudgeUsed = true
       firstContent = `${firstGrudge} 偏生${second.name}还在陛下面前粉饰巧言，臣请陛下先问清他这笔糊涂账！`
     } else if (firstReformNote) {
-      firstContent = `回禀陛下，就「${speechTag}」一节，${firstReformNote} 臣以为当务之急乃${first.agenda.slice(0, 24)}，切莫被${second.name}蒙蔽圣听！`
+      firstContent = `回禀陛下，就「${speechTag}」一节，${firstReformNote} 臣以为当务之急乃${publicDuty(first)}，切莫被${second.name}蒙蔽圣听！`
     } else {
-      firstContent = `回禀陛下，陛下问及「${speechTag}」，臣不敢隐瞒：当务之急实乃${first.agenda.slice(0, 26)}！至于${second.name}一味推诿空谈，误了国事却想让别人背锅，臣实不服！`
+      firstContent = `回禀陛下，陛下问及「${speechTag}」，臣不敢隐瞒：当务之急实乃${publicDuty(first)}！至于${second.name}一味推诿空谈，误了国事却想让别人背锅，臣实不服！`
     }
     messages.push(
       makeMinisterMsg(
@@ -636,7 +645,7 @@ function buildOfflineAudienceRound(
     } else if (lowEfficiency) {
       secondContent = `（面色铁青，截口抢白）${first.name}张口闭口指责他人，却不看看如今太仓仅余 ${Math.round(state.fiscal.taicang)} 万两、政令出宫便打折扣！依臣所见，此事还是由${first.name}自家立下军令状去办，免得事败又往臣头上推！`
     } else {
-      secondContent = `（拂袖出列，字字藏针）陛下切莫偏听${first.name}一面之词！他口称公心，实则不过为${FACTION_LABELS[first.faction]}谋私罢了！眼下太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，臣以为须行${second.agenda.slice(0, 24)}，方不致步步踏空！`
+      secondContent = `（拂袖出列，字字藏针）陛下切莫偏听${first.name}一面之词！他口称公心，实则不过为${FACTION_LABELS[first.faction]}谋私罢了！眼下太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，臣以为须行${publicDuty(second)}，方不致步步踏空！`
     }
     messages.push(
       makeMinisterMsg(
@@ -725,7 +734,7 @@ function buildOfflineAudienceRound(
         0,
         firstGrudge ? '神色凝重，借旧事隐晦进言' : '从容陈词，试探圣意',
         firstGrudge ??
-          `回禀陛下，就「${speechTag}」一事，臣以为当以${first.agenda.slice(0, 26)}为要。太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，不可轻举妄动。`,
+          `回禀陛下，就「${speechTag}」一事，臣以为当以${publicDuty(first)}为要。太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，不可轻举妄动。`,
       ),
     )
 
@@ -785,9 +794,9 @@ function buildOfflineAudienceRound(
       } else if (topReform && topReform.opposingFaction === m.faction) {
         content = `（蹙眉伏奏）陛下问及「${speechTag}」，臣不敢欺君：今朝强推「${topReform.shortName}」阻力已至 ${topReform.resistance}，${FACTION_LABELS[m.faction]}怨声载道，若不稍作安抚，恐百事掣肘！`
       } else if (scared || lowEfficiency) {
-        content = `（冷汗直流，连忙伏地）陛下圣明！臣万死不敢妄议，此事干系重大，还请发交内阁六部会同核议，只是${m.agenda.slice(0, 22)}，望陛下体恤下情！`
+        content = `（冷汗直流，连忙伏地）陛下圣明！臣万死不敢妄议，此事干系重大，还请发交内阁六部会同核议，只是${publicDuty(m)}，望陛下体恤下情！`
       } else if (idx === 0) {
-        content = `回禀陛下，就「${speechTag}」一节，臣以为当务之急乃${m.agenda.slice(0, 26)}，不可听信他派浮言！`
+        content = `回禀陛下，就「${speechTag}」一节，臣以为当务之急乃${publicDuty(m)}，不可听信他派浮言！`
       } else {
         content = `（斜睨同僚一眼，出班奏道）陛下切莫偏听偏信！眼下太仓仅余 ${Math.round(state.fiscal.taicang)} 万两、漕运命脉 ${Math.round(state.grainCanalHealth ?? 70)}/100，若只顾空谈，恐误国事！臣愿再听圣谕。`
       }
@@ -969,11 +978,6 @@ function buildOfflineAudienceDecree(
     )
   }
 
-  // Detect neitang / grain canal
-  if (/(内帑|私银|私房)/.test(txt)) {
-    parsedActions.push({ type: 'TRANSFER_NEITANG_TO_TAICANG', tier: 'medium' })
-    reactionNotes.push('陛下亲发内帑救急，户部与实干诸臣无不叩首感泣。')
-  }
   if (/(漕运|运河|疏浚|护漕|粮船|河道)/.test(txt)) {
     const tier = /全力|大举|火速|严护/.test(txt) ? 'large' : 'medium'
     parsedActions.push({ type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small', reason: '疏浚护漕' })
@@ -1026,6 +1030,45 @@ function buildOfflineAudienceDecree(
 
   return revise('司礼监未能辨明旨意。请改拟，或直接点选上方圣裁。')
 }
+
+function courtFacts(state: GameState, audience: ActiveAudience, text: string) {
+  const current = state.memorials.find(m => m.id === audience.sourceMemorialId && !m.resolved)
+  const balance = '现有太仓 ' + state.fiscal.taicang + ' 万两，内帑 ' + state.fiscal.neitang + ' 万两。'
+  const last = audience.messages.filter(m => m.role === 'emperor').at(-2)?.content ?? ''
+  const follow = /^(?:那|再问|此事|那么|到底|眼下)?(?:还|尚|又)?(?:差|缺|欠|需|要|余|剩|实领)(?:多少|几何|几万|几个月)/.test(decreeKey(text))
+  const topic = follow ? last + text : text
+  const account = storyFundingAnswer(state, current, topic)
+  if (account) return account
+  if (/捐饷|暗捐|勋贵|十万.*饷|关宁.*(?:实领|收到|欠|发到|领到)|私商.*边饷/.test(topic)) {
+    const receipt = state.memorials.filter(m => m.resolved)
+      .flatMap(m => m.resolutionEffects ?? []).find(line => line.includes('勋贵直送关宁军'))
+    const army = state.armies.guanning
+    return (receipt ? '本季军前已经具领。' + receipt : '本季尚未见勋贵直送关宁军的具领回执，不能凭口头认捐报作实收。') +
+      '现账上关宁军欠饷 ' + army.arrearsMonths + ' 个月，计 ' + arrearsTotal(army) + ' 万两。'
+  }
+  if (current?.id.startsWith('hist_capital_plague_') && /隔离|施药|汤药|鼠疫|救疫|赈灾|赈济|九门|还差|尚缺/.test(topic)) {
+    const rescue = current.choices.find(c => c.id === 'plague_quarantine_relief')
+    if (rescue) return balance + '若先照本折隔离施药，' + fundingPreview(state, rescue.actions).join('')
+  }
+  if (current?.id.startsWith('hist_wei_probe_') && /接掌|接印|掌印|接任|掌管东厂/.test(topic)) {
+    const appointed = current.choices.find(c => c.id === 'wei_strike_now')?.actions.find(a =>
+      a.type === 'APPOINT_MINISTER' && a.office === 'director_ceremonial')
+    if (appointed?.type === 'APPOINT_MINISTER') return '若准魏忠贤交印，拟由' + state.ministers[appointed.ministerId].name + '接掌，尚待陛下落印。'
+  }
+  if (isBalanceQuestion(text)) return balance + '两库分列，动用内帑须另奉旨。'
+}
+
+function publicDuty(m: Minister): string {
+  switch (m.office ?? m.preferredOffices[0]) {
+    case 'revenue': return '核对两库实收与应付钱粮'
+    case 'war': return '查验军报、接济前线'
+    case 'liaodong_commander': return '保全辽东粮道与关宁防务'
+    case 'rebel_commander': return '守住州县、安抚流民'
+    case 'director_ceremonial': return '查清经手人和原始凭据'
+    default: return '责成经办衙门具结复奏'
+  }
+}
+
 
 function isBalanceQuestion(text: string): boolean {
   return /太仓|内帑|库银|国库|余银|银两|存银|银钱|钱粮|多少钱/.test(text) &&
@@ -1094,9 +1137,18 @@ function buildOfflineDebateRoundResult(
     }
   }
 
-  const balanceQuestion = isBalanceQuestion(emperorSpeech)
+  const facts = courtFacts(state, audience, emperorSpeech)
+  const record = targetMinister && heardConfession(state, audience, targetMinister.id)
+  if (targetMinister && record && !facts) {
+    const stance = existingStances[targetMinister.id]
+    const answer = makeMsg(targetMinister, 0, '伏地复供',
+      '臣不敢翻供。' + record.exhibit + '所载臣' + record.charge + '一节，臣已当庭招认。其余未有实据，不敢妄指旁人。')
+    answer.stanceAfter = stance
+    return { newMessages: [answer], usedAI: false, stanceUpdates, tensionDelta: 0,
+      debateNote: '原供已录案，仍可命本人画押。' }
+  }
   // Handle targeted interrogation, mid-debate interruption, or autonomous clash with bespoke vivid drama
-  if (participants.length > 0 && (balanceQuestion || targetMinister || interruptedName || options?.autonomousClash || tone !== 'normal')) {
+  if (participants.length > 0 && (facts || targetMinister || interruptedName || options?.autonomousClash || tone !== 'normal')) {
     const messages: AudienceMessage[] = []
     const primary =
       targetMinister ??
@@ -1113,10 +1165,9 @@ function buildOfflineDebateRoundResult(
     const primaryBold = primary.integrity >= 78 || primary.loyalty >= 82
     const speechSnippet = clipText(emperorSpeech || audience.topic, 18)
 
-    if (balanceQuestion) {
-      messages.push(makeMsg(primary, 0, '展开户部账册',
-        `回陛下，现有太仓 ${state.fiscal.taicang} 万两，内帑 ${state.fiscal.neitang} 万两。两库分列，动用内帑须另奉旨。`))
-      if (secondary) messages.push(makeMsg(secondary, 1, '拱手补奏', '若要拨银，还请明示用途，令户部核算应支之数。'))
+    if (facts) {
+      messages.push(makeMsg(primary, 0, '查验簿册', '回陛下，' + facts))
+      if (secondary) messages.push(makeMsg(secondary, 1, '拱手补奏', '臣请将拟办与实收分册列明，回执附案。'))
     } else if (options?.autonomousClash && secondary) {
       // Ministers clash directly with each other while Emperor observes silently
       const isRival =
@@ -1135,7 +1186,7 @@ function buildOfflineDebateRoundResult(
           secondary,
           1,
           '冷笑抢白，寸步不让',
-          `（冷哼一声，竟不看龙椅直斥${primary.name}）好个倒打一耙！${primary.name}你口口声声以${primary.agenda.slice(0, 18)}自诩，可曾问过天下士民受不受得起？若今日贸然行险误了国事，莫非要拉满朝文武替你陪葬不成！`,
+          `（冷哼一声，竟不看龙椅直斥${primary.name}）好个倒打一耙！${primary.name}你口口声声以${publicDuty(primary)}自诩，可曾问过天下士民受不受得起？若今日贸然行险误了国事，莫非要拉满朝文武替你陪葬不成！`,
         ),
       )
       if (tertiary) {
@@ -1202,7 +1253,7 @@ function buildOfflineDebateRoundResult(
             0,
             primaryBold ? '迎着天威昂首死谏' : '浑身发抖，连连叩首求饶',
             primaryBold
-              ? `${targetPrefix}陛下纵然拍案震怒，臣仍不敢顺旨欺君！就「${speechSnippet}」而言，太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，若不从${primary.agenda.slice(0, 22)}着手，纵斩臣首亦无济于事！`
+              ? `${targetPrefix}陛下纵然拍案震怒，臣仍不敢顺旨欺君！就「${speechSnippet}」而言，太仓仅余 ${Math.round(state.fiscal.taicang)} 万两，若不从${publicDuty(primary)}着手，纵斩臣首亦无济于事！`
               : `${targetPrefix}陛下息怒！龙体为重！臣万死不敢怠慢「${speechSnippet}」，只是下边州县阳奉阴违……若陛下执意严办，臣这就画押领命，绝不敢再推脱！`,
           ),
         )
@@ -1221,7 +1272,7 @@ function buildOfflineDebateRoundResult(
             primary,
             0,
             '神色稍霁，吐露几分实情',
-            `${targetPrefix}感蒙陛下宽仁垂询，臣敢说一句肺腑实话：「${speechSnippet}」看似棘手，实则症结在${primary.agenda.slice(0, 24)}。若陛下肯保臣不受言官诬劾，臣愿放手一搏！`,
+            `${targetPrefix}感蒙陛下宽仁垂询，臣敢说一句肺腑实话：「${speechSnippet}」看似棘手，实则症结在${publicDuty(primary)}。若陛下肯保臣不受言官诬劾，臣愿放手一搏！`,
           ),
         )
       } else if (tone === 'whisper_probe') {
@@ -1239,7 +1290,7 @@ function buildOfflineDebateRoundResult(
             primary,
             0,
             '抱笏出班，切题奏对',
-            `${targetPrefix}回禀陛下，就「${speechSnippet}」一节，臣以为当务之急乃${primary.agenda.slice(0, 26)}，不可因循坐误战机。`,
+            `${targetPrefix}回禀陛下，就「${speechSnippet}」一节，臣以为当务之急乃${publicDuty(primary)}，不可因循坐误战机。`,
           ),
         )
       }
@@ -1252,7 +1303,7 @@ function buildOfflineDebateRoundResult(
             tone === 'provoke' ? '面色铁青，当庭反噬' : '侧目审视，顺势补言',
             tone === 'provoke'
               ? `（怒极反笑，抢步出班）${primary.name}好一张毒口！你在御前借圣问泼臣脏水，却不提你自家门生侵吞银粮的旧账！请陛下遣厂卫一并严查！`
-              : `（微躬身补奏）陛下明鉴，${primary.name}所言固然有理，然眼下清压 ${state.qingPressure}、寇势 ${state.rebelStrength}，臣以为仍须兼顾${secondary.agenda.slice(0, 22)}，方免顾此失彼！`,
+              : `（微躬身补奏）陛下明鉴，${primary.name}所言固然有理，然眼下清压 ${state.qingPressure}、寇势 ${state.rebelStrength}，臣以为仍须兼顾${publicDuty(secondary)}，方免顾此失彼！`,
           ),
         )
       }
@@ -1325,10 +1376,12 @@ export async function runAudienceRound(
   const existingStances =
     audience.ministerStances ?? buildInitialMinisterStances(state, audience.participantIds)
 
-  if (isBalanceQuestion(emperorSpeech)) {
-    const named = participants.find(m => emperorSpeech.includes(m.name))
+  const named = participants.find(m => emperorSpeech.includes(m.name))
+  const targetId = named?.id ?? options?.targetMinisterId ?? audience.targetMinisterId
+  const accused = participants.find(m => (!targetId || m.id === targetId) && heardConfession(state, audience, m.id))
+  if (courtFacts(state, audience, emperorSpeech) || (accused && !options?.autonomousClash)) {
     return buildOfflineDebateRoundResult(state, audience, emperorSpeech, {
-      ...options, targetMinisterId: named?.id ?? options?.targetMinisterId ?? audience.targetMinisterId,
+      ...options, targetMinisterId: targetId ?? accused?.id,
     })
   }
   if (!isAIConfigured(config) || !config.layers.audience || decreeKey(emperorSpeech).endsWith('质证')) {
@@ -1528,15 +1581,33 @@ export async function concludeAudienceByDecree(
   usedAI: boolean
   review?: RescriptReview
 }> {
-  const review = previewAudienceTicket(state, audience, finalDecreeText, runId)
+  const text = finalDecreeText.trim()
+  const source = state.memorials.find(m => m.id === audience.sourceMemorialId)
+  const preset = audience.fallbackDecrees.some(d => decreeKey(d.label) === decreeKey(text))
+  let review = previewAudienceTicket(state, audience, text, runId)
+  if (review === undefined && source && !preset) {
+    // A handwritten ruling always uses the desk's interpreter, even if a model
+    // is enabled. A stored draft must not be translated a second time.
+    const result = await judgeCustomRescript(config, state, source, text)
+    review = reviewRescript(state, runId, source, text, result)
+    if (typeof review !== 'string' && !review.auditOnly && state.actionPoints < 1) review = '本季政令点已尽，原折保留。'
+  }
   if (typeof review === 'string') {
     return { validity: 'valid', needsRevision: review, actions: [], outcomeSummary: '', chronicleNote: '', usedAI: false }
   }
   if (review) {
-    const { matchedChoice, judgment } = review.result
+    const { judgment } = review.result
     return {
-      validity: judgment.validity, actions: matchedChoice?.actions ?? judgment.actions,
-      outcomeSummary: judgment.ministerResponse, chronicleNote: judgment.chronicleNote, usedAI: false, review,
+      validity: judgment.validity, actions: rescriptActions(review.result),
+      outcomeSummary: judgment.ministerResponse, chronicleNote: judgment.chronicleNote, usedAI: review.result.usedAI, review,
+    }
+  }
+  if (!source && !preset && !SHARED_MAGIC_CHEAT_PATTERN.test(text)) {
+    const plan = writtenPlan(text)
+    if (plan) return {
+      validity: 'valid', usedAI: false,
+      ...(typeof plan === 'string' ? { needsRevision: plan, actions: [] } : { actions: plan.orders }),
+      outcomeSummary: '户部已按旨核办，详见收支。', chronicleNote: `帝于廷议下旨「${text}」。`,
     }
   }
   if (!isAIConfigured(config) || !config.layers.audience || requestsDeferral(finalDecreeText) ||
@@ -1606,6 +1677,8 @@ ${transcript}
       { jsonMode: true, temperature: 0.65, maxTokens: 980 },
     )
     const parsed = AudienceDecreeSchema.parse(extractJsonObject(raw))
+    const reason = unrequestedAction(state, cleanFinal, parsed.actions)
+    if (reason) return { validity: 'valid', needsRevision: reason, actions: [], outcomeSummary: '', chronicleNote: '', usedAI: false }
     return {
       validity: parsed.validity,
       outcomeSummary: parsed.outcomeSummary,

@@ -22,7 +22,9 @@ export function EndingScroll() {
   const siege = game.activeBattle?.id === 'beijing_siege' && game.activeBattle.resolved
     ? game.activeBattle.result
     : fall && game.battleReports?.find(r => r.turn === ending.triggeredTurn && r.battleId === 'beijing_siege')?.outcome
-  const reason = siege?.effectSummaries.find(item => item.startsWith('京畿掌控 ')) ?? fall?.reason
+  const impact = siege?.effectSummaries.find(item => item.startsWith('京畿掌控 '))
+  const reason = impact?.includes('仍在手中') && fall ? fall.reason : impact ?? fall?.reason
+  const reportLabel = game.rebelCampaign.currentNode === 'beijing_gate' ? '广宁门战报' : '京畿近郊战报'
 
   const handleDownloadBiography = () => {
     const md = `# 《明史 · 毅宗本纪》—— ${ending.title}\n\n> 庙号谥号：${ending.templeName} | 止步：${ending.dateLabel}（推演 ${duration} 季）${game.ironman ? ' | 铁人模式' : ''}\n\n${game.aiBiography ?? ending.summary}\n`
@@ -63,7 +65,7 @@ export function EndingScroll() {
 
           {reason && (
             <p className="battle-stakes-line">
-              <strong>{siege ? '广宁门战报' : '失守缘由'}　</strong>
+              <strong>{siege ? reportLabel : '失守缘由'}　</strong>
               {siege && `明军战力 ${siege.mingPower}，敌军 ${siege.enemyPower}。`}{reason}
             </p>
           )}
@@ -105,7 +107,10 @@ export function EndingScroll() {
             <details className="ending-rescripts">
               <summary>御笔原文 · 展阅本局亲批</summary>
               {game.customRescriptHistory.map((entry, i) => (
-                <p key={i}><b>{entry.dateLabel} · {entry.memorialTitle}</b><br />{entry.rescript}</p>
+                <p key={i}>
+                  <b>{entry.dateLabel} · {entry.memorialTitle}</b><br />{entry.rescript}
+                  {entry.receipt && <small>当时回执　{entry.receipt}</small>}
+                </p>
               ))}
             </details>
           )}

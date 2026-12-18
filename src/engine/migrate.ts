@@ -1,3 +1,8 @@
+import { PALACE_MEMORIALS } from '../data/palaceEvents'
+import { SIDE_MEMORIALS } from '../data/sideMemorials'
+import { buildChainMemorialOffline, chainDuration, retainPendingCase } from './eventChains'
+import { shaanxiPostsCut } from './petitionContinuity'
+import { evaluateEndings } from './endings'
 import { HISTORICAL_EVENTS } from '../data/historicalEvents'
 import { donationTicket } from './chainOrders'
 import { restoreMinisterFates } from './personnel'
@@ -280,10 +285,42 @@ export function migrateGameState(raw: GameState): GameState {
     state.activeBattle = null
   }
 
-  // Replace only pending R4 tickets. Historical receipts must remain intact.
+  // Old palace raids had no dedicated flag. Do not re-credit the same cellar later.
+  if (state.chronicle.some(e => e?.text?.startsWith('帝凭密报查抄国丈周奎藏银'))) {
+    state.flags.zhou_kui_raid = true
+  }
+  // Refresh only outstanding tickets. Historical receipts must remain intact.
   for (const m of [...(state.memorials ?? []), ...(state.pregeneratedMemorials ?? [])]) {
     if (!m || m.resolved || m.isAiGenerated) continue
-    if (m.id?.startsWith('hist_capital_plague_') && m.choices?.some(c => c.stampText.startsWith('库藏已空'))) {
+    if (m.choices?.some(c => c.id === 'hon_fis_donate') && m.content?.startsWith('太仓现存银 ')) {
+      m.content = m.content.replace(/^太仓现存银 /, '具奏时太仓存银 ')
+      if (m.groundTruth?.summary) m.groundTruth.summary = m.groundTruth.summary.replace(/^太仓实存 /, '具奏时太仓实存 ')
+      m.auditReport = m.auditReport?.replace('【户部实账】太仓实存 ', '【户部实账】具奏时太仓实存 ')
+    }
+    const account = m.id?.startsWith('hist_sun_four_cities_') ? 'evt_sun_recover_four_cities'
+      : m.id?.startsWith('hist_zhou_kui_') ? 'evt_zhou_kui_stingy'
+      : m.id?.startsWith('palace_zhou_kui_') ? 'palace_zhou_kui_stingy_donation'
+      : m.id?.startsWith('palace_frugality_') ? 'palace_frugality_famine'
+      : m.id?.startsWith('palace_macau_guns_') ? 'palace_macau_cannons' : ''
+    if (account && !m.choices?.some(c => c.actions?.some(a => a.type === 'SETTLE_STORY_FUNDS'))) {
+      const revised = [...HISTORICAL_EVENTS, ...PALACE_MEMORIALS].find(e => e.id === account)?.build(state)
+      if (revised) Object.assign(m, {
+        title: revised.title, content: revised.content, choices: revised.choices,
+        groundTruth: revised.groundTruth, auditReport: revised.auditReport,
+      })
+    }
+    if (m.id?.startsWith('hist_wei_downfall_')) {
+      const current = HISTORICAL_EVENTS.find(e => e.id === 'evt_wei_downfall')?.build(state)
+      for (const choice of m.choices ?? []) {
+        const replacement = current?.choices.find(c => c.id === choice.id)
+        if (replacement && choice.actions.some(a => a.type === 'DISCIPLINE_MINISTER' && a.measure === 'execute')) {
+          choice.stampText = replacement.stampText
+          choice.label = replacement.label
+        }
+      }
+    }
+    if (m.id?.startsWith('hist_capital_plague_') && m.choices?.some(c => c.stampText.startsWith('库藏已空') ||
+        (c.id === 'plague_quarantine_relief' && c.actions.some(a => a.type === 'RELIEF_DISASTER' && !a.purpose)))) {
       const plague = HISTORICAL_EVENTS.find(e => e.id === 'evt_capital_plague')?.build(state)
       if (plague) m.choices = plague.choices
     }
@@ -338,5 +375,57 @@ export function migrateGameState(raw: GameState): GameState {
     ]
   }
 
+  restorePetitionHistory(state)
   return state
+}
+
+// R5 did not mark the palace commission. A received petition alone proves nothing.
+function restorePetitionHistory(state: GameState) {
+  const entries = state.chronicle.map(e => e?.text ?? '')
+  if (entries.some(t => /^(帝破格授郑芝龙东南海师总兵|帝抚郑芝龙而令其子入南京太学)/.test(t))) {
+    state.flags.zheng_fleet_commissioned = true
+    state.flags.zheng_recruited = true
+  }
+  if (entries.some(t => t.startsWith('帝拒郑芝龙开海总兵之请'))) state.flags.zheng_commission_refused = true
+  if (entries.some(t => t.startsWith('帝拒郑芝龙乞抚而遣官军剿之'))) state.flags.zheng_suppression_ordered = true
+  if (entries.some(t => t.startsWith('帝凭密报洞悉陕灾'))) state.flags.shaanxi_posts_preserved = true
+  if (entries.some(t => t.startsWith('帝诏复设陕晋要道官驿'))) state.flags.shaanxi_posts_restored = true
+
+  for (const c of state.activeEventChains ?? []) {
+    if (!c.lastReview || c.reviews?.length) continue
+    const kind = /驳回|退回/.test(c.lastReview) ? 'return' : /留中/.test(c.lastReview) ? 'hold' : 'separate'
+    c.reviews = [{ stage: c.currentStage, turn: Math.max(1, c.dueTurn - 1), kind, note: c.lastReview }]
+  }
+
+  for (const m of state.memorials) {
+    if (!m || m.resolved) continue
+    const chain = m.chainMeta && state.activeEventChains?.find(c => !c.resolved && c.id === m.chainMeta?.chainId)
+    const oldPost = chain?.templateId === 'shaanxi_mutiny_network' && m.chainMeta?.stage === 1 &&
+      !shaanxiPostsCut(state) && m.title.includes('裁驿后')
+    const oldDate = chain && !m.isAiGenerated && chainDuration(chain, state.turn) > 1 && (
+      (chain.templateId === 'western_foundry_intrigue' && m.content?.includes('昨日王恭厂')) ||
+      /历[经时]三季/.test(m.content))
+    const entry = m.id?.startsWith('palace_zheng_envoy_') && !state.flags.zheng_fleet_commissioned ? 'palace_zheng_sea_envoy'
+      : m.id?.startsWith('side_zheng_offer_') || m.id?.startsWith('palace_zheng_envoy_') ? 'side_eco_zheng_zhilong_offer'
+      : m.id?.startsWith('palace_empress_zhou_') && m.content.includes('十七年如履薄冰') ? 'palace_empress_zhou_counsel'
+      : m.id?.startsWith('side_dutch_ship_') ? 'side_ref_maritime_dutch_ship' : ''
+    const current = chain && (oldPost || oldDate) ? buildChainMemorialOffline(state, chain)
+      : entry && !m.isAiGenerated ? [...PALACE_MEMORIALS, ...SIDE_MEMORIALS].find(e => e.id === entry)?.build(state) : undefined
+    if (current) {
+      const correction = m.audited && (oldPost || current.id !== m.id)
+        ? '【据前旨更正，沿用原查，无须再付银】' : ''
+      const auditReport = m.audited && !correction ? m.auditReport : correction + current.auditReport
+      Object.assign(m, current, { id: m.id, turn: m.turn, audited: m.audited, auditReport })
+    }
+    if (chain && m.audited) retainPendingCase(chain, m)
+  }
+
+  const old = state.ending
+  if (old && /城破钟鸣|血战德胜门|大顺军炮轰广宁门|眼见中原与辽东|京师合围前夕/.test(old.summary + old.title)) {
+    const corrected = evaluateEndings({ ...state, ending: null })
+    if (corrected?.id === old.id && corrected.summary !== old.summary) {
+      state.ending = corrected
+      if (state.aiBiography?.includes(old.summary)) state.aiBiography = state.aiBiography.replace(old.summary, corrected.summary)
+    }
+  }
 }

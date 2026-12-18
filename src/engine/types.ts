@@ -243,6 +243,7 @@ export type ActionTier = 'tiny' | 'small' | 'medium' | 'large'
 
 export type WhitelistedAction =
   | { type: 'DELIVER_GUANNING_DONATION' } // 私商案专用签，模型无权生成
+  | { type: 'SETTLE_STORY_FUNDS'; purpose: 'four_cities' | 'macau_guns' | 'zhou_one' | 'zhou_ten' | 'zhou_raid' | 'kitchen' }
   | {
       type: 'ALLOCATE_SILVER'
       treasury: 'taicang' | 'neitang'
@@ -252,6 +253,8 @@ export type WhitelistedAction =
     }
   | {
       type: 'TRANSFER_NEITANG_TO_TAICANG'
+      /** Exact whole 万两 from a validated player's order. Absent on tiered AI actions. */
+      amount?: number
       tier: ActionTier
     }
   | {
@@ -282,11 +285,16 @@ export type WhitelistedAction =
     }
   | {
       type: 'RELIEF_DISASTER'
+      purpose?: 'quarantine'
+      /** Exact whole 万两 from a validated player's order. Absent on tiered AI actions. */
+      amount?: number
       region: RegionId
       tier: ActionTier
     }
   | {
       type: 'FUND_ARMY'
+      /** Exact whole 万两 from a validated player's order. Absent on tiered AI actions. */
+      amount?: number
       army: ArmyId
       tier: ActionTier
     }
@@ -306,6 +314,8 @@ export type WhitelistedAction =
     }
   | {
       type: 'DISCIPLINE_MINISTER'
+      /** This historical decree earmarks the recorded estate for the public treasury. */
+      purpose?: 'zhou_estate'
       ministerId?: string
       office?: OfficeId
       measure: 'praise' | 'reprimand' | 'dismiss' | 'imprison' | 'execute' | 'confiscate' | 'pardon'
@@ -440,6 +450,11 @@ export interface MemorialEventChain {
   resolved: boolean
   resolutionOutcome?: string
   lastReview?: string // 退回、留中或另行下旨，未作本回案断
+  reviews?: Array<{ stage: number; turn: number; kind: 'return' | 'hold' | 'separate'; note: string }>
+  /** Only evidence from this exact hearing can unlock its audit choices. */
+  evidence?: { stage: number; branch: string; turn: number; report: string }
+  /** Generated cases have no scripted equivalent to reconstruct on resubmission. */
+  pendingGenerated?: Pick<Memorial, 'turn' | 'title' | 'content' | 'choices' | 'groundTruth' | 'auditReport'>
   dismissed?: boolean
 }
 
@@ -584,6 +599,8 @@ export interface CustomRescriptRecord {
   dateLabel: string
   memorialTitle: string
   rescript: string
+  /** Execution receipt, absent in pre-R6 archives. */
+  receipt?: string
   validity: 'valid' | 'overreach_fiscal' | 'absurd_magic'
 }
 

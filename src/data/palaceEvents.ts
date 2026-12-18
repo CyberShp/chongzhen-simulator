@@ -1,3 +1,5 @@
+import { formatImperialDate } from '../engine/dateUtils'
+import { zhengTitle } from '../engine/petitionContinuity'
 import type { SideMemorialDef } from './sideMemorials'
 
 /**
@@ -23,7 +25,7 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
       isHistorical: true,
       isAiGenerated: false,
       content:
-        '王承恩轻步捧上一封洒金素笺低声道：“皇后娘娘闻陛下连夜批折、屡责大臣，恐伤圣躬与君臣之和，特托老奴呈上家书：‘臣妾伏见陛下十七年如履薄冰，然外廷诸臣非尽奸佞，若疑之太深、刑之太骤，恐忠直寒心而巧宦伺隙。愿陛下略宽圣怀、善保玉体，社稷犹待圣躬支撑。’”',
+        `王承恩轻步捧上一封洒金素笺低声道：“皇后娘娘闻陛下连夜批折、屡责大臣，恐伤圣躬与君臣之和，特托老奴呈上家书：‘臣妾伏见陛下自御极以来如履薄冰，今值${formatImperialDate(s.turn).replace(' · ', '')}，犹未尝一日安枕，然外廷诸臣非尽奸佞，若疑之太深、刑之太骤，恐忠直寒心而巧宦伺隙。愿陛下略宽圣怀、善保玉体，社稷犹待圣躬支撑。’”`,
       groundTruth: {
         distortion: 'honest',
         summary: '周皇后出于肺腑相劝，且确有外廷大臣因猜忌寒心而怠政。',
@@ -71,7 +73,8 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
     id: 'palace_zhou_kui_stingy_donation',
     minTurn: 14,
     priority: 76,
-    condition: (s) => s.fiscal.taicang <= 55,
+    condition: (s) => s.fiscal.taicang <= 55 && !s.flags.confiscated_zhou_kui &&
+      !s.ministers.zhou_kui?.confiscated && !s.triggeredEventIds.includes('evt_zhou_kui_stingy'),
     build: (s) => ({
       id: `palace_zhou_kui_${s.turn}`,
       turn: s.turn,
@@ -104,37 +107,37 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
           description: '保全勋贵满意度，但京师勋戚群起效仿哭穷，威望 -6、民心 -4！',
           tone: 'compromise',
           actions: [
-            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'tiny' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'zhou_one' },
             { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -6 },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'tiny' },
           ],
-          responseText: '满城公侯见国丈一万两便蒙混过关，纷纷哭穷只捐千百两，户部尚书气得摔了算盘！',
+          responseText: '周奎所捐一万两如数交库。满城公侯纷纷哭穷，未见跟捐，户部尚书气得摔了算盘！',
           chronicleText: '国丈周奎哭穷仅助饷万两，帝隐忍不究，京师勋戚竞相观望吝财。',
         },
         {
           id: 'zhou_kui_force_donate',
           label: '严旨斥责！着嘉定伯限期凑足十万两，以为勋戚表率！',
           stampText: '国家危难至此，国丈岂可装穷？限十日缴银十万！',
-          description: '为太仓强筹中额银两，威望 +4，但勋贵宗室大为怨怼。',
+          description: '限周奎十日缴足十万两，本季验收入库。威望 +4，但勋贵宗室大为怨怼。',
           tone: 'harsh',
           actions: [
-            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'medium' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'zhou_ten' },
             { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'satisfaction', sign: -1, tier: 'medium' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
           ],
-          responseText: '周奎哭天抢地回府变卖字画凑银，满城公侯见天子动真格，也只好勉强多掏了几万两。',
-          chronicleText: '帝严责国丈周奎吝财误国，勒令增捐十万两，勋贵凛然。',
+          responseText: '十日限满，户部呈上收据，周奎已凑足十万两交库。满城公侯仍在观望，无人跟捐。',
+          chronicleText: '帝严责国丈周奎吝财误国，限十日缴银十万两，届期如数交库，勋贵凛然。',
         },
         {
           id: 'zhou_kui_audit_raid',
           label: '【密查解锁】亮出夹墙银窖密账！抄没周奎私蓄三十万两充饷并震慑诸勋！',
           stampText: '外戚带头欺君藏银！着锦衣卫按单起赃充作边饷！',
-          description: '大笔银两直入太仓、威望与民心暴涨，并顺势大减「裁减宗禄」阻力！',
+          description: '抄银三十万两直入太仓，威望与民心上升，勋贵势力受挫。',
           tone: 'audit_reveal',
           requiresAudited: true,
           actions: [
-            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'large' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'zhou_raid' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 8 },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
             { type: 'FACTION_SHIFT', faction: 'nobles', stat: 'influence', sign: -1, tier: 'medium' },
@@ -147,8 +150,8 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
               weight: 8,
             },
           ],
-          responseText: '锦衣卫抬出一箱箱长了绿毛的窖银，全城百姓拍手称快，公侯伯爵连夜排队赴户部交银！',
-          chronicleText: '帝凭密报查抄国丈周奎藏银充作军饷，京师勋戚震恐争先捐输。',
+          responseText: '锦衣卫从周府起出三十万两窖银，如数解入太仓。公侯伯爵纷纷具表称愿捐输，尚未交银。',
+          chronicleText: '帝凭密报查抄国丈周奎藏银三十万两充作军饷，京师勋戚震恐。',
         },
       ],
     }),
@@ -305,12 +308,12 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
       isHistorical: false,
       isAiGenerated: false,
       content:
-        '臣闻古之明主遇大旱奇寒，必撤悬减膳、素服避殿以应天心。今京畿与中原大灾频仍，宫中尚存苏杭岁贡织造与御膳常例，耗费颇巨。若陛下率先节俭，撤宫廷丝竹、停非急织造，以所省银两贴补太仓赈粥，则天下士民必皆泣感圣德！',
+        '臣闻古之明主遇大旱奇寒，必撤悬减膳、素服避殿以应天心。今京畿与中原大灾频仍，宫中尚存苏杭岁贡织造与御膳常例，耗费颇巨。若陛下率先节俭，撤宫廷丝竹、停非急织造，将所省十二万两直拨京畿粥棚，则天下士民必皆泣感圣德！',
       groundTruth: {
         distortion: 'honest',
         summary: '诚恳忠言，天子率先减膳节用能立增民心与威望并省下内帑开销。',
         severity: 'small',
-        recommendedActionHint: '节俭恤民兼增太仓，代价仅为微损龙体安养。',
+        recommendedActionHint: '节俭所得可直拨京畿施粥，代价是微损龙体安养。',
       },
       audited: false,
       auditReport: '【东厂密查】倪元璐素以清廉直节闻于朝野，所陈宫中织造冗费句句属实。',
@@ -320,16 +323,16 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
           id: 'palace_cut_luxury',
           label: '准奏！朕亲衣浣衣、撤乐减膳，省银尽拨京畿粥棚！',
           stampText: '苍生倒悬，朕何忍享丰膳？着立停织造、移银赈民！',
-          description: '内帑 +12、民心 +8、威望 +6、缓解京畿灾情（龙体微损 -3）。',
+          description: '省银尽拨京畿施粥。民心 +8、威望 +6，龙体 -3。',
           tone: 'rational',
           actions: [
-            { type: 'ALLOCATE_SILVER', treasury: 'neitang', direction: 'collect', tier: 'tiny' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'kitchen' },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
             { type: 'EMPEROR_TRAIT', trait: 'health', delta: -3 },
           ],
-          responseText: '自此乾清宫日食青菜豆腐、帝衣补丁龙袍，消息传出京师，坊间百姓无不拭泪叹息！',
-          chronicleText: '帝遇奇荒撤乐减膳、停苏杭织造以省用赈民，朝野感泣。',
+          responseText: '京畿粥棚已收全数省银十二万两，即日开锅。百姓闻乾清宫日食青菜豆腐，拭泪感念。',
+          chronicleText: '帝遇奇荒撤乐减膳、停苏杭织造，省银十二万两悉数交京畿粥棚赈民。',
         },
         {
           id: 'palace_keep_ceremony',
@@ -351,26 +354,30 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
     id: 'palace_zheng_sea_envoy',
     minTurn: 18,
     priority: 75,
-    condition: (s) => (s.externalPowers?.zhengFleet ?? 26) < 75,
+    condition: (s) => !s.flags.zheng_fleet_commissioned && (s.externalPowers?.zhengFleet ?? 26) < 75,
     build: (s) => ({
       id: `palace_zheng_envoy_${s.turn}`,
       turn: s.turn,
       title: '福建巡抚密递：郑芝龙愿献南洋番银巨舶、乞敕封海师总兵疏',
       senderId: 'zheng_zhilong',
       senderName: '郑芝龙',
-      senderTitle: '福建游击将军',
+      senderTitle: zhengTitle(s),
       senderFaction: 'pragmatists',
       category: 'diplomacy',
       urgency: 'normal',
       isHistorical: true,
       isAiGenerated: false,
       content:
-        '臣郑芝龙谨率闽粤水师拜奏：今吕宋、东洋红毛夷商船往来如织，若蒙天子破格授臣东南海师总兵、许商船领旗纳税通航，臣愿岁输关税银十数万两入太仓，并常备战船三百艘拱卫南京海口，绝不使倭寇红毛窥伺海疆！（东林礼官闻讯斥其“海盗出身、挟船要官”。）',
+        `${s.flags.zheng_recruited || s.ministers.zheng_zhilong?.office
+          ? `郑芝龙前蒙圣恩，授${zhengTitle(s)}，今又上书请领总兵印。`
+          : s.flags.zheng_suppression_ordered
+            ? '前番乞抚遭拒，官军征剿受挫，今郑芝龙重遣使来，愿献海船换取敕封。'
+            : '郑芝龙遣使呈书，愿率闽粤船队归附。'}其书云：今吕宋、东洋红毛夷商船往来如织，若蒙天子破格授臣东南海师总兵、许商船领旗纳税通航，臣愿岁输关税银十数万两入太仓，并常备战船三百艘拱卫南京海口，绝不使倭寇红毛窥伺海疆！（东林礼官闻讯斥其“海盗出身、挟船要官”。）`,
       groundTruth: {
         distortion: 'honest',
-        summary: '郑芝龙虽重商逐利，但实控东南最强武装船队；招抚羁縻既能得银，又能大幅提升东南海师实力并推进开海变法！',
+        summary: '郑氏握有东南大批商战海舶，许其统领海师，既可征税助饷，又能推进开海。',
         severity: 'medium',
-        recommendedActionHint: '厚加招抚可大升「郑芝龙海师」羁縻度并推进开海，直连漕运缓解与东宁退路。',
+        recommendedActionHint: '授总兵印可增「郑芝龙海师」羁縻度并推进开海，羁縻度达 65 可备海上退路。',
       },
       audited: false,
       auditReport: '【东厂密报】郑氏确实坐拥闽粤海面千艘商战大船，若逼反为寇东南必糜烂；若以官爵海税羁縻之，反可为朝廷生财护航！',
@@ -385,6 +392,8 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
           actions: [
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
             { type: 'ADJUST_EXTERNAL_POWER', target: 'zhengFleet', delta: 22 },
+            { type: 'SET_FLAG', flag: 'zheng_recruited', value: true },
+            { type: 'SET_FLAG', flag: 'zheng_fleet_commissioned', value: true },
             { type: 'ADVANCE_REFORM', reform: 'maritime_trade', stance: 'push', tier: 'small' },
             { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: -1, tier: 'tiny' },
           ],
@@ -399,6 +408,7 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
           tone: 'harsh',
           actions: [
             { type: 'ADJUST_EXTERNAL_POWER', target: 'zhengFleet', delta: -15 },
+            { type: 'SET_FLAG', flag: 'zheng_commission_refused', value: true },
             { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 2 },
           ],
@@ -426,7 +436,7 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
       isHistorical: true,
       isAiGenerated: false,
       content:
-        '臣徐光启谨奏：今关外八旗最畏者，唯我红夷巨炮与车营火器！臣托泰西儒士汤若望与澳门葡商议妥，只需拨太仓银二十八万两，即可购得新式红夷大炮三十尊、硝磺秘法全册，并延请西洋炮师赴京与关宁教演铸炮。伏乞圣断，莫误良机！',
+        '臣徐光启谨奏：今关外八旗最畏者，唯我红夷巨炮与车营火器！臣托泰西儒士汤若望与澳门葡商议妥，拨太仓银二十八万两，可购得新式红夷大炮三十尊、硝磺秘法全册，并延请西洋炮师赴京与关宁教演铸炮。倘西学火器尚未成法，另需变法经费。伏乞圣断，莫误良机！',
       groundTruth: {
         distortion: 'honest',
         summary: '实打实的军工硬通货，能直接推升西学科技、澳门火炮合作度与关宁军战力。',
@@ -441,10 +451,10 @@ export const PALACE_MEMORIALS: SideMemorialDef[] = [
           id: 'macau_buy_cannons',
           label: '准拨专款！立购红夷巨炮并延请西洋炮师北上教演！',
           stampText: '以夷长技制建奴！着速拨银购炮铸造！',
-          description: '耗银 28 万两，澳门火炮 +24、西学大涨、关宁战力提升并推进西学变法！',
+          description: '购炮款与西学火器变法费用分列，两项备足方可发银。澳门火炮 +24，辽东守备加强。',
           tone: 'rational',
           actions: [
-            { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small' },
+            { type: 'SETTLE_STORY_FUNDS', purpose: 'macau_guns' },
             { type: 'ADJUST_EXTERNAL_POWER', target: 'macauGuns', delta: 24 },
             { type: 'ADVANCE_REFORM', reform: 'western_firearms', stance: 'push', tier: 'small' },
             { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'tiny' },

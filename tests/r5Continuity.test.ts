@@ -75,7 +75,7 @@ it('无关手批可以执行，但不能凭空获得私商密账', async () => {
   expect(first().content).not.toContain('夹层秘账')
 })
 
-it.each(['暗查幕后主使', '莫打草惊蛇，暗查幕后主使！'])('奉旨%s后才取得密账，十万边饷直抵军前且只发一次', async text => {
+it.each(['暗查幕后主使', '莫打草惊蛇，暗查幕后主使！', '暗查幕后主使，暂勿抓人'])('奉旨%s后才取得密账，十万边饷直抵军前且只发一次', async text => {
   await issue(text)
   expect(chain().branchTag).toBe('secret_probe')
   next()
@@ -167,7 +167,7 @@ it('手批先办城防再拨内帑，复诵不能倒置两步或提前花掉后�
   })
   if (typeof r === 'string') throw Error(r)
   expect(r.instructions[0]).toContain('实拨 13 万两，缺 5 万两')
-  expect(r.instructions[1]).toBe('拨内帑补太仓')
+  expect(r.instructions[1]).toMatch(/内帑.*28.*太仓/)
   expect(game.fiscal.taicang).toBe(13)
 })
 

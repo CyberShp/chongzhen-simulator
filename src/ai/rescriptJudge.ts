@@ -1,3 +1,4 @@
+import { writtenPlan, type WrittenPlan } from './writtenOrders'
 import { choiceBlockReason, deskChoices, evaluateCabinetDraft } from '../engine/cabinetDraft'
 import { chainOrder } from '../engine/chainOrders'
 import { fundingPreview } from '../engine/fundingPreview'
@@ -41,6 +42,7 @@ export interface RescriptJudgeResult {
   judgment: RescriptJudgment
   // Resolved from this memorial only, never from generated JSON.
   matchedChoice?: MemorialChoice
+  plan?: WrittenPlan
   usedAI: boolean
   errorNote?: string
 }
@@ -50,11 +52,29 @@ const MAGIC_CHEAT_PATTERN = SHARED_MAGIC_CHEAT_PATTERN
 function matchTicket(state: GameState, memorial: Memorial, text: string): MemorialChoice | string | undefined {
   const key = decreeKey(text)
   if (!key) return
+  if (memorial.id.startsWith('hist_wei_downfall_') && /^(?:逆产已入内帑)?(?:毋庸复抄|不再抄家|无须复抄|不必复抄)$/.test(key)) {
+    return '不再抄家只及财物，魏忠贤仍在押。请另明示是否处决，原案未动。'
+  }
+  if (memorial.id.startsWith('hist_wei_downfall_') && /^(?:将)?(?:依律)?(?:处决|正法|处斩)魏忠贤$|^魏忠贤(?:依律)?正法$/.test(key)) {
+    return memorial.choices.find(c => c.id === 'wei_execute_neitang' && c.stampText.includes('毋庸复抄'))
+  }
   const choices = deskChoices(state, memorial)
   const matches = choices.filter((c) => decreeKey(c.stampText) === key || decreeKey(c.label) === key)
   if (matches.length > 1) return '数道签条同文，请写明要办的处置。'
   if (matches.length === 1) return matches[0]
 
+  if (memorial.id.startsWith('palace_zheng_envoy_') && /郑芝龙/.test(key) && /授|封|任命/.test(key) && !/内帑/.test(key)) {
+    if (/^(?:准|着)?(?:授|封|任命|敕封)郑芝龙(?:为)?(?:东南)?(?:海师重任|水师总兵|海师总兵|总兵)(?:推进开海|开海纳饷|征商助饷|开海征商助饷)$/.test(key)) {
+      return choices.find(c => c.id === 'zheng_commission_fleet')
+    }
+    return '郑芝龙授职与开海所请尚未说清，请照录原签或另拟，整旨未发。'
+  }
+  if (memorial.id.startsWith('hist_shaanxi_post_') && /驿|裁东南/.test(key) && !/内帑|密查/.test(key)) {
+    if (/^(?:准|着)?裁(?:撤)?(?:全国|天下)驿站$/.test(key)) return choices.find(c => c.id === 'post_cut_all')
+    if (/^(?:只|仅|独)裁东南(?:驿站)?(?:保留|留|独留)(?:陕驿|西北驿站)(?:急赈陕西|赈济陕西|赈陕)$/.test(key)) {
+      return choices.find(c => c.id === 'post_relief_shaanxi')
+    }
+  }
   const chain = chainOrder(memorial, text)
   if (chain) return chain
   const weiProbe = memorial.id.startsWith('hist_wei_probe_')
@@ -81,29 +101,69 @@ function revise(reason: string): RescriptJudgment {
   return { validity: 'valid', stampSummary: '请改拟', actions: [], ministerResponse: reason, chronicleNote: '' }
 }
 
-// A memorial-backed audience uses the same local ticket and the same review as the desk.
+// Only a live signature can add script-only actions. The local money clauses
+// retain their position around it. Never reconstruct an order from display text.
+export function rescriptActions(result: RescriptJudgeResult): WhitelistedAction[] {
+  const { plan, matchedChoice, judgment } = result
+  if (!matchedChoice) return judgment.actions
+  if (!plan) return matchedChoice.actions
+  return [...plan.orders.slice(0, plan.ticketAt), ...matchedChoice.actions, ...plan.orders.slice(plan.ticketAt)]
+}
+
+// Local signatures and explicit transfers have already been matched before a
+// model can be called. A generated verdict cannot add another treasury order
+// or a death sentence that is missing from the player's confirmed instruction.
+export function unrequestedAction(state: GameState, text: string, actions: WhitelistedAction[]) {
+  const yes = affirmativeClauses(text)
+  for (const action of actions) {
+    if (action.type === 'TRANSFER_NEITANG_TO_TAICANG' ||
+        (action.type === 'ALLOCATE_SILVER' && action.treasury === 'neitang' && action.direction === 'spend')) {
+      return '未经明确旨意，不得动用内帑。请写明拨款数额及去向。'
+    }
+    if (action.type === 'DISCIPLINE_MINISTER' && action.measure === 'execute') {
+      const id = action.ministerId ?? (action.office && state.offices[action.office])
+      const person = id && state.ministers[id]
+      if (!person || !yes.includes(person.name) || disciplinaryMeasure(yes) !== 'execute' ||
+          conflictingOrders(text) || ambiguousDiscipline(text, Object.values(state.ministers).filter(m => yes.includes(m.name)).length)) {
+        return '未核准人犯与刑名，整旨未发。请写清是否处决及人名。'
+      }
+    }
+  }
+}
+
 export function judgeTicket(state: GameState, memorial: Memorial, text: string): RescriptJudgeResult | undefined {
   if (MAGIC_CHEAT_PATTERN.test(text)) return
-  const ticket = matchTicket(state, memorial, text)
-  if (!ticket) return
-  if (typeof ticket === 'string') return { usedAI: false, judgment: revise(ticket) }
-  const blocked = choiceBlockReason(state, memorial, ticket)
-  if (blocked) {
-    const reason = blocked.startsWith('太仓无银') ? fundingPreview(state, ticket.actions).join('') || blocked : blocked
-    return { usedAI: false, judgment: revise(reason) }
-  }
-  return {
-    matchedChoice: ticket,
-    usedAI: false,
+  const matched = matchTicket(state, memorial, text)
+  if (typeof matched === 'string') return { usedAI: false, judgment: revise(matched) }
+  const plan = !matched ? writtenPlan(text, memorial, part => matchTicket(state, memorial, part)) : undefined
+  if (typeof plan === 'string') return { usedAI: false, judgment: revise(plan) }
+  const ticket = matched ?? plan?.ticket
+  if (!ticket && !plan) return
+  const result: RescriptJudgeResult = {
+    matchedChoice: ticket, plan, usedAI: false,
     judgment: {
-      validity: 'valid', stampSummary: ticket.stampText, ministerResponse: ticket.responseText,
-      chronicleNote: ticket.chronicleText,
-      actions: sanitizePlayerDecreeActions('valid', ticket.actions.flatMap((action) => {
-        const parsed = PlayerDecreeActionSchema.safeParse(action)
-        return parsed.success ? [parsed.data] : []
-      })),
+      validity: 'valid', stampSummary: plan ? text : ticket!.stampText,
+      ministerResponse: ticket?.responseText ?? '户部依朱批顺序核办，钱粮收支开列如下。',
+      chronicleNote: plan ? '帝御笔亲批「' + text + '」。' : ticket!.chronicleText,
+      actions: plan?.orders ?? [],
     },
   }
+  if (ticket) {
+    const actions = rescriptActions(result)
+    const blocked = choiceBlockReason(state, memorial, { ...ticket, actions }, plan?.ticketAt)
+    if (blocked) {
+      const reason = blocked.startsWith('太仓无银') ? fundingPreview(state, actions).join('') || blocked : blocked
+      return { usedAI: false, judgment: revise(reason) }
+    }
+    const visible = ticket.actions.flatMap(a => {
+      const parsed = PlayerDecreeActionSchema.safeParse(a)
+      return parsed.success ? [parsed.data] : []
+    })
+    result.judgment.actions = plan
+      ? [...plan.orders.slice(0, plan.ticketAt), ...visible, ...plan.orders.slice(plan.ticketAt)]
+      : sanitizePlayerDecreeActions('valid', visible)
+  }
+  return result
 }
 
 /**
@@ -261,10 +321,6 @@ export function fallbackJudgeRescript(
   }
 
   // 6. Treasury, relief, army funding & classic policies
-  if (/(内帑|私房|私银)/.test(txt)) {
-    actions.push({ type: 'TRANSFER_NEITANG_TO_TAICANG', tier: 'medium' })
-    responseParts.push('户部闻圣上自发内帑救急，无不叩首感泣。')
-  }
   if (relieve) {
     actions.push({
       type: 'RELIEF_DISASTER',
@@ -311,13 +367,12 @@ export function fallbackJudgeRescript(
     (topMem.kind === 'execution' || topMem.kind === 'scapegoat' || state.chillingEffect >= 55)
   ) {
     responseParts.push(
-      `（${memorial.senderName}犹记${topMem.dateLabel}「${topMem.summary.slice(0, 22)}」之旧事，捧旨之时指尖微颤，更添几分谨小慎微。）`,
+      `（${memorial.senderName}犹记${topMem.dateLabel}「${topMem.summary}」之旧事，捧旨之时指尖微颤，更添几分谨小慎微。）`,
     )
   }
 
-  const tappedNeitang = /(内帑|私房|私银)/.test(txt) && state.fiscal.neitang >= 10
   const fiscalOverreach =
-    !tappedNeitang && state.fiscal.taicang <= 5 && (!!fund || !!relieve || /拨银|疏浚/.test(txt))
+    state.fiscal.taicang <= 5 && (!!fund || !!relieve || /拨银|疏浚/.test(txt))
 
   const validity = fiscalOverreach ? 'overreach_fiscal' : 'valid'
   const safeParsed = actions
@@ -330,7 +385,7 @@ export function fallbackJudgeRescript(
     stampSummary: original.slice(0, 14) + (original.length > 14 ? '…' : ''),
     actions: sanitizePlayerDecreeActions(validity, safeParsed),
     ministerResponse: responseParts.join(' '),
-    chronicleNote: `帝御笔亲批「${original.slice(0, 26)}」。`,
+    chronicleNote: `帝御笔亲批「${original}」。`,
   }
 }
 
@@ -427,6 +482,8 @@ ${formatMemoriesForPrompt(relevantMemories)}
     )
     const parsedJson = extractJsonObject(raw)
     const validated = RescriptJudgmentSchema.parse(parsedJson)
+    const blocked = unrequestedAction(state, safeRescript, validated.actions)
+    if (blocked) return { judgment: revise(blocked), usedAI: false }
     return {
       judgment: {
         ...validated,

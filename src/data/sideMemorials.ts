@@ -1,3 +1,4 @@
+import { zhengTitle } from '../engine/petitionContinuity'
 import type { GameState, Memorial, ReformId } from '../engine/types'
 
 export interface SideMemorialDef {
@@ -19,6 +20,40 @@ function isReformNotEnacted(state: GameState, reformId: ReformId): boolean {
   const ref = state.reforms?.[reformId]
   if (!ref) return true
   return ref.status !== 'enacted'
+}
+
+function buildZhengInspection(s: GameState): Memorial {
+  return {
+    id: `side_zheng_accounts_${s.turn}`, turn: s.turn,
+    title: '东南海师总兵郑芝龙呈履约清册，请定护航轮值与海税稽核疏',
+    senderId: 'zheng_zhilong', senderName: '郑芝龙', senderTitle: '东南海师总兵',
+    senderFaction: 'pragmatists', category: 'diplomacy', urgency: 'normal',
+    isHistorical: false, isAiGenerated: false, audited: false, resolved: false,
+    content: '臣郑芝龙前奉总兵印，今按约呈上战船、海税二册。适逢商舶候风，若全队留港点验，恐误护航。臣请分班出海，船回再核税引。户部则请先稽账册，再准出洋。伏乞圣裁。',
+    groundTruth: {
+      distortion: 'honest', severity: 'medium',
+      summary: '郑氏水师已挂龙旗，呈册尚待勘合。海商催发船，户部担心延核漏税。',
+      recommendedActionHint: '可先护航安抚水师，或先核旧引追收漏税。',
+    },
+    auditReport: '【厦门密报】船册与在港船数相合，税册却漏列北上两舶。可就港核引，勿将已收关税重复入账。',
+    choices: [
+      {
+        id: 'zheng_escort', label: '依总兵所请，分班出海护航', stampText: '准分班护航，归港核引',
+        tone: 'compromise', description: '郑氏海师羁縻度 +8，本季暂不追税。',
+        actions: [{ type: 'ADJUST_EXTERNAL_POWER', target: 'zhengFleet', delta: 8 }],
+        responseText: '郑氏奉令分班护航，税引留待归港勘合。', chronicleText: '帝准郑芝龙分班护商，归港核引。',
+      },
+      {
+        id: 'zheng_check_tax', label: '命户部先稽旧引，追缴漏税', stampText: '着户部就港稽引，追收漏课',
+        tone: 'rational', description: '太仓收小额漏税，郑氏海师羁縻度 -4。',
+        actions: [
+          { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
+          { type: 'ADJUST_EXTERNAL_POWER', target: 'zhengFleet', delta: -4 },
+        ],
+        responseText: '户部核出两舶漏课，补收后放行，郑氏颇有怨言。', chronicleText: '帝遣户部稽郑氏税册，两舶补课后放行。',
+      },
+    ],
+  }
 }
 
 export const SIDE_MEMORIALS: SideMemorialDef[] = [
@@ -133,8 +168,8 @@ export const SIDE_MEMORIALS: SideMemorialDef[] = [
       turn: s.turn,
       title: '福建水师急报：红毛番武装巨舰泊厦门外海，递书求互市兼愿售铜炮疏',
       senderId: 'zheng_zhilong',
-      senderName: '郑芝龙（闽海水师游击）',
-      senderTitle: '东南海防游击',
+      senderName: '郑芝龙',
+      senderTitle: zhengTitle(s),
       senderFaction: 'pragmatists',
       category: 'diplomacy',
       urgency: 'normal',
@@ -1892,11 +1927,13 @@ export const SIDE_MEMORIALS: SideMemorialDef[] = [
       s.ministers.zheng_zhilong &&
       s.ministers.zheng_zhilong.status !== 'executed' &&
       s.ministers.zheng_zhilong.status !== 'dead' &&
-      !s.flags.zheng_recruited,
-    build: (s) => ({
+      ((!s.flags.zheng_recruited && !s.ministers.zheng_zhilong.office) || !!s.flags.zheng_fleet_commissioned),
+    build: (s) => s.flags.zheng_fleet_commissioned ? buildZhengInspection(s) : ({
       id: `side_zheng_offer_${s.turn}`,
       turn: s.turn,
-      title: '闽海豪枭郑芝龙遣使递降表，愿岁献海税番银并护航东南换朝廷游击官身疏',
+      title: s.flags.zheng_commission_refused
+        ? '郑芝龙前请总兵被驳，今改求福建海防游击、愿输海税疏'
+        : '闽海豪枭郑芝龙遣使递降表，愿岁献海税番银并护航东南换朝廷游击官身疏',
       senderId: 'zheng_zhilong',
       senderName: '福建总兵转呈郑芝龙请抚表',
       senderTitle: '东南海防急议',
@@ -1906,6 +1943,7 @@ export const SIDE_MEMORIALS: SideMemorialDef[] = [
       isHistorical: false,
       isAiGenerated: false,
       content:
+        (s.flags.zheng_commission_refused ? '前次陛下未许总兵之请，郑氏退求游击一职。' : '') +
         '臣等谨奏：纵横东洋南洋、麾下拥千艘武装海舶与三万水手的海上霸主郑芝龙，昨日亲遣心腹乘快船抵福州递呈降表！其言只要朝廷赦其往日私贩之罪、赐一“福建海防游击”正式官身，愿立即为朝廷荡平沿海散盗、护航东南商路，并每年向太仓上缴“海贸岁课”纹银数十万两！然福建言官痛斥“招安海盗有损国威、恐成东南割据大患”，争论不休！',
       groundTruth: {
         distortion: 'honest',
@@ -1944,6 +1982,7 @@ export const SIDE_MEMORIALS: SideMemorialDef[] = [
           description: '保住清流名节，但疲弱的官船被郑氏炮舰暴揍，东南海运更乱、耗银无功！',
           tone: 'harsh',
           actions: [
+            { type: 'SET_FLAG', flag: 'zheng_suppression_ordered', value: true },
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small' },
             { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'small' },
             { type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: -1, tier: 'tiny' },
@@ -1963,6 +2002,7 @@ export const SIDE_MEMORIALS: SideMemorialDef[] = [
             { type: 'ADVANCE_REFORM', reform: 'maritime_trade', stance: 'push', tier: 'large' },
             { type: 'ADJUST_GLOBAL', stat: 'westernTech', sign: 1, tier: 'small' },
             { type: 'SET_FLAG', flag: 'zheng_recruited', value: true },
+            { type: 'SET_FLAG', flag: 'zheng_fleet_commissioned', value: true },
             { type: 'SET_FLAG', flag: 'sea_escape_ready', value: true },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 7 },
           ],

@@ -1970,7 +1970,8 @@ select {
   border: 1px solid rgba(157, 40, 32, 0.34);
   border-radius: 3px;
   background: rgba(157, 40, 32, 0.06);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .choice-desc.funding-line {
@@ -3468,6 +3469,12 @@ select {
   margin: 12px 0;
   line-height: 1.65;
   font-size: 0.85rem;
+}
+.ending-rescripts small {
+  display: block;
+  color: var(--ink-secondary);
+  line-height: 1.7;
+  margin-top: 4px;
 }
 .ending-rescripts summary {
   cursor: pointer;
@@ -7132,3 +7139,27 @@ select {
 }
 .siege-brief th:first-child { text-align: left; }
 .siege-brief .siege-loss { color: #ff9283; }
+
+/* Keep the petition, its unabridged quotation and the seal on the same sheet
+   after rotating a device or resizing a desktop window. */
+@media (max-width: 700px) {
+  .windows-layer:has(#game-window-memorial) { z-index: 58; }
+  #game-window-memorial {
+    left: 8px !important;
+    top: 66px !important;
+    width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 146px);
+  }
+  #game-window-memorial .game-window-header { cursor: default; padding: 9px 10px; }
+  #game-window-memorial .gw-drag-hint { display: none; }
+  #game-window-memorial .game-window-body { padding: 9px; max-height: none !important; }
+  .memorial-sheet-inner { padding: 10px; overflow-wrap: anywhere; }
+  .memorial-tools-row, .custom-rescript-header, .choice-top-row { flex-wrap: wrap; }
+  .choice-stamp, .choice-label { white-space: normal; overflow-wrap: anywhere; }
+  .rescript-review { overflow-wrap: anywhere; }
+  .rescript-footer .btn { margin-left: auto; }
+  .audience-modal-v32 .modal-body { padding: 10px; }
+  .audience-modal-v32 .audience-grid { grid-template-columns: minmax(0, 1fr); }
+  .audience-modal-v32 .form-input { min-width: 0; }
+  .audience-tension-left { flex-wrap: wrap; }
+}

@@ -567,6 +567,11 @@ export function summarizeChoiceDirectionTags(
       case 'DELIVER_GUANNING_DONATION':
         put('army', '军心', '▲', 'good')
         break
+      case 'SETTLE_STORY_FUNDS':
+        if (a.purpose === 'kitchen') put('disaster', '灾情', '▼', 'good')
+        else if (a.purpose === 'four_cities' || a.purpose === 'macau_guns') put('taicang', '太仓', '▼', 'bad')
+        else put('taicang', '太仓', '▲', 'good')
+        break
       case 'FUND_ARMY':
         put('taicang', '太仓', '▼', 'bad')
         put('army', '军心', '▲', 'good')
@@ -625,7 +630,8 @@ export function summarizeChoiceDirectionTags(
         if (a.measure === 'execute' || a.measure === 'imprison' || a.measure === 'dismiss') {
           put('chillingEffect', '寒心', '▲', 'bad')
         } else if (a.measure === 'confiscate') {
-          put('neitang', '内帑', '▲', 'good')
+          if (a.purpose === 'zhou_estate') put('taicang', '太仓', '▲', 'good')
+          else put('neitang', '内帑', '▲', 'good')
           put('chillingEffect', '寒心', '▲', 'bad')
         } else if (a.measure === 'praise' || a.measure === 'pardon') {
           put('chillingEffect', '寒心', '▼', 'good')

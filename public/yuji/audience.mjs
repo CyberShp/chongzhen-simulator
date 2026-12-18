@@ -2,7 +2,7 @@ import { INTERJECTION_TONE_META, extractJsonObject } from './client.mjs'
 import { pending, play, dateName, figures, reports } from './game.mjs'
 import { talentList } from './talent.mjs'
 import { catalogue, interpret } from './rescript.mjs'
-import { roster, debate } from './council.mjs'
+import { roster, debate, accountAnswer } from './council.mjs'
 
 // Use the original audience's pressure scale and delivery instructions.
 export const tones=INTERJECTION_TONE_META
@@ -74,7 +74,8 @@ export async function consult(s,ctx,send,signal){
   // Read direct questions of fact from today's dispatches. Requests for advice
   // and policy debate still use the selected speakers and model.
   const fact = /(?:太仓|内帑|库银|国库|新饷).{0,8}(?:多少|几何|余额|余银|几万|还剩)|关宁.{0,5}听谁节制|(?:谁|几日|何日|何时).{0,5}(?:交印|接印)|袁崇[焕煥].{0,5}(?:何时|几时|何日).{0,3}(?:到京|抵京)|[孙孫]承宗.{0,8}(?:能否|可否).{0,4}(?:接援|出堡)/.test(ctx.text)
-  if (fact && !cmds.length) return {lines:localLines(s,ctx,cmds,'debate'),warning:''}
+  const account = accountAnswer(s, {...ctx,cmds,orders:memories(s)})
+  if (account || (fact && !cmds.length)) return {lines:localLines(s,{...ctx,account},cmds,'debate'),warning:''}
   let warning=''
   if(send)try{
     const system=ground+'\n你负责乾清宫御前廷议。'+tones[ctx.tone].promptDirective+

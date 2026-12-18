@@ -1,10 +1,10 @@
 import { orderBlockReason, SOUTHERN_PREP_COST } from '../engine/actions'
-import { choiceBlockReason, staleMemorialReason } from '../engine/cabinetDraft'
+import { choiceBlockReason, evaluateCabinetDraft, staleMemorialReason } from '../engine/cabinetDraft'
 import { fundingAt, fundingPreview } from '../engine/fundingPreview'
 import { previewReformFunding } from '../engine/reforms'
 import { operationRegion } from '../engine/warfare'
 import type { GameState, Memorial } from '../engine/types'
-import type { RescriptJudgeResult } from './rescriptJudge'
+import { rescriptActions, type RescriptJudgeResult } from './rescriptJudge'
 import { ARMY_LABELS, REFORM_LABELS, REGION_LABELS, type RescriptJudgment } from './schemas'
 
 export interface RescriptReview {
@@ -13,6 +13,7 @@ export interface RescriptReview {
   text: string
   result: RescriptJudgeResult
   auditOnly: boolean
+  keepOpen: boolean
   instructions: string[]
 }
 
@@ -39,7 +40,7 @@ function describe(state: GameState, actions: RescriptJudgment['actions'], i: num
     case 'FORTIFY_REGION':
     case 'DRILL_ARMY': return fundingAt(state, actions, i)
     case 'ALLOCATE_SILVER': return (a.treasury === 'taicang' ? '太仓' : '内帑') + (a.direction === 'collect' ? '征收' : '拨银')
-    case 'TRANSFER_NEITANG_TO_TAICANG': return '拨内帑补太仓'
+    case 'TRANSFER_NEITANG_TO_TAICANG': return fundingAt(state, actions, i)
     case 'ADJUST_SANXIANG': return a.delta > 0 ? '加派三饷' : '减免三饷'
     case 'MILITARY_OPERATION': return operationRegion(a) === 'jingji' ? '固守京师九门' : (a.target === 'qing' ? '对后金' : '对流寇') + { attack: '进剿', defend: '固守', pacify: '招抚' }[a.stance]
     case 'POLICY_TOGGLE': {
@@ -58,13 +59,13 @@ export function reviewRescript(state: GameState, runId: number, target: Memorial
   const { matchedChoice, judgment } = result
   const stale = staleMemorialReason(state, target)
   if (stale) return stale
-  const actions = judgment.actions
+  const actions = rescriptActions(result)
   const audits = actions.filter((a) => a.type === 'LAUNCH_SECRET_AUDIT')
   if (!matchedChoice && !actions.length) return result.usedAI ? '未拟出可执行的旨意，请改拟。' : judgment.ministerResponse
-  const blocked = matchedChoice ? choiceBlockReason(state, target, matchedChoice) : orderBlockReason(state, actions)
+  const blocked = matchedChoice ? choiceBlockReason(state, target, { ...matchedChoice, actions }, result.plan?.ticketAt) : orderBlockReason(state, actions)
   if (blocked) {
     if (!blocked.startsWith('太仓无银')) return blocked
-    return fundingPreview(state, matchedChoice?.actions ?? actions).join('') || blocked
+    return fundingPreview(state, actions).join('') || blocked
   }
   if (!matchedChoice && audits.length) {
     if (target.audited) return '本折已有密报，请阅后另拟批法。'
@@ -72,11 +73,38 @@ export function reviewRescript(state: GameState, runId: number, target: Memorial
     if (actions.length > 1) return '请先单批密查，待呈报后再行裁决。'
   }
   const auditOnly = !matchedChoice && actions.length === 1 && audits.length === 1
-  const instructions = matchedChoice
-    ? [`照「${matchedChoice.stampText}」办理`, matchedChoice.description, ...fundingPreview(state, matchedChoice.actions)]
-    : actions.flatMap((_, i) => describe(state, actions, i))
+  const instructions: string[] = []
+  if (matchedChoice) {
+    const index = result.plan?.ticketAt ?? 0
+    const signature = [`照「${matchedChoice.stampText}」办理`, matchedChoice.description]
+    const preceding = actions.slice(0, index).flatMap((_, i) => fundingAt(state, actions, i))
+    instructions.push(...preceding, ...signature)
+    for (const [i, action] of actions.entries()) {
+      if (i < index) continue
+      if (action.type === 'DISCIPLINE_MINISTER' && action.measure === 'execute') {
+        const id = action.ministerId ?? (action.office && state.offices[action.office])
+        const person = id && state.ministers[id]
+        if (person) instructions.push(person.name + (person.status === 'imprisoned' ? '，系狱' : '') + ' → 处决。人命不可挽回，请核定刑名。')
+      }
+      instructions.push(...fundingAt(state, actions, i))
+    }
+  } else instructions.push(...judgment.actions.flatMap((_, i) => describe(state, judgment.actions, i)))
+  const transferOnly = actions.every(a => a.type === 'TRANSFER_NEITANG_TO_TAICANG')
+  const unrelated = target.id.startsWith('hist_capital_plague_') && actions.every(a =>
+    a.type === 'TRANSFER_NEITANG_TO_TAICANG' || a.type === 'FUND_ARMY' ||
+    (a.type === 'RELIEF_DISASTER' && a.region !== 'jingji'))
+  const keepOpen = !matchedChoice && !target.chainMeta && (transferOnly || unrelated)
+  if (keepOpen) instructions.push((transferOnly ? '本旨仅调款' : '本旨未办京师疫案') + '，原折尚未裁决，仍留御案。')
+  if (matchedChoice) {
+    const advice = evaluateCabinetDraft(state, target)
+    if (advice.recommendedChoiceId) {
+      const agrees = advice.recommendedChoiceId === matchedChoice.id
+      const extra = result.plan?.orders.length ? '另加的钱粮调度出自手批。' : ''
+      instructions.push('原折' + (agrees ? '采纳' : '未采纳') + '首辅' + advice.secretaryName + '的票拟。' + extra)
+    }
+  }
   if (target.chainMeta && !auditOnly && !matchedChoice) {
     instructions.push('这道旨未裁定本案，下季仍奏本回。')
   }
-  return { runId, target, text, result, auditOnly, instructions }
+  return { runId, target, text, result, auditOnly, keepOpen, instructions }
 }

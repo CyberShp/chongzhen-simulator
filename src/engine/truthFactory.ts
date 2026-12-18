@@ -9,7 +9,7 @@ import type {
   ReformId,
   RegionId,
 } from './types'
-import { REBEL_NODE_LABELS } from './warfare'
+
 
 export interface TruthGenerationSeed {
   sender: Minister
@@ -36,15 +36,15 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
       Math.round(state.grainCanalHealth ?? 70)) %
     100
 
-  // Gather active office holders first, fallback to any active/idle minister
   const incumbents = Object.values(state.offices)
     .map((id) => (id ? state.ministers[id] : null))
-    .filter((m): m is Minister => Boolean(m && m.status === 'active'))
-
-  const pool =
-    incumbents.length > 0
-      ? incumbents
-      : Object.values(state.ministers).filter((m) => m.status === 'active' || m.status === 'idle')
+    .filter((m): m is Minister => Boolean(m && m.status === 'active' && m.availableFromTurn <= state.turn))
+  // An unsigned docket keeps the turn playable even if every office is vacant.
+  const pool: Minister[] = incumbents.length ? incumbents : [{
+    id: 'court_registry', name: '通政司', faction: 'pragmatists', status: 'active',
+    office: null, preferredOffices: [], availableFromTurn: 1, courtesyName: '',
+    ability: 50, integrity: 100, loyalty: 50, personality: '', agenda: '', bio: '',
+  }]
 
   // Inspect real-world V2.5 & classic pressures in GameState
   const worstDisasterRegion = (
@@ -67,7 +67,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
 
   const canalHealth = state.grainCanalHealth ?? 70
   const isCanalCrisis = canalHealth < 55
-  const activeRivals = getActiveRivalConflicts(state)
+  const activeRivals = getActiveRivalConflicts(state).filter(({ a, b }) => incumbents.includes(a) && incumbents.includes(b))
   const efficiencyLow = (state.executionEfficiency ?? 0.85) < 0.72
 
   let category: TruthGenerationSeed['category'] = 'fiscal'
@@ -82,7 +82,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     category = canalHealth < 40 ? 'disaster' : 'fiscal'
     urgency = canalHealth < 40 ? 'crisis' : 'urgent'
     focusMode = 'canal'
-  } else if ((activeRivals.length > 0 || efficiencyLow) && hash >= 44 && hash < 60) {
+  } else if (activeRivals.length > 0 && hash >= 44 && hash < 60) {
     category = 'factional'
     urgency = efficiencyLow ? 'urgent' : 'normal'
     focusMode = 'rivals'
@@ -141,9 +141,6 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
       pool.find((m) => m.id !== sender.id && sender.rivals?.includes(m.id)) ??
       pool.find((m) => m.id !== sender.id && m.faction !== sender.faction) ??
       pool.find((m) => m.id !== sender.id) ??
-      Object.values(state.ministers).find(
-        (m) => m.id !== sender.id && (m.status === 'active' || m.status === 'idle'),
-      ) ??
       sender
   }
 
@@ -153,13 +150,14 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     state.emperor.stubbornness * 0.25 +
     state.chillingEffect * 0.25 +
     (efficiencyLow ? 8 : 0)
-  const willDistort = hash < Math.min(84, Math.max(18, Math.round(lieScore)))
+  // Decouple the honesty roll from the low hash range used to select reforms.
+  const willDistort = (hash * 37 + 11) % 100 < Math.min(84, Math.max(18, Math.round(lieScore)))
 
   let distortion: DistortionType = 'honest'
-  if (willDistort) {
+  if (willDistort && incumbents.length) {
     if (focusMode === 'rivals') distortion = 'partisan_slander'
     else if (focusMode === 'reform') {
-      distortion = hash % 2 === 0 ? 'partisan_slander' : 'embezzle_request'
+      distortion = hash % 2 === 0 && rival.id !== sender.id ? 'partisan_slander' : 'embezzle_request'
     } else if (focusMode === 'canal') {
       distortion = category === 'disaster' ? 'underreport_disaster' : 'embezzle_request'
     } else if (category === 'disaster') distortion = 'underreport_disaster'
@@ -171,90 +169,35 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
 
   let summary = ''
   let recommendedActionHint = ''
-  const region: RegionId =
-    focusMode === 'canal'
-      ? state.regions.jiangnan.control < state.regions.central.control
-        ? 'jiangnan'
-        : 'central'
-      : worstDisasterRegion.id
+  const region: RegionId = focusMode === 'canal' ? 'jiangnan' : worstDisasterRegion.id
   const army: ArmyId = worstArrearsArmy.id
-  const rebelNodeLabel = state.rebelCampaign
-    ? REBEL_NODE_LABELS[state.rebelCampaign.currentNode]
-    : '陕豫中原'
-
-  if (focusMode === 'reform' && tenseReform) {
-    const opFactionName = state.factions[tenseReform.opposingFaction].shortName
-    if (distortion === 'honest') {
-      summary = `「${tenseReform.name}」变法进度 ${tenseReform.progress}%，阻力已攀升至 ${tenseReform.resistance}/100（${tenseReform.status === 'stalled' ? '业已停滞' : '濒临反扑'}）。${sender.name}实言相告：${opFactionName}正暗中串联阻挠，非妥协疏通即须铁腕破局。`
-      recommendedActionHint = '阻力高危时宜先妥协降阻或分批推进，避免引发罢市哭庙致变法停摆'
-    } else if (distortion === 'partisan_slander') {
-      summary = `${sender.name}以「${tenseReform.name}」民怨沸腾为由狠劾主推实干官员${rival.name}，实则系${opFactionName}蓄意造势瘫痪变法（当前阻力 ${tenseReform.resistance}），借党争保本派既得利益。`
-      recommendedActionHint = '密查揭穿其借端阻挠变法之图谋，力挺新法可稳住推进节奏'
-    } else {
-      summary = `${sender.name}假借推行「${tenseReform.name}」为名索要巨额疏通经费，实则阳奉阴违、打算一面克扣银两一面暗中拖延新法进度。`
-      recommendedActionHint = '核减虚报经费或密查抄没蠹官，方免新法沦为官吏分肥借口'
-    }
+  const subject = focusMode === 'canal' ? '大运河护漕'
+    : focusMode === 'reform' ? `「${tenseReform?.name}」`
+    : category === 'military' ? `${worstArrearsArmy.name}军需转运` : '户部转运'
+  if (distortion === 'embezzle_request') {
+    summary = `${sender.name}借${subject}虚报经费，请银55万两，其中22万两拟入私囊。`
+    recommendedActionHint = '可核减经费，或密查后追究虚报之责'
+  } else if (focusMode === 'reform' && tenseReform) {
+    summary = `${subject}进度 ${tenseReform.progress}%，阻力 ${tenseReform.resistance}/100。`
+    if (distortion === 'partisan_slander') summary += `${sender.name}借新法受阻构陷${rival.name}，所劾无据。`
+    recommendedActionHint = distortion === 'partisan_slander' ? '核查弹劾依据' : '缓进可降低阻力，强推则可能加剧反弹'
   } else if (focusMode === 'canal') {
-    if (distortion === 'honest') {
-      summary = `江南大运河漕运命脉已跌至 ${Math.round(canalHealth)}/100！河道淤塞兼之沿线流寇灾荒扰攘，若再不疏浚护漕，京畿必闹饥荒、北疆诸军势将断粮！`
-      recommendedActionHint = '急拨治河护漕经费并安抚江南中原，方能保住京师粮道与秋赋'
-    } else if (distortion === 'underreport_disaster') {
-      summary = `大运河多段实已断航淤塞（漕运命脉仅余 ${Math.round(canalHealth)}/100），沿河漕船遭劫、京师米价暗涨，然地方漕运官吏畏罪谎报“河道通畅”，且私吞修堤银两。`
-      recommendedActionHint = '密查揭穿漕运谎报、严办蠹吏并急行护漕，可立止京畿粮荒'
-    } else {
-      summary = `${sender.name}以抢修大运河漕运（现仅 ${Math.round(canalHealth)}/100）为名狮子大开口虚报治河专款，其中近半拟作河道衙门与门生分肥。`
-      recommendedActionHint = '密查核价挤干水分并派清官督办护漕，既省太仓又救漕运'
-    }
-  } else if (focusMode === 'rivals' && rivalPair) {
-    const effPct = Math.round((state.executionEfficiency ?? 0.85) * 100)
-    if (distortion === 'partisan_slander') {
-      summary = `${sender.name}与${rival.name}同列要津却素为死敌，互相扯皮推诿已致朝堂政令通达率跌至 ${effPct}%！此番弹劾实乃趁机倾轧政敌、借刀杀人。`
-      recommendedActionHint = '密查斥责门户倾轧，或调整内阁人事避开政敌同朝内耗，可立升政令通达率'
-    } else {
-      summary = `因朝堂政敌内耗与寒心积重，当前政令通达率仅余 ${effPct}%，内外有司阳奉阴违；${sender.name}趁机据实陈情（亦暗夹排挤${rival.name}之心）。`
-      recommendedActionHint = '化解政敌同朝僵局、安抚低落派系，方能恢复政令畅通'
-    }
+    summary = `大运河漕运仅余 ${Math.round(canalHealth)}/100。` + (distortion === 'honest' ? '' : '奏称通畅，实系瞒报。')
+    recommendedActionHint = '加固江南沿河城防可兼顾护漕'
+  } else if (focusMode === 'rivals') {
+    summary = `${sender.name}与${rival.name}素有嫌隙，政令通达率 ${Math.round(state.executionEfficiency * 100)}%。`
+    if (distortion === 'partisan_slander') summary += '此番弹劾并无实据。'
+    recommendedActionHint = '慎断门户是非，勿轻信一面之词'
+  } else if (category === 'disaster') {
+    summary = `${worstDisasterRegion.name}灾情 ${worstDisasterRegion.disaster}/100。` + (distortion === 'honest' ? '' : '地方瞒灾并侵吞赈粮。')
+    recommendedActionHint = '太仓拨银赈济可缓解灾情'
+  } else if (category === 'military') {
+    summary = describeArmy(state, army)
+    if (distortion === 'inflate_victory') summary += '所报斩首两千三百余系杀良冒功。'
+    recommendedActionHint = distortion === 'honest' ? '拨饷可提振士气' : '先核实军功，再议赏银'
   } else {
-    switch (distortion) {
-      case 'honest':
-        if (category === 'disaster') {
-          summary = `${worstDisasterRegion.name}确有严重灾荒（灾情 ${worstDisasterRegion.disaster}），上奏人据实泣请赈济，无虚报。`
-          recommendedActionHint = '拨款赈灾可有效压制灾情与流寇蔓延'
-        } else if (category === 'military') {
-          const supplyNote =
-            worstArrearsArmy.supplyStatus === 'cut'
-              ? '且漕粮断绝陷入断粮险境'
-              : worstArrearsArmy.supplyStatus === 'strained'
-                ? '且前线补给吃紧'
-                : ''
-          summary = `${worstArrearsArmy.name}实欠饷 ${worstArrearsArmy.arrearsMonths} 个月${supplyNote}，加之流寇锋芒已逼至${rebelNodeLabel}，军心浮动属实，亟需补饷安抚。`
-          recommendedActionHint = '及时补饷、保漕运或跨区调兵驰援可防冬春兵变'
-        } else {
-          summary = `国库收支确然吃紧（太仓仅存 ${Math.round(state.fiscal.taicang)} 万两），所陈利弊大抵属实。`
-          recommendedActionHint = '宜开源节流或稳步推进财税变法'
-        }
-        break
-
-      case 'underreport_disaster':
-        summary = `${worstDisasterRegion.name}实已饿殍枕藉（真实灾情 ${worstDisasterRegion.disaster}），然地方官畏罪粉饰太平、将重灾轻报为“微旱无碍”，且私吞前番赈粮。`
-        recommendedActionHint = '密查揭穿后严办瞒报官吏并直接放粮，可大振民心'
-        break
-
-      case 'inflate_victory':
-        summary = `${worstArrearsArmy.name}所报“大捷斩首千余”多系杀良冒功、虚报战果；前线流寇实已进逼${rebelNodeLabel}，官军损兵折将，只为骗赏逃罪。`
-        recommendedActionHint = '若轻信封赏将助长军纪败坏；密查严核方能整饬军风'
-        break
-
-      case 'embezzle_request':
-        summary = `${sender.name}以紧急军饷/河工为名请拨巨款，实则其中四成拟作各部“冰敬炭敬”与中饱私囊，真实缺口远小于奏报。`
-        recommendedActionHint = '减半核拨并令厂卫暗查，或直接抄没贪墨银两充实内帑'
-        break
-
-      case 'partisan_slander':
-        summary = `${sender.name}表面痛陈${rival.name}失职误国，实乃党同伐异、借机倾轧政敌；${rival.name}虽有小疵，然尚属办事实干之臣。`
-        recommendedActionHint = '若听信谗言下狱忠臣，将致朝野寒心暴涨；密查后驳回弹劾反可稳住朝局'
-        break
-    }
+    summary = `太仓实存 ${state.fiscal.taicang} 万两。`
+    recommendedActionHint = '可酌情劝捐或以内帑补贴太仓'
   }
 
   return {
@@ -267,11 +210,22 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     groundTruth: {
       distortion,
       summary,
-      region,
-      army,
-      involvedMinisterId: distortion === 'partisan_slander' ? rival.id : sender.id,
+      region: category === 'disaster' || focusMode === 'canal' ? region : undefined,
+      army: category === 'military' ? army : undefined,
+      involvedMinisterId: distortion === 'partisan_slander' ? rival.id : incumbents.length ? sender.id : undefined,
       severity: urgency === 'crisis' ? 'large' : urgency === 'urgent' ? 'medium' : 'small',
       recommendedActionHint,
     },
   }
+}
+
+export function describeArmy(state: GameState, id: ArmyId): string {
+  const army = state.armies[id]
+  const location = army.inTransitTo
+    ? `正向${state.regions[army.inTransitTo].name}行军`
+    : `驻防${state.regions[army.region].name}`
+  const supply = army.supplyStatus === 'cut' ? '补给断绝'
+    : army.supplyStatus === 'strained' ? '补给吃紧' : army.supplyStatus === 'supplied' ? '补给正常' : '补给待核'
+  const pay = army.arrearsMonths ? `欠饷 ${army.arrearsMonths} 月` : '饷银已清'
+  return `${army.name}${location}，${supply}，${pay}，士气 ${army.morale}/100。`
 }

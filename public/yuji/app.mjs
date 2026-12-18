@@ -1,5 +1,6 @@
-import { start, pending, desk, play, replay, reports, business, dateName, figures, metrics, fmt, effects, verdict } from './game.mjs'
+import { start, pending, desk, play, replay, reports, business, dateName, figures, metrics, fmt, effects, verdict, firstDivergence } from './game.mjs'
 import { seasons } from './frontier.mjs'
+import { riotProgress } from './ledger.mjs'
 import { talentList } from './talent.mjs'
 import { portrait, sigil, symbol } from './art.mjs'
 import { examples } from './examples.mjs'
@@ -87,6 +88,11 @@ function fileList(){
 }
 function watch(){
   const fx=effects(s),m=s.money
+  let tip=s.turn===1?'想让二将冬天就办差，今秋先发两封访书。':'额外差事每件用一次余暇，裁折不扣。'
+  if(m.riot){
+    tip=m.negotiate?'交涉已准。查钱粮，核对乱后实领与余粮。':s.turn<5?'先从边防遣使交涉，再查钱粮、安排补发。':
+      s.decisions.some(d=>d.id==='answer')?'秋议已毕，未能交涉。可从起居注回看宁远急报。':'本季在宁远急报中议定交涉，另从钱粮安排补发。'
+  }
   const pairs=[['阁中主笔',fx.chief],['新案拟票',fx.days+' 日'],['司礼掌印',s.court.secretary],['东厂差遣',s.court.factory],['厂印公权',fx.power+' / 100'],['宁远',m.riot?'营门聚哗':m.hungry?'连缺粮 '+m.hungry+' 日':'军心 '+m.morale]]
   return '<aside class="watch"><div class="head"><b>御前差事</b><small>余 '+s.ap+' 次</small></div>'+
     btn('open talent','<span class="cast">'+portrait('lu')+portrait('cao')+portrait('yuan')+'</span><span><b>访贤授差　→</b><small>卢象升 · 曹变蛟 · 袁崇焕等</small></span>','find')+
@@ -94,7 +100,7 @@ function watch(){
     '<div class="head"><b>案头简报</b><small>银以万两计</small></div><dl>'+
     join(pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+text(v)+'</dd></div>'))+
     '</dl>'+(!s.ap&& !s.night?btn('night','秉烛夜批 · 多办一差','line'):'')+
-    '<p class="tip">'+(m.riot?'查钱粮、催交付。可从边防遣使，或在元年秋议定交涉。':s.turn===1?'想让二将冬天就办差，今秋先发两封访书。':'额外差事每件用一次余暇，裁折不扣。')+'</p></aside>'
+    '<p class="tip">'+tip+'</p></aside>'
 }
 function changeLine(d){
   return d.changes.length?'<div class="changes">'+join(d.changes.map(v=>'<span>'+text(v)+'</span>'))+'</div>':''
@@ -151,6 +157,7 @@ function transit(){
 function reportPanel(group){
   const rows=reports(s,group)
   return toolsHeading()+(group==='finance'?transit():'')+
+    (s.money.riot&&(group==='finance'||group==='defense')?'<section class="report"><h3>宁远 · 平息条件</h3><p>'+text(riotProgress(s.money))+'</p></section>':'')+
     (group==='defense'?'<div class="route"><b>京师</b><i>蓟镇</i><i>山海关</i><b>宁远</b></div><p class="tip">急递一程八日，粮车经官道三十六日。核票、候车、受阻另计。</p>':'')+
     extras(group)+join(rows.map(r=>'<section class="report"><h3>'+text(r.title)+'</h3><p>'+text(r.text)+'</p></section>'))+
     (group==='finance'?'<details><summary>按日查全部收发 · '+s.money.journal.length+' 笔</summary>'+scrollReport(s.money.journal.map(a=>'第'+a.day+'日　'+a.text))+'</details>':'')
@@ -219,6 +226,7 @@ function comparison(){
   const ref=choices[duel]
   if(!ref)return '<p>尚无对照卷。</p>'
   const b=replay(ref.log),a=s.records[branch-1],r=b.records[branch-1]
+  const fork=firstDivergence(s,b)
   const diffs=metrics.filter(([k])=>a.values[k]!==r.values[k])
   const row=([k,title,u=''])=>{
     const l=a.values[k],rr=r.values[k]
@@ -227,7 +235,11 @@ function comparison(){
   }
   const acts=x=>x.choices.map(d=>d.kind==='extra'?d.title+' · '+d.label:d.label)
   return '<label class="select">与哪一局对照<select id="alternative">'+join(choices.map((x,i)=>'<option value="'+i+'" '+(duel===i?'selected':'')+'>'+text(x.name)+'</option>'))+'</select></label>'+
-    '<p>'+text(ref.description)+'</p><div class="tabs">'+join(seasons.map((item,i)=>btn('compareTurn '+(i+1),ord[i]+' '+item.title,i+1===branch?'chosen':'')))+'</div>'+
+    '<p>'+text(ref.description)+'</p>'+
+    (fork?'<section class="report"><h3>首次分岔 · '+dateName(fork.turn)+'</h3>'+
+      '<p>本局　'+text(fork.current)+'<br>对照　'+text(fork.other)+'</p>'+
+      btn('branch '+fork.index,'回到本局这一笔之前　↗','link')+'</section>':'<p>两局所下的旨意完全相同。</p>')+
+    '<div class="tabs">'+join(seasons.map((item,i)=>btn('compareTurn '+(i+1),ord[i]+' '+item.title,i+1===branch?'chosen':'')))+'</div>'+
     '<p class="tip">同一开局，按实下过的旨逐笔重演。差值为本局减对照局。各季可切换。</p>'+
     '<p>'+dateName(branch)+'　·　'+diffs.length+' 项有别</p><table><thead><tr><th>事项</th><th>本局</th><th>对照</th><th>差值</th></tr></thead><tbody>'+
     join([...diffs,...metrics.filter(x=>!diffs.includes(x))].map(row))+'</tbody></table>'+

@@ -2,17 +2,18 @@ import { Archive, BookMarked, BookOpen, Compass, Cpu, Play, RotateCcw, Scroll, S
 import { useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { ACHIEVEMENTS_CATALOG, ENDINGS_CATALOG } from '../data/codexCatalog'
-import { IMPERIAL_MANDATES } from '../engine/mandates'
-import { HISTORICAL_SCENARIOS } from '../engine/scenarios'
+import { formatImperialDate } from '../engine/dateUtils'
+import { IMPERIAL_MANDATES, mandateFunds } from '../engine/mandates'
+import { HISTORICAL_SCENARIOS, getScenarioDef, scenarioFunds } from '../engine/scenarios'
 import type { Difficulty, ImperialMandateId, ScenarioId } from '../engine/types'
 import { useCodexStore } from '../store/codexStore'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
 
 const MANDATE_SHORT_HINTS: Record<ImperialMandateId, { gain: string; cost: string }> = {
-  canonical_crisis: { gain: '标准均衡·全线自由', cost: '无先发银粮扶持' },
+  canonical_crisis: { gain: '沿用剧本国势', cost: '无先发银粮扶持' },
   fiscal_reformer: { gain: '太仓+30·商税宗禄30%', cost: '东林勋贵警觉-12' },
-  western_enlightenment: { gain: '西学+22·火器40%开海25%', cost: '太仓-12·清流非议' },
+  western_enlightenment: { gain: '西学+22·火器40%开海25%', cost: '太仓至多扣12·清流非议' },
   iron_eunuch_purge: { gain: '内帑+45·威望+10·京营30%', cost: '猜忌+14·寒心+14' },
   southern_contingency: { gain: '南迁+28·漕运+12·留都强', cost: '威望-10·辽东承压' },
 }
@@ -34,7 +35,8 @@ export function TitleScreen() {
 
   const aiReady = isAIConfigured(aiConfig)
   const activeMandate = IMPERIAL_MANDATES.find((m) => m.id === mandate) ?? IMPERIAL_MANDATES[0]
-  const activeScenario = HISTORICAL_SCENARIOS.find((s) => s.id === scenarioId) ?? HISTORICAL_SCENARIOS[0]
+  const activeScenario = getScenarioDef(scenarioId)
+  const funds = mandateFunds(scenarioFunds(scenarioId, difficulty), mandate)
   const unlockedEndingsCount = Object.keys(codex.unlockedEndings).length
   const unlockedAchievementsCount = codex.unlockedAchievements.length
 
@@ -46,9 +48,9 @@ export function TitleScreen() {
 
       <section className="title-content">
         <div className="title-era-line">
-          <span>天启七年 · 丁卯仲秋</span>
+          <span>{formatImperialDate(activeScenario.startTurn)}</span>
           <span>·</span>
-          <span>大明十七年危局政略 · V3.2</span>
+          <span>大明十七年危局政略</span>
         </div>
 
         <div className="title-heading-row">
@@ -63,9 +65,8 @@ export function TitleScreen() {
         </a>
 
         <p className="title-subtitle">
-          天启七年八月，十七岁的信王朱由检步入乾清宫。殿外魏忠贤党羽环伺，关外八旗铁骑虎视，
-          西北赤地千里、太仓银库见底。你将亲手批阅每一份真假难辨的奏折，在东林清议、内阁票拟、
-          厂卫密查、多阶段变法与双线决战之间，寻找那条几乎不存在的破局生路。
+          {activeScenario.summary}
+          第 67 季迎来崇祯十七年春。届时若胜负未分，最迟于第 80 季定局。
         </p>
 
         {/* V3.0 Three Historical Scenarios Selector */}
@@ -73,7 +74,7 @@ export function TitleScreen() {
           <div className="mandate-section-head">
             <span className="mandate-section-title">
               <Compass size={13} color="#e5bc69" />
-              选择历史剧本（全本 / 中局 / 极限速通）
+              选择剧本（全本 / 中局 / 绝境推演）
             </span>
             <span className="mandate-section-rec">
               {activeScenario.eraLabel} · {activeScenario.targetLengthLabel}
@@ -195,6 +196,10 @@ export function TitleScreen() {
               <strong>{activeMandate.title}</strong>
               <span>{activeMandate.subtitle}</span>
             </div>
+            <div className="mandate-detail-tagline" aria-live="polite">
+              <strong>开局钱粮</strong>
+              <span>太仓 {funds.taicang} 万两 · 内帑 {funds.neitang} 万两（已计难度与遗诏）</span>
+            </div>
             <div className="mandate-detail-cols">
               <div className="mandate-detail-list">
                 {activeMandate.bonuses.map((b, idx) => (
@@ -225,7 +230,7 @@ export function TitleScreen() {
             }}
           >
             <Play size={16} />
-            登基执政（新开一局）
+            开始执政（新开一局）
           </button>
 
           {hasSavedGame && (

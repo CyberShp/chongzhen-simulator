@@ -1,6 +1,7 @@
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
 import type {
   ActionTier,
+  FactionId,
   GameState,
   MemoryRecord,
   Minister,
@@ -621,6 +622,97 @@ function deactivateReformBenefits(state: GameState, reformId: ReformId): void {
   }
 }
 
+export const REFORM_INTERESTS: Record<ReformId, { loss: string; ally?: FactionId }> = {
+  maritime_trade: { loss: '开海动摇东林守禁派的祖制主张' },
+  commercial_tax: { loss: '清丈追缴隐田商税，东林乡绅与勋贵失去避税之利', ally: 'nobles' },
+  western_firearms: { loss: '火器局分走工部钱粮，东林守旧派丧失议政主导权' },
+  clan_stipend_cut: { loss: '核减宗禄，勋贵宗亲失去冒领的禄米' },
+  jingying_overhaul: { loss: '核对兵籍，勋贵与监军太监失去空饷', ally: 'eunuch' },
+}
+
+type FundedStance = 'push' | 'compromise' | 'concede'
+
+export function previewReformFunding(
+  state: GameState,
+  id: ReformId,
+  stance: FundedStance,
+  tier: ActionTier = 'small',
+) {
+  const reform = state.reforms[id]
+  const opponent = state.factions[reform.opposingFaction]
+  const ally = REFORM_INTERESTS[id].ally
+  const sponsor = evaluateReformSponsor(state, id)
+  const push = stance === 'push'
+  const crisis = stance === 'concede'
+  const cost = crisis ? 10 : push ? SILVER_COST_BY_TIER[tier] : Math.round(SILVER_COST_BY_TIER[tier] * 0.55)
+  const paid = clamp(Math.floor(state.fiscal.taicang), 0, cost)
+  const ratio = paid / cost
+  const scale = (value: number) => Math.round(value * ratio)
+  const speed = clamp(state.executionEfficiency || 0.85, 0.45, 1.05) * sponsor.speedMultiplier
+  const base = PROGRESS_BY_TIER[tier] * speed
+  const fullProgress = crisis ? 5 : push ? Math.max(6, Math.round(base)) : Math.max(4, Math.round(base * 0.45))
+  const progress = Math.min(100, reform.progress + scale(fullProgress))
+  const enacted = progress >= 100 && paid > 0
+
+  // Discontent among those losing privileges makes the next push harder.
+  const backlash = (opponent.influence >= 60 ? 6 : 0) + (opponent.satisfaction < 35 ? 4 : 0)
+    + (ally && state.factions[ally].satisfaction < 35 ? 2 : 0)
+  const pressure = Math.max(2, RESISTANCE_BY_TIER[tier] + backlash + sponsor.resistanceDelta)
+  const relief = crisis ? 26 : Math.round(RESISTANCE_BY_TIER[tier] * 1.15)
+  const resistance = clamp(reform.resistance + (push ? scale(pressure) : -scale(relief)), 0, 100)
+  const stalled = reform.status === 'stalled' && !enacted && resistance >= 65 && !(crisis && paid === cost)
+  const prestigeLoss = stance === 'compromise' && (tier === 'medium' || tier === 'large') ? scale(2) : 0
+  const satisfaction: [FactionId, number][] = []
+  const affect = (faction: FactionId, delta: number) => {
+    const before = state.factions[faction].satisfaction
+    satisfaction.push([faction, clamp(before + delta, 0, 100) - before])
+  }
+  const loss = Math.max(3, Math.round(pressure * 0.42))
+  affect(reform.opposingFaction, push ? -scale(loss) : scale(crisis ? 8 : Math.round(relief * 0.35)))
+  if (push) {
+    if (ally) affect(ally, -scale(loss / 2))
+    affect('pragmatists', scale(3))
+  }
+  const signed = (n: number) => n > 0 ? '+' + n : String(n)
+  const funding = `太仓应拨 ${cost} 万，实拨 ${paid} 万`
+  const details = [
+    `进度 +${progress - reform.progress}%`, `阻力 ${signed(resistance - reform.resistance)}`,
+    ...satisfaction.map(([key, delta]) => `${state.factions[key].shortName}满意 ${signed(delta)}`),
+    prestigeLoss ? `威望 -${Math.min(state.emperor.prestige, prestigeLoss)}` : '',
+    enacted ? '随后颁行成法，另计成法奖益与降阻' : stalled ? '仍停滞' : resistance >= 65 ? '有受阻风险' : '',
+  ].filter(Boolean).join(' · ')
+  const summary = funding + ' · ' + (paid ? details : '经费不足，无法办理')
+  return { cost, paid, progress, resistance, stalled, prestigeLoss, satisfaction, summary }
+}
+
+function fundReform(state: GameState, id: ReformId, stance: FundedStance, tier?: ActionTier) {
+  const reform = state.reforms[id]
+  const plan = previewReformFunding(state, id, stance, tier)
+  const warnings: string[] = []
+  const effectSummaries: string[] = []
+  const label = { push: '强力推进', compromise: '缓进妥协', concede: '让利疏通' }[stance]
+  const summary = `${label}「${reform.name}」${plan.summary}`
+  if (!plan.paid) return { effectSummaries, warnings: [summary] }
+  if (plan.paid < plan.cost) warnings.push(`太仓银不足，「${reform.shortName}」按实拨比例折减`)
+
+  state.fiscal.taicang -= plan.paid
+  reform.progress = plan.progress
+  reform.resistance = plan.resistance
+  reform.status = plan.stalled ? 'stalled' : 'pushing'
+  if (!plan.stalled) reform.pendingCrisis = null
+  for (const [key, delta] of plan.satisfaction) state.factions[key].satisfaction += delta
+  state.emperor.prestige = clamp(state.emperor.prestige - plan.prestigeLoss, 0, 100)
+  effectSummaries.push(summary + (stance === 'concede' ? '' : formatSponsorSummarySuffix(evaluateReformSponsor(state, id))))
+  if (reform.progress >= 100) {
+    effectSummaries.push(activateReformBenefits(state, id))
+  } else if (stance === 'push' && reform.resistance >= 75) {
+    warnings.push(`「${reform.shortName}」阻力飙升至 ${reform.resistance}！${REFORM_CRISIS_TEMPLATES[id].title}恐将爆发。`)
+    pushReformMemory(state, plan.satisfaction.filter(([, delta]) => delta < 0).map(([key]) => key),
+      `陛下强推「${reform.name}」，${REFORM_INTERESTS[id].loss}，阻力达 ${reform.resistance}。`, 6)
+  }
+  return { effectSummaries, warnings }
+}
+
 export function advanceReform(
   state: GameState,
   reformId: ReformId,
@@ -636,9 +728,6 @@ export function advanceReform(
   }
 
   const opposingFaction = state.factions[reform.opposingFaction]
-  const efficiency = clamp(state.executionEfficiency || 0.85, 0.45, 1.05)
-  const sponsor = evaluateReformSponsor(state, reformId)
-  const sponsorSuffix = formatSponsorSummarySuffix(sponsor)
 
   // Handle already enacted reform
   if (reform.status === 'enacted') {
@@ -682,93 +771,7 @@ export function advanceReform(
     return { effectSummaries, warnings }
   }
 
-  if (stance === 'compromise') {
-    const cost = Math.max(2, Math.round(SILVER_COST_BY_TIER[tier] * 0.55))
-    const paid = Math.min(cost, Math.round(state.fiscal.taicang))
-    state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
-
-    const resistDrop = Math.round(RESISTANCE_BY_TIER[tier] * 1.15)
-    const progGain = Math.max(
-      4,
-      Math.round(PROGRESS_BY_TIER[tier] * 0.45 * efficiency * sponsor.speedMultiplier),
-    )
-    reform.resistance = clamp(reform.resistance - resistDrop, 0, 100)
-    reform.progress = clamp(reform.progress + progGain, 0, 100)
-    reform.pendingCrisis = null
-    if (
-      reform.status === 'idle' ||
-      reform.status === 'aborted' ||
-      (reform.status === 'stalled' && reform.resistance < 65)
-    ) {
-      reform.status = 'pushing'
-    }
-    opposingFaction.satisfaction = clamp(
-      opposingFaction.satisfaction + Math.round(resistDrop * 0.35),
-      0,
-      100,
-    )
-    if (tier === 'medium' || tier === 'large') {
-      state.emperor.prestige = clamp(state.emperor.prestige - 2, 0, 100)
-    }
-
-    if (reform.progress >= 100) {
-      effectSummaries.push(activateReformBenefits(state, reformId))
-    } else {
-      effectSummaries.push(
-        `怀柔疏通「${reform.name}」（耗银 ${paid} 万两）：进度 +${progGain}%（达 ${reform.progress}%），阻力 -${resistDrop}（余 ${reform.resistance}）${sponsorSuffix}`,
-      )
-    }
-    return { effectSummaries, warnings }
-  }
-
-  // stance === 'push' (强推硬闯)
-  const cost = SILVER_COST_BY_TIER[tier]
-  const paid = Math.min(cost, Math.round(state.fiscal.taicang))
-  state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
-  const fundingRatio = cost > 0 ? Math.max(0.45, paid / cost) : 1
-  if (paid < cost) {
-    warnings.push(`太仓银不足，推进「${reform.shortName}」经费短缺，成效受限`)
-  }
-
-  const progGain = Math.max(
-    6,
-    Math.round(PROGRESS_BY_TIER[tier] * fundingRatio * efficiency * sponsor.speedMultiplier),
-  )
-  const factionPushback = opposingFaction.influence >= 60 ? 6 : 0
-  const resistGain = Math.max(
-    2,
-    RESISTANCE_BY_TIER[tier] + factionPushback + sponsor.resistanceDelta,
-  )
-
-  reform.progress = clamp(reform.progress + progGain, 0, 100)
-  reform.resistance = clamp(reform.resistance + resistGain, 0, 100)
-  reform.status = 'pushing'
-
-  const satLoss = Math.max(3, Math.round(resistGain * 0.42))
-  opposingFaction.satisfaction = clamp(opposingFaction.satisfaction - satLoss, 0, 100)
-  state.factions.pragmatists.satisfaction = clamp(state.factions.pragmatists.satisfaction + 3, 0, 100)
-
-  if (reform.resistance >= 75) {
-    warnings.push(
-      `「${reform.shortName}」阻力飙升至 ${reform.resistance}！朝野暗潮汹涌，随时恐爆发罢市死谏！`,
-    )
-    pushReformMemory(
-      state,
-      [reform.opposingFaction],
-      `陛下不顾激烈反对强推「${reform.name}」（阻力达 ${reform.resistance}），${opposingFaction.shortName}怨气沸腾。`,
-      6,
-    )
-  }
-
-  if (reform.progress >= 100) {
-    effectSummaries.push(activateReformBenefits(state, reformId))
-  } else {
-    effectSummaries.push(
-      `强力推进「${reform.name}」（耗银 ${paid} 万两）：进度 +${progGain}%（达 ${reform.progress}%），阻力 +${resistGain}（达 ${reform.resistance}）${sponsorSuffix}`,
-    )
-  }
-
-  return { effectSummaries, warnings }
+  return fundReform(state, reformId, stance, tier)
 }
 
 /**
@@ -826,36 +829,7 @@ export function resolveReformCrisis(
     return { effectSummaries, warnings }
   }
 
-  if (mode === 'concede') {
-    const cost = 10
-    const paid = Math.min(cost, Math.max(0, Math.round(state.fiscal.taicang)))
-    state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - paid))
-    const scale = paid >= cost ? 1 : Math.max(0.25, paid / cost)
-    const resistDrop = paid >= cost ? 26 : Math.max(6, Math.round(26 * scale))
-    const progGain = paid >= cost ? 5 : Math.max(1, Math.round(5 * scale))
-    const satGain = paid >= cost ? 8 : Math.max(2, Math.round(8 * scale))
-
-    if (paid < cost) {
-      warnings.push(
-        `太仓银不足 ${cost} 万两，仅拨 ${paid} 万两疏通「${crisisTitle}」，降阻与安抚成效按比例折减`,
-      )
-    }
-
-    reform.pendingCrisis = null
-    reform.status = 'pushing'
-    reform.resistance = clamp(reform.resistance - resistDrop, 0, 100)
-    reform.progress = clamp(reform.progress + progGain, 0, 100)
-    opposingFaction.satisfaction = clamp(opposingFaction.satisfaction + satGain, 0, 100)
-
-    if (reform.progress >= 100) {
-      effectSummaries.push(activateReformBenefits(state, reformId))
-    } else {
-      effectSummaries.push(
-        `让利疏通「${crisisTitle}」（太仓支出 ${paid} 万两）：解除停滞、阻力 -${resistDrop}（余 ${reform.resistance}）、进度 +${progGain}%（达 ${reform.progress}%），${opposingFaction.shortName}满意 +${satGain}`,
-      )
-    }
-    return { effectSummaries, warnings }
-  }
+  if (mode === 'concede') return fundReform(state, reformId, 'concede')
 
   // mode === 'audit_escort' (厂卫督办)
   const neitangCost = 8

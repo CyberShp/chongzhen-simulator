@@ -1,3 +1,4 @@
+import { canServe } from './personnel'
 import { formatImperialDate } from './dateUtils'
 import { countEnactedReforms } from './reforms'
 import type { EndingResult, GameState } from './types'
@@ -21,6 +22,7 @@ function makeEnding(
 export function evaluateEndings(state: GameState): EndingResult | null {
   if (state.ending) return state.ending
 
+  const wangPresent = canServe(state.ministers.wang_chengen, state.turn)
   const enactedReforms = countEnactedReforms(state)
   const rebelsAtBeijingGate = state.rebelCampaign?.currentNode === 'beijing_gate'
   const rebelGateBreached =
@@ -33,7 +35,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
     return makeEnding(state, {
       id: 'die_for_country',
       title: '焦劳崩逝·鞠躬尽瘁',
-      subtitle: '十七年未敢一日安枕，终以身殉',
+      subtitle: '即位以来未敢一日安枕，终以身殉',
       templeName: '思宗 · 烈皇帝',
       tier: 'tragic',
       summary:
@@ -137,7 +139,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
         templeName: '烈宗 · 武毅皇帝',
         tier: 'tragic',
         summary:
-          '京师危在旦夕，你拒绝劝降、亦不忍独活，亲披御甲登城督战，与王承恩及残余忠勇之士力战德胜门至最后一刻。虽未能挽狂澜于既倒，然“天子守国门，君王死社稷”之气节震铄古今。',
+          `京师危在旦夕，你拒绝劝降、亦不忍独活，亲披御甲登城督战，与${wangPresent ? '王承恩及' : ''}残余忠勇之士力战德胜门至最后一刻。虽未能挽狂澜于既倒，然“天子守国门，君王死社稷”之气节震铄古今。`,
         historicalEpitaph: '京师既陷，帝亲擐甲胄死战城头，百世之下，犹凛凛有生气。',
       })
     }
@@ -146,13 +148,14 @@ export function evaluateEndings(state: GameState): EndingResult | null {
     return makeEnding(state, {
       id: 'jingshan_tree',
       title: '自挂东南枝·煤山绝响',
-      subtitle: '鸣钟无人至，独留王承恩相伴景山',
+      subtitle: wangPresent ? '鸣钟无人至，独留王承恩相伴景山' : '鸣钟无人至，孤身登景山',
       templeName: '毅宗 · 烈皇帝',
       tier: 'tragic',
-      summary: rebelGateBreached
-        ? '大顺军一路攻破重镇直抵京师城下、广宁门洞开，煤山钟鸣竟无一官赴朝。你与忠仆王承恩登上景山老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明二百七十六年国祚，至此黯然落幕。'
-        : '城破钟鸣，百官无一人赴朝。你与忠仆王承恩登上景山（煤山），于歪脖老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明二百七十六年国祚，至此黯然落幕。',
-      historicalEpitaph: '十七年焦劳，终登煤山。遗诏犹念百姓，读史者未尝不掩卷长叹。',
+      summary: (rebelGateBreached
+        ? '大顺军一路攻破重镇直抵京师城下、广宁门洞开，煤山钟鸣竟无一官赴朝。'
+        : '城破钟鸣，百官无一人赴朝。') +
+        `你${wangPresent ? '与忠仆王承恩' : '独自'}登上景山，在老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明国祚至此黯然落幕。`,
+      historicalEpitaph: '夙夜焦劳，终登煤山。遗诏犹念百姓，读史者未尝不掩卷长叹。',
     })
   }
 

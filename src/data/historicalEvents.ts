@@ -1,3 +1,4 @@
+import { formatImperialDate } from '../engine/dateUtils'
 import type { GameState, Memorial } from '../engine/types'
 
 export interface HistoricalEventDef {
@@ -8,17 +9,202 @@ export interface HistoricalEventDef {
   build: (state: GameState) => Memorial
 }
 
+function commandsLiaodong(s: GameState) {
+  const yuan = s.ministers.yuan_chonghuan
+  return yuan?.status === 'active' && yuan.office === 'liaodong_commander' &&
+    s.offices.liaodong_commander === yuan.id && !s.flags.yuan_executed
+}
+
+function available(s: GameState, id: string) {
+  const status = s.ministers[id]?.status
+  return status === 'active' || status === 'idle'
+}
+
+function weiHoldsSeal(s: GameState) {
+  const wei = s.ministers.wei_zhongxian
+  return wei?.status === 'active' && wei.office === 'director_ceremonial' &&
+    s.offices.director_ceremonial === wei.id
+}
+
+function weiVerdict(s: GameState, report: Memorial): Memorial {
+  const wei = s.ministers.wei_zhongxian
+  const seized = wei.confiscated || s.flags.confiscated_wei_zhongxian
+  const custody = wei.status === 'imprisoned' ? '魏忠贤已系狱' :
+    weiHoldsSeal(s) ? '魏忠贤仍掌印信' : '魏忠贤虽已交印'
+  report.content = custody + '，旧案尚待圣裁。' + report.content
+  if (!available(s, 'han_kuang')) {
+    report.senderId = 'qian_jiazheng'
+    report.senderName = '钱嘉征'
+    report.senderTitle = '国子监生'
+    report.content = report.content.replace('臣等转呈国子监生钱嘉征血疏', '臣钱嘉征泣血上疏')
+  }
+  if (seized) {
+    report.content = report.content.replace('抄家产', '核旧账')
+    report.auditReport = '魏宅财物已抄收入内帑，案卷与收据相符，无余财可追。'
+    report.groundTruth.summary = '赃银已收，今日只议魏忠贤本罪与余党处置。'
+    report.choices = report.choices.filter(c => c.id !== 'wei_execute_taicang')
+    Object.assign(report.choices[0], {
+      label: '依律正法魏忠贤，余党另案查办', stampText: '逆产已入内帑，毋庸复抄',
+      description: '只办首恶，暂缓追究余党。', responseText: '魏忠贤伏诛，旧日抄没账册封存。',
+      chronicleText: '帝正魏忠贤之罪，不再追赃。',
+    })
+  }
+  for (const choice of report.choices) {
+    choice.actions = choice.actions.filter(a => {
+      if (a.type === 'APPOINT_MINISTER') {
+        // 只补空缺或替换开局旧班底，保留玩家亲自改授的官员。
+        const incumbent = s.offices[a.office]
+        return s.ministers[a.ministerId]?.status === 'idle' &&
+          (!incumbent || (a.office === 'director_ceremonial' ? weiHoldsSeal(s) : incumbent === 'huang_liji'))
+      }
+      if (a.type !== 'DISCIPLINE_MINISTER') return true
+      if (a.ministerId === wei.id) return !seized || a.measure !== 'confiscate'
+      return Boolean(a.ministerId && available(s, a.ministerId))
+    })
+  }
+  return report
+}
+
+function passesHeld(s: GameState) {
+  return s.flags.jisi_fortified ?? Boolean(s.flags.dongjiang_stabilized)
+}
+
+function relayPostPetition(s: GameState) {
+  const id = s.offices.revenue
+  const minister = id && s.ministers[id]
+  return minister && minister.status === 'active' && minister.office === 'revenue'
+    ? { senderId: minister.id, senderName: minister.name + '（代呈刘懋疏）', senderTitle: '户部尚书', senderFaction: minister.faction }
+    : { senderId: 'liu_mao', senderName: '刘懋', senderTitle: '户科给事中', senderFaction: 'donglin' as const }
+}
+
+function supervised(s: GameState) {
+  // 旧档派监军未置旗，只有该批红的起居注可作凭据。
+  return s.flags.yuan_supervised || s.chronicle.some(e => !e.isCustomRescript && e.text.includes('帝疑袁崇焕大言，遣内臣监其军'))
+}
+
+function maoExecuted(s: GameState) {
+  // 旧版双岛来报时已斩帅。新监军线即使留中，毛文龙也仍在候勘。
+  return s.flags.mao_wenlong_executed ?? (s.flags.mao_wenlong_grudge ||
+    s.flags.dongjiang_stabilized || (!supervised(s) && s.triggeredEventIds.includes('evt_mao_wenlong_execution')))
+}
+
+function reviewDongjiang(s: GameState): Memorial {
+  return {
+    id: `hist_mao_wenlong_${s.turn}`, turn: s.turn,
+    title: '【双岛会勘】监军拦下行刑令，东江兵饷待核',
+    senderId: 'yuan_chonghuan', senderName: '袁崇焕', senderTitle: '蓟辽督师',
+    senderFaction: 'pragmatists', category: 'historical', urgency: 'urgent',
+    isHistorical: true, isAiGenerated: false, resolved: false, audited: false,
+    content: '臣在双岛核饷，察毛文龙虚冒兵籍，拟按军法。监军奉前旨止之，毛仍领兵候勘。东江孤悬海外，乞速定饷章。',
+    groundTruth: {
+      distortion: 'honest', region: 'liaodong', severity: 'medium',
+      summary: '监军保住东江牵制之势，虚籍未清，停饷仍可能激变。',
+      recommendedActionHint: '补发实饷可稳军心，调兵守蓟镇可防绕道。',
+    },
+    auditReport: '登莱实兵少于册籍，另有哨骑报蒙古诸道积草屯马，须防敌骑绕关。',
+    choices: [
+      {
+        id: 'mao_pay', label: '留毛文龙守岛，点兵给饷', stampText: '按实兵补饷，虚额尽裁',
+        description: '拨太仓 28 万两安抚东江，减轻登莱后患。', tone: 'rational',
+        actions: [
+          { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: false },
+          { type: 'SET_FLAG', flag: 'dongjiang_stabilized', value: true },
+          { type: 'SET_FLAG', flag: 'jisi_fortified', value: false },
+          { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small' },
+        ],
+        responseText: '饷船抵岛，东江军交册听勘。', chronicleText: '双岛停刑，帝命按籍发饷。',
+      },
+      {
+        id: 'mao_watch_passes', label: '缓议东江粮饷，先调军守蓟镇', stampText: '毛留任听勘，蓟镇先备',
+        description: '加固京畿关口，东江欠饷未解。', tone: 'compromise',
+        actions: [
+          { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: false },
+          { type: 'SET_FLAG', flag: 'jisi_fortified', value: true },
+          { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
+        ],
+        responseText: '守兵驰赴喜峰口，岛上仍候饷。', chronicleText: '毛文龙留任候勘，蓟镇增戍。',
+      },
+      {
+        id: 'mao_defer', label: '暂留毛文龙，先查东江兵籍', stampText: '军前暂缓行刑，实册到部再议',
+        description: '不拨饷也不调兵，欠饷未解，督师暂受掣肘。', tone: 'compromise',
+        actions: [
+          { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: false },
+          { type: 'SET_FLAG', flag: 'jisi_fortified', value: false },
+          { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -2 },
+        ],
+        responseText: '监军收下花名册，兵饷仍悬，蓟镇也未得增援。', chronicleText: '帝令东江核籍，粮饷与蓟镇增戍俱缓。',
+      },
+    ],
+  }
+}
+
+// 奏折生成后仍可调兵，空防批法留到批阅时再按实际驻军筛选。
+function awaitRelief(): Memorial['choices'][number] {
+  return {
+    id: 'jisi_liaodong_empty', label: '暂缓问责，开城收容近郊百姓，闭门待援',
+    stampText: '辽东无兵可调，先收容流民，俟援军至再议',
+    description: '暂不出战，城外粮田难保，民心和威望受损。',
+    tone: 'compromise',
+    actions: [
+      { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'small' },
+      { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -3 },
+    ],
+    responseText: '顺天府引流民入城安置，城门复闭。敌骑仍在郊外游弋。',
+    chronicleText: '己巳警急，辽东无兵可调，帝纳流民入城待援。',
+  }
+}
+
+function defendCapital(s: GameState, fortified: boolean): Memorial {
+  const war = s.offices.war
+  return {
+    id: `hist_jisi_${s.turn}`, turn: s.turn,
+    title: fortified ? '【己巳阻击战】蓟镇告急，请调援军' : '【己巳之变】遵化失守，京师戒严',
+    senderId: war && s.ministers[war]?.status === 'active' ? war : 'war',
+    senderName: '兵部与京师戒严司', senderTitle: '紧急军情', senderFaction: 'pragmatists',
+    category: 'historical', urgency: 'crisis', isHistorical: true, isAiGenerated: false,
+    resolved: false, audited: false,
+    content: (fortified ? '蓟镇伏兵堵住大安口，守军请援。' : '敌骑绕道蒙古，越遵化直逼京师！') +
+      '各镇援军号令不一，请定守御之策。',
+    groundTruth: {
+      distortion: 'honest', region: 'jingji', severity: fortified ? 'medium' : 'large',
+      summary: '援军分属各镇，若无统一号令，易遭各个击破。', recommendedActionHint: '合兵守险，或先保京城。',
+    },
+    auditReport: '斥候查得敌军粮车滞于边墙，援军若能合围，可迫其退兵。',
+    choices: [
+      {
+        id: 'jisi_reinforce', label: '拨饷合兵，内外夹击', stampText: '兵部节制诸镇，同日进兵',
+        description: '动用太仓，援军合力抗敌。', tone: 'rational',
+        actions: [
+          { type: 'FUND_ARMY', army: 'guanning', tier: 'small' },
+          { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: fortified ? 'large' : 'medium' },
+        ],
+        responseText: '援军依令合营，敌骑渐退。', chronicleText: '己巳之变，帝发饷合诸镇军却敌。',
+      },
+      {
+        id: 'jisi_hold', label: '收兵固守京城', stampText: '各军依城列阵，不许轻出',
+        description: '节省军费，城外乡民受兵灾。', tone: 'compromise',
+        actions: [
+          { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'small' },
+          { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: fortified ? 'tiny' : 'small' },
+        ],
+        responseText: '京城暂安，畿辅流民纷至。', chronicleText: '己巳之变，帝令诸军婴城自保。',
+      },
+      awaitRelief(),
+    ],
+  }
+}
+
 export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
   // 1. 天启七年秋（Turn 1）：魏忠贤以退为进辞职试探
   {
     id: 'evt_wei_resign_probe',
     minTurn: 1,
     maxTurn: 2,
-    condition: (s) => s.ministers.wei_zhongxian?.status === 'active',
+    condition: weiHoldsSeal,
     build: (s) => ({
       id: `hist_wei_probe_${s.turn}`,
       turn: s.turn,
-      title: '司礼监秉笔魏忠贤泣请辞职疏',
+      title: '司礼监掌印魏忠贤泣请辞职疏',
       senderId: 'wei_zhongxian',
       senderName: '魏忠贤',
       senderTitle: '司礼监掌印兼提督东厂',
@@ -146,10 +332,9 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 2,
     maxTurn: 3,
     condition: (s) =>
-      s.ministers.wei_zhongxian &&
-      s.ministers.wei_zhongxian.status !== 'executed' &&
-      (s.flags.wei_lulled || s.flags.wei_struck_early),
-    build: (s) => ({
+      ['active', 'idle', 'dismissed', 'imprisoned'].includes(s.ministers.wei_zhongxian?.status) &&
+      Boolean(s.flags.wei_lulled || s.flags.wei_struck_early || !weiHoldsSeal(s)),
+    build: (s) => weiVerdict(s, {
       id: `hist_wei_downfall_${s.turn}`,
       turn: s.turn,
       title: '贡生钱嘉征弹劾魏忠贤十大罪疏',
@@ -168,17 +353,17 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         summary: '魏忠贤党羽已被孤立，正是雷霆收网、抄家充库之绝佳良机。唯有两点须权衡：一是抄没巨额家产归太仓还是归内帑；二是阉党余党是否连根拔净（全清则东林独大，略留制衡则清流不满）。',
         involvedMinisterId: 'wei_zhongxian',
         severity: 'large',
-        recommendedActionHint: '正法魏忠贤、提拔王承恩，抄家银两贴补边饷并保持朝堂派系微平衡。',
+        recommendedActionHint: '按律究办首恶，慎定株连范围。',
       },
       audited: false,
       auditReport:
-        '【王承恩密报】魏逆私产折银实逾数百万，然各部官员已蠢蠢欲动准备趁抄家分肥。若派心腹亲信封存抄没，可得实银近百余万两！此外崔呈秀已欲逃跑。',
+        '【内廷密报】魏逆私产折银实逾数百万，然各部官员已蠢蠢欲动准备趁抄家分肥。若派心腹亲信封存抄没，可得实银近百余万两！',
       choices: [
         {
           id: 'wei_execute_taicang',
           label: '正法魏忠贤，抄家实银全拨太仓解边饷',
           stampText: '着拿问正法，家产悉充太仓边饷',
-          description: '大快天下人心，重振威望，补足太仓，并任命韩爌入阁、王承恩掌印。',
+          description: '大快天下人心，重振威望，补足太仓，整顿内阁与司礼监。',
           tone: 'rational',
           actions: [
             { type: 'DISCIPLINE_MINISTER', ministerId: 'wei_zhongxian', measure: 'execute' },
@@ -191,8 +376,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
             { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'influence', sign: 1, tier: 'medium' },
           ],
-          responseText: '魏忠贤押赴凤阳途中自缢阜城，天下额手称庆！抄没赃银源源运入太仓，边关闻之士气大振。',
-          chronicleText: '天启七年冬，帝不动声色剪除魏忠贤，尽拨赃银入太仓，天下咸称圣明。',
+          responseText: '魏忠贤伏诛，天下额手称庆！抄没赃银源源运入太仓，边关闻之士气大振。',
+          chronicleText: '帝不动声色剪除魏忠贤，尽拨赃银入太仓，天下咸称圣明。',
         },
         {
           id: 'wei_execute_neitang',
@@ -229,7 +414,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               type: 'RECORD_GRUDGE',
               kind: 'factional_purge',
               involvedIds: ['wei_zhongxian', 'cui_chengxiu', 'eunuch', 'donglin'],
-              summary: '天启七年冬大兴《钦定逆案》株连两百余官，阉党扫地以尽而东林自此独大。',
+              summary: '大兴《钦定逆案》株连两百余官，阉党扫地以尽而东林自此独大。',
               weight: 8,
             },
           ],
@@ -247,8 +432,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 3,
     maxTurn: 5,
     condition: (s) =>
-      s.ministers.wen_tiren?.status !== 'executed' &&
-      s.ministers.qian_qianyi?.status !== 'executed',
+      available(s, 'wen_tiren') && available(s, 'qian_qianyi') &&
+      !['wen_tiren', 'qian_qianyi'].includes(s.offices.grand_secretary ?? ''),
     build: (s) => ({
       id: `hist_wen_qian_${s.turn}`,
       turn: s.turn,
@@ -418,7 +603,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_yuan_five_years',
     minTurn: 4,
     maxTurn: 6,
-    condition: (s) => s.ministers.yuan_chonghuan?.status === 'active',
+    condition: commandsLiaodong,
     build: (s) => ({
       id: `hist_yuan_5y_${s.turn}`,
       turn: s.turn,
@@ -440,15 +625,15 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         region: 'liaodong',
         army: 'guanning',
         severity: 'large',
-        recommendedActionHint: '可重用其守关宁之才，但切忌迷信“五年速胜”而给足合理预期。',
+        recommendedActionHint: '可重用其守关宁之才，但应先约定守备之责。',
       },
       audited: false,
       auditReport:
-        '【户部毕自严与厂卫合查】袁督师治兵守城乃天下第一，然其私下对幕僚亦言“五年复辽不过宽慰圣心，实须以守代攻、甚至借款议缓兵”。太仓若全按其所请岁拨数百万辽饷，中原势必空虚！',
+        '【户部与厂卫合查】袁督师治兵守城乃天下第一，然其私下对幕僚亦言“五年复辽不过宽慰圣心，实须以守代攻、甚至借款议缓兵”。太仓若全按其所请岁拨数百万辽饷，中原势必空虚！',
       audienceSeed: {
         topic: '平台召对：袁崇焕“五年复辽”军令状是真方略，还是画大饼？',
-        context: '崇祯元年平台召对，袁崇焕意气风发立下五年复辽誓言，毕自严捧着太仓亏空账本眉头紧锁，温体仁在旁冷眼旁观。',
-        participantIds: ['yuan_chonghuan', 'bi_ziyan', 'wen_tiren', 'xu_guangqi'],
+        context: '崇祯元年平台召对，袁崇焕意气风发立下五年复辽誓言，户部呈上太仓亏空账本，群臣议论纷纷。',
+        participantIds: ['yuan_chonghuan', 'bi_ziyan', 'wen_tiren', 'xu_guangqi'].filter(id => available(s, id)),
         fallbackExchanges: [
           {
             speakerId: 'yuan_chonghuan',
@@ -466,9 +651,9 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             speakerId: 'wen_tiren',
             speakerName: '温体仁',
             mood: '冷声幽幽，半垂眼睑',
-            content: '督师既立五年之约，话可都记在起居注里了。将来若复不了辽，又当如何向陛下交代呢？',
+            content: '陛下若准五年之约，话可都要记在起居注里。将来若复不了辽，又当如何向陛下交代呢？',
           },
-        ],
+        ].filter(e => available(s, e.speakerId)),
         fallbackDecrees: [
           {
             label: '务实托付：以稳守关宁为本，不必拘泥五年虚言',
@@ -533,6 +718,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           description: '省下银两并强化控制，但严重挫伤边将忠诚与辽东防务。',
           tone: 'harsh',
           actions: [
+            { type: 'SET_FLAG', flag: 'yuan_supervised', value: true },
             { type: 'DISCIPLINE_MINISTER', ministerId: 'yuan_chonghuan', measure: 'reprimand' },
             { type: 'FACTION_SHIFT', faction: 'eunuch', stat: 'influence', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 6 },
@@ -555,10 +741,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       id: `hist_shaanxi_post_${s.turn}`,
       turn: s.turn,
       title: '给事中刘懋请裁撤全国驿站以省冗费疏',
-      senderId: 'bi_ziyan',
-      senderName: '刘懋（户科给事中）',
-      senderTitle: '给事中',
-      senderFaction: 'donglin',
+      ...relayPostPetition(s),
       category: 'historical',
       urgency: 'urgent',
       isHistorical: true,
@@ -614,8 +797,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           tone: 'audit_reveal',
           requiresAudited: true,
           actions: [
-            { type: 'RELIEF_DISASTER', region: 'central', tier: 'large' },
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'small' },
+            { type: 'RELIEF_DISASTER', region: 'central', tier: 'large' },
             { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: -1, tier: 'large' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
           ],
@@ -632,11 +815,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_mao_wenlong_execution',
     minTurn: 8,
     maxTurn: 9,
-    condition: (s) =>
-      s.ministers.yuan_chonghuan &&
-      s.ministers.yuan_chonghuan.status !== 'executed' &&
-      s.ministers.yuan_chonghuan.status !== 'dead',
-    build: (s) => ({
+    condition: commandsLiaodong,
+    build: (s) => supervised(s) ? reviewDongjiang(s) : ({
       id: `hist_mao_wenlong_${s.turn}`,
       turn: s.turn,
       title: '【辽海惊变】督师袁崇焕渡海赴双岛、假尚方剑擅斩东江总兵毛文龙疏',
@@ -667,9 +847,11 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           id: 'mao_ratify_and_stabilize',
           label: '明旨追认其功并速拨专饷安抚东江四协，严防皮岛旧部生变',
           stampText: '毛文龙骄横失律，卿便宜行事朕实鉴之；速抚东江诸将毋令惊溃',
-          description: '虽斥一笔太仓银两且君威微受挑战，却能保住君臣互信、稳住东江旧部并削减吴桥兵变隐患！',
+          description: '虽斥太仓银 28 万两且君威微受挑战，却能保住君臣互信、稳住东江旧部并削减吴桥兵变隐患！',
           tone: 'rational',
           actions: [
+            { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: true },
+            { type: 'SET_FLAG', flag: 'jisi_fortified', value: false },
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small' },
             { type: 'DISCIPLINE_MINISTER', ministerId: 'yuan_chonghuan', measure: 'praise' },
             { type: 'SET_FLAG', flag: 'dongjiang_stabilized', value: true },
@@ -682,10 +864,14 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         {
           id: 'mao_fake_praise_grudge',
           label: '外示温旨嘉勉，心中暗记其“目无君父”专擅大罪（史实隐忍）',
-          stampText: '卿既已便宜处置，着好生善后，勿负五年之约',
+          stampText: s.flags.yuan_five_year_oath
+            ? '卿既已便宜处置，着好生善后，勿负五年之约'
+            : '卿既已便宜处置，着好生善后，务守宁锦',
           description: '不花一文钱、表面风平浪静，但猜忌飙升并埋下君臣离心死结，东江亦无人善后！',
           tone: 'compromise',
           actions: [
+            { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: true },
+            { type: 'SET_FLAG', flag: 'jisi_fortified', value: false },
             { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 8 },
             { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: 1, tier: 'small' },
             { type: 'SET_FLAG', flag: 'mao_wenlong_grudge', value: true },
@@ -697,7 +883,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               weight: 9,
             },
           ],
-          responseText: '你合上奏折，指节发白低语：“一品大帅，不经请旨说杀便杀，眼里还有朕么？”朝中温体仁闻风而动，暗暗记下此笔。',
+          responseText: '你合上奏折，指节发白低语：“一品大帅，不经请旨说杀便杀，眼里还有朕么？”朝中言官闻风而动，暗暗记下此笔。',
           chronicleText: '袁崇焕擅斩毛文龙，帝外示优容而中实衔之，东江牵制之势遂衰。',
         },
         {
@@ -707,6 +893,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           description: '立下清晰规矩捍卫皇权，但挫伤袁崇焕与关宁军士气。',
           tone: 'harsh',
           actions: [
+            { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: true },
+            { type: 'SET_FLAG', flag: 'jisi_fortified', value: false },
             { type: 'DISCIPLINE_MINISTER', ministerId: 'yuan_chonghuan', measure: 'reprimand' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
             { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 4 },
@@ -719,10 +907,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           id: 'mao_audit_prepare_jisi',
           label: '【密查解锁】洞悉皇太极借机绕道之谋！稳抚东江并急敕蓟镇戒备喜峰口！',
           stampText: '建奴无后顾之忧必思绕道入犯！着抚东江、急固喜峰大安各口！',
-          description: '既化解皮岛叛乱苗头，又提前布防京畿隘口，大幅挫减己巳之变冲击！',
+          description: '拨太仓 28 万两化解皮岛叛乱苗头，提前布防京畿隘口，大幅挫减己巳之变冲击！',
           tone: 'audit_reveal',
           requiresAudited: true,
           actions: [
+            { type: 'SET_FLAG', flag: 'mao_wenlong_executed', value: true },
+            { type: 'SET_FLAG', flag: 'jisi_fortified', value: true },
             { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small' },
             { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
             { type: 'SET_FLAG', flag: 'dongjiang_stabilized', value: true },
@@ -743,12 +933,16 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 10,
     maxTurn: 12,
     build: (s) => {
-      const preFortified = Boolean(s.flags.dongjiang_stabilized)
-      const yuanAlive =
-        s.ministers.yuan_chonghuan &&
-        s.ministers.yuan_chonghuan.status !== 'executed' &&
-        s.ministers.yuan_chonghuan.status !== 'dead'
-      return {
+      const preFortified = passesHeld(s)
+      if (!commandsLiaodong(s)) return defendCapital(s, preFortified)
+      const oath = s.flags.yuan_five_year_oath
+      const killed = maoExecuted(s)
+      const charge = (oath ? '袁崇焕曾立五年复辽军令状，' :
+        s.flags.yuan_pragmatic_mandate ? '袁督师奉旨稳守宁锦，' : '袁督师节制蓟辽，') +
+        (preFortified ? '今敌骑竟叩蓟镇！' : '今敌骑竟逼京师！') +
+        (killed ? '此前又擅杀毛文龙，' : '') + '今有内侍传言金营密约，岂能不查？'
+      const sun = available(s, 'sun_chengzong')
+      const report: Memorial = {
         id: `hist_jisi_${s.turn}`,
         turn: s.turn,
         title: preFortified
@@ -763,13 +957,13 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         isHistorical: true,
         isAiGenerated: false,
         content: preFortified
-          ? `陛下急览！果如前季东厂密报所料，皇太极正面难撼关宁，竟亲率八旗主力绕道喀喇沁蒙古猛扑喜峰口与大安口！幸赖陛下提前增戍蓟镇，边墙守军拼死阻击令建奴攻势受挫、未能长驱直破京畿；${yuanAlive ? '督师袁崇焕亦已星夜率关宁铁骑驰援夹击。' : '诸镇援军亦正星夜合围。'}然京城内忽起沸天流言，竟有被俘逃回太监哭喊“建奴绕道乃袁督师暗通密约欲胁迫城下之盟”！朝中政敌借题发难，请拿问袁崇焕以平众怒！`
+          ? `陛下急览！皇太极正面难撼关宁，竟亲率八旗主力绕道喀喇沁蒙古猛扑喜峰口与大安口！幸赖陛下提前增戍蓟镇，边墙守军拼死阻击令建奴攻势受挫、未能长驱直破京畿；督师袁崇焕亦已星夜率关宁铁骑驰援夹击。然京城内忽起沸天流言，竟有被俘逃回太监哭喊“建奴绕道乃袁督师暗通密约欲胁迫城下之盟”！朝中政敌借题发难，请拿问袁崇焕以平众怒！`
           : '陛下急览！皇太极亲率八旗精锐绕道蒙古、突破大安口与遵化，京师骤响警钟！督师袁崇焕已昼夜狂奔二百里驰援至广渠门外血战却敌。然城内忽起沸天流言，传称建奴乃袁崇焕暗中引来“胁迫城下之盟”，更有被俘逃回太监泣称亲耳听见金营密语“此乃袁督师密约”！满城士绅哭嚎请斩袁崇焕以安人心！',
         groundTruth: {
           distortion: 'partisan_slander',
           summary: preFortified
-            ? '前季提前稳东江、固喜峰口之谋已大挫皇太极锐气！然八旗绕道之大势难避，皇太极见强攻不成遂急施反间计离间君臣。此刻稳住袁崇焕与关宁铁骑，即可反将入塞八旗打得大败而归！'
-            : '所谓“袁崇焕通敌”实乃皇太极所施低劣反间计！袁崇焕星夜驰援血战广渠门、忠心可鉴，只是其此前擅杀毛文龙且性情孤傲，得罪了满朝阉党余孽与东林政敌，众人借机落井下石。',
+            ? '提前增戍喜峰口之谋已大挫皇太极锐气！然八旗绕道之大势难避，皇太极见强攻不成遂急施反间计离间君臣。此刻稳住袁崇焕与关宁铁骑，即可反将入塞八旗打得大败而归！'
+            : '所谓“袁崇焕通敌”实乃皇太极所施低劣反间计！袁崇焕星夜驰援血战广渠门、忠心可鉴，政敌借机落井下石。',
           involvedMinisterId: 'yuan_chonghuan',
           region: 'jingji',
           army: 'guanning',
@@ -781,14 +975,14 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           '【东厂密查实情】那逃回之杨太监，实乃皇太极故意放纵脱逃！金营帐外二人唱双簧之语漏洞百出。袁崇焕昨日于城外身中数箭仍死战不退，断无通敌之理；然若陛下杀之，祖大寿与关宁铁骑必当夜溃逃关外！',
       audienceSeed: {
         topic: '己巳之变御前廷议：袁崇焕是忠臣驰援，还是通敌卖国？',
-        context: '皇太极兵临北京城下，京师人心惶惶。反间计流言传遍紫禁城，温体仁与勋贵力主下狱问斩，袁崇焕血甲未卸跪候殿外，孙承宗与徐光启焦急进言。',
+        context: (preFortified ? '蓟镇守军挡住敌锋。' : '皇太极兵临北京城下。') + '朝中有人借流言发难。' + charge,
         participantIds: ['wen_tiren', 'zhu_chunchen', 'sun_chengzong', 'xu_guangqi'],
         fallbackExchanges: [
           {
             speakerId: 'wen_tiren',
             speakerName: '温体仁',
             mood: '面色阴冷，拱手沉声',
-            content: '陛下！袁崇焕口口声声五年复辽，如今建奴却兵临德胜门！先擅杀毛文龙，今又有太监亲闻金营密约，岂能不拿问下狱？',
+            content: '陛下！' + charge,
           },
           {
             speakerId: 'zhu_chunchen',
@@ -800,12 +994,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             speakerId: 'sun_chengzong',
             speakerName: '孙承宗',
             mood: '白须震怒，拍案直陈',
-            content: '荒唐！昨日广渠门外是谁拼死顶住八旗铁骑？那是皇太极的拙劣反间计！临阵斩大将，关宁军立时瓦解，正中建奴下怀！',
+            content: '荒唐！昨日阵前是谁拼死顶住八旗铁骑？那是皇太极的拙劣反间计！临阵斩大将，关宁军立时瓦解，正中建奴下怀！',
           },
         ],
         fallbackDecrees: [
           {
-            label: '识破反间，慰劳袁崇焕并令孙承宗协防京师',
+            label: '识破反间，慰劳袁崇焕并令诸镇协防京师',
             description: '顶住满城流言保住大将，关宁军感恩死战，击退八旗入寇',
             actions: [
               { type: 'DISCIPLINE_MINISTER', ministerId: 'yuan_chonghuan', measure: 'praise' },
@@ -837,7 +1031,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           stampText: '此乃奴酋反间妖言！着赐御酒犒劳袁督师死战',
           description: '扛住满城流言与清议压力，关宁军感恩死战击退皇太极。',
           tone: 'rational',
-          blockedByHighSuspicion: true,
+          blockedByHighSuspicion: Boolean(oath || s.flags.mao_wenlong_grudge),
           actions: [
             { type: 'DISCIPLINE_MINISTER', ministerId: 'yuan_chonghuan', measure: 'praise' },
             { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'large' },
@@ -852,7 +1046,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               weight: 9,
             },
           ],
-          responseText: '袁崇焕接过御酒泣不成声，率关宁铁骑血战左安门外，硬生生逼退皇太极！金营诸贝勒皆叹“明主竟不受间”。',
+          responseText: '袁崇焕接过御酒泣不成声，率关宁铁骑血战阵前，硬生生逼退皇太极！金营诸贝勒皆叹“明主竟不受间”。',
           chronicleText: '己巳之变，建奴行反间谗袁崇焕，帝明察不动，赐酒励战，奴遂遁去。',
         },
         {
@@ -917,7 +1111,29 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
       ],
       resolved: false,
-    }
+      }
+      report.content += '言官上疏道：“' + charge + '”'
+      if (killed) report.groundTruth.summary += '双岛擅斩毛文龙确有其事，却不能据此断定通敌。'
+      const debate = report.audienceSeed!
+      debate.participantIds = debate.participantIds.filter(id => available(s, id))
+      debate.fallbackExchanges = debate.fallbackExchanges.filter(e => available(s, e.speakerId))
+      if (!sun) report.choices = report.choices.filter(c => c.id !== 'jisi_detain_soft')
+      if (oath) {
+        const spare = report.choices.find(c => c.id === 'jisi_spare_yuan')!
+        spare.description += '前有军令状，力保督师另损威望。'
+        const decree = debate.fallbackDecrees[0]
+        decree.description += '，但因军令状折损威望'
+        for (const option of [spare, decree]) {
+          option.actions.push({ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -4 })
+        }
+      }
+      const relief = awaitRelief()
+      report.choices.push(relief)
+      debate.fallbackDecrees.push({
+        label: relief.label, description: relief.description,
+        actions: relief.actions, outcomeText: relief.responseText,
+      })
+      return report
     },
   },
 
@@ -926,13 +1142,15 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_sun_recover_four_cities',
     minTurn: 11,
     maxTurn: 13,
+    condition: (s) => !passesHeld(s) && !s.flags.four_cities_recovered &&
+      available(s, 'sun_chengzong') && available(s, 'zu_dashou'),
     build: (s) => ({
       id: `hist_sun_four_cities_${s.turn}`,
       turn: s.turn,
       title: '老帅孙承宗请督关宁诸将反攻永平、遵化、迁安、滦州四城疏',
       senderId: 'sun_chengzong',
       senderName: '孙承宗',
-      senderTitle: '少师兼兵部尚书督理通州军务',
+      senderTitle: '督理通州军务',
       senderFaction: 'pragmatists',
       category: 'historical',
       urgency: 'urgent',
@@ -1001,6 +1219,19 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           ],
           responseText: '阿敏仓皇北遁撞进冷口伏击圈，丢下满车辎重与万余被掠百姓狼狈逃回沈阳，皇太极怒将阿敏圈禁终身！',
           chronicleText: '帝凭密报敕孙承宗、祖大寿夹击冷口，大破阿敏尽复四城，夺还资畜无算。',
+        },
+        {
+          id: 'sun_four_liaodong_empty',
+          label: '缓攻四城，先安置京东流民',
+          stampText: '无兵不可轻进，令沿途州县设棚收容',
+          description: '错失反攻时机，威望下降，四城仍在敌手。',
+          tone: 'compromise',
+          actions: [
+            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -5 },
+            { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: 1, tier: 'small' },
+          ],
+          responseText: '孙承宗收回进兵檄文。州县设棚收容逃户，阿敏得以加固城防。',
+          chronicleText: '辽东兵力不继，帝缓京东四城之役，命州县收容流民。',
         },
       ],
       resolved: false,
@@ -1089,6 +1320,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_dalinghe_siege',
     minTurn: 16,
     maxTurn: 17,
+    condition: (s) => available(s, 'zu_dashou'),
     build: (s) => {
       const yuanKilled = Boolean(s.flags.yuan_executed)
       return {
@@ -1104,7 +1336,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         isHistorical: true,
         isAiGenerated: false,
         content: yuanKilled
-          ? '臣祖大寿泣血急奏：臣奉孙承宗督师之命修筑大凌河城，工未半而皇太极倾国数万八旗掘壕长围！如今城中粮绝、杀马食皮，关外诸援军却观望不敢轻进！臣与麾下辽将死守至今，唯夜深人静之际，诸将常相顾私语：“昔年袁督师血战保京尚且惨死西市，我等今日饿死孤城又图甚么？”伏乞陛下速决援军方略，勿寒辽人之心！'
+          ? '臣祖大寿泣血急奏：臣奉命修筑大凌河城，工未半而皇太极倾国数万八旗掘壕长围！如今城中粮绝、杀马食皮，关外诸援军却观望不敢轻进！臣与麾下辽将死守至今，唯夜深人静之际，诸将常相顾私语：“昔年袁督师血战保京尚且惨死西市，我等今日饿死孤城又图甚么？”伏乞陛下速决援军方略，勿寒辽人之心！'
           : '臣祖大寿急奏：臣奉旨修筑大凌河前哨新城，版筑未竟而皇太极亲率八旗精锐并新铸红夷大炮掘壕重围！城内一万四千辽东精锐粮草将尽、商民相食，而援兵监军互相推诿！若大凌河失陷，锦州与宁远门户洞开；臣誓死不降，唯求陛下速发饷粮、严催外援破围！',
         groundTruth: {
           distortion: 'honest',
@@ -1163,7 +1395,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               },
             ],
             responseText: '四万援军被皇太极在长山、小凌河伏兵逐个歼灭！大凌河城中人相食尽，祖大寿泣血毁城诈降以脱身，关外防线退回锦州一线。',
-            chronicleText: '大凌河援师促战大败，城陷，祖大寿佯降走归锦州，孙承宗引咎乞休。',
+            chronicleText: '大凌河援师促战大败，城陷，祖大寿佯降走归锦州。',
           },
           {
             id: 'dalinghe_audit_counter',
@@ -1195,11 +1427,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     maxTurn: 19,
     build: (s) => {
       const stabilized = Boolean(s.flags.dongjiang_stabilized)
+      const war = s.offices.war
       return {
         id: `hist_wuqiao_${s.turn}`,
         turn: s.turn,
         title: '【山东惊变】吴桥兵变！辽将孔有德哗变夺城，欲携西洋红夷大炮浮海投金！',
-        senderId: s.offices.war ?? 'xu_guangqi',
+        senderId: war && s.ministers[war]?.status === 'active' ? war : 'war',
         senderName: '山东巡抚与登莱巡抚孙元化急奏',
         senderTitle: '山东八百里加急',
         senderFaction: 'pragmatists',
@@ -1207,7 +1440,9 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         urgency: 'crisis',
         isHistorical: true,
         isAiGenerated: false,
-        content: stabilized
+        content: !maoExecuted(s)
+          ? (stabilized ? '前发实饷，岛上未见响应。' : '') + '援辽军行至吴桥，大雪断粮，孔有德率众哗变，回扑登州！城中红夷巨炮若失，关宁危矣！'
+          : stabilized
           ? '陛下急览！登莱巡抚孙元化奉调派参将孔有德率东江旧部驰援辽东，行至吴桥忽遇暴雪断粮，乡绅闭门不肯卖米，一士卒偷吃豪绅一只鸡竟被县令穿箭游街！孔有德旧怨复燃，竟劫杀县官倒戈回扑登州！更骇人者，登州军械库藏有徐光启、孙元化呕心铸造的数十门西洋红夷巨炮与葡籍炮师，若落入叛军之手必成建奴攻城利器！'
           : '陛下急览！毛文龙旧部孔有德奉调赴援大凌河，行至山东吴桥逢大雪断粮，只因一卒盗豪绅一鸡被斩，全军旧怨引爆骤然哗变！叛军已连陷临邑、陵县，直扑登州城！登州乃朝廷西洋火器重镇，库藏红夷大炮三十余门、精炼火药数万斤，巡抚孙元化书生念旧犹欲招抚！若叛军夺炮渡海投奔皇太极，大明关宁坚城危矣！',
         groundTruth: {
@@ -1494,7 +1729,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       isHistorical: true,
       isAiGenerated: false,
       content:
-        '臣等泣血叩闻：户部遣税使南下清丈苏松常镇隐田、复拟向丝绸棉布牙行征收什一商税！数日间苏州阊门至枫桥千余商铺一律闭门罢市，数万织工机户停梭涌上街头，痛骂“魏忠贤税监复生”！江南乃国家财赋半壁，若激出民变、断绝北上漕粮，谁敢担此大咎？伏乞陛下即日撤回税使、永罢商税清丈，以安东南人心！',
+        '臣等泣血叩闻：户部遣税使南下清丈苏松常镇隐田、复拟向丝绸棉布牙行征收什一商税！数日间苏州阊门至枫桥千余商铺一律闭门罢市，数万织工机户停梭涌上街头，痛骂“税监又来扰民”！江南乃国家财赋半壁，若激出民变、断绝北上漕粮，谁敢担此大咎？伏乞陛下即日撤回税使、永罢商税清丈，以安东南人心！',
       groundTruth: {
         distortion: 'partisan_slander',
         summary: '看似万民罢市，实乃江南大豪绅与织造巨商联手演给皇帝看的“苦肉逼宫戏”！他们故意关厂停发工钱，把无辜机户推到街头当人肉盾牌，只为保住自己数百万亩免税隐田与暴利丝绸作坊！若此刻退缩，大明只能继续往西北饿殍身上刮三饷！',
@@ -1592,7 +1827,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       id: `hist_chexiangxia_${s.turn}`,
       turn: s.turn,
       title: '五省总督捷报：贼首李自成被困车箱峡乞降疏',
-      senderId: s.offices.rebel_commander ?? 'yang_he',
+      senderId: s.offices.rebel_commander ?? 'chen_qiyu',
       senderName: s.offices.rebel_commander ? s.ministers[s.offices.rebel_commander].name : '陈奇瑜',
       senderTitle: '五省剿匪督师',
       senderFaction: 'pragmatists',
@@ -1669,14 +1904,14 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     build: (s) => {
       const cannonsSaved = Boolean(s.flags.wuqiao_cannons_saved)
       const qingHasCannons = Boolean(s.flags.qing_got_red_cannons)
-      const yuanHeld = Boolean(s.flags.yuan_spared)
+      const yuanHeld = s.flags.yuan_spared && commandsLiaodong(s)
       return {
         id: `hist_xuanda_raid_${s.turn}`,
         turn: s.turn,
         title: cannonsSaved
           ? '【宣大急报】皇太极绕道察哈尔轻骑入塞劫掠，因缺红夷重炮难破大同坚城！'
           : '【宣大八百里急报】皇太极西征林丹汗顺势南下，八旗铁骑突破宣府大同边墙！',
-        senderId: s.offices.war ?? 'lu_xiangsheng',
+        senderId: s.offices.war ?? 'war',
         senderName: '宣大总督与兵部塘报',
         senderTitle: '宣大急奏',
         senderFaction: 'pragmatists',
@@ -1706,17 +1941,15 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       choices: [
         {
           id: 'xuanda_redeploy_guanning',
-          label: '敕令关宁铁骑紧急入关移防京畿，迎头痛击宣大八旗！',
-          stampText: '京畿腹心不可失！着关宁精锐移防京畿、合击宣大建奴！',
-          description: '跨战区调动关宁军赴京畿（耗时1季），可重挫入寇清军，但辽东将面临1季空虚！',
+          label: '调关宁军移防京畿，接应宣大',
+          stampText: '速赴京畿，抵达后再议进兵',
+          description: '行军一季，士气略损，原驻地防务减弱。本季无法投入战斗。',
           tone: 'harsh',
           actions: [
             { type: 'REDEPLOY_ARMY', army: 'guanning', destination: 'jingji' },
-            { type: 'MILITARY_OPERATION', target: 'qing', stance: 'attack', tier: 'medium' },
-            { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 4 },
           ],
-          responseText: '飞檄驰抵山海关，关宁铁骑拔营入关驰援京畿！宣大八旗闻风略敛锋芒，然关外锦州城头顿时风声鹤唳。',
-          chronicleText: '建奴入寇宣大，帝急调关宁精锐入卫京畿，以解腹心之患。',
+          responseText: '关宁军接令向京畿进发。宣大尚须自守，沿途州县忙备草料。',
+          chronicleText: '宣大告急，帝调关宁军赴京畿，师尚在途。',
         },
         {
           id: 'xuanda_hold_local_forts',
@@ -1748,6 +1981,19 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           responseText: '锦衣卫一夜间抄封三家私通建奴的大商号，缴获现银与密信铁证如山！宣大边将领了赏银拼死追杀，夺回大半被掠粮畜！',
           chronicleText: '帝发东厂捕斩宣大通敌奸商，以其资犒师截击，八旗狼狈出塞。',
         },
+        {
+          id: 'xuanda_liaodong_empty',
+          label: '急令宣大各县转移粮草，疏散村民',
+          stampText: '人粮入堡，莫与游骑争野',
+          description: '无兵截击，乡野受掠，民心受损、边患加重。',
+          tone: 'compromise',
+          actions: [
+            { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'small' },
+            { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: 1, tier: 'small' },
+          ],
+          responseText: '村民携粮入堡，散落在外的牛羊被掠，敌骑仍未退去。',
+          chronicleText: '宣大警急，辽东无援，帝敕郡县迁民藏粮。',
+        },
       ],
       resolved: false,
     }
@@ -1767,7 +2013,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         title: rebelTamed
           ? '【凤阳惊警】流寇残部流窜江北图谋中都皇陵，太监与抚臣互相甩锅疏'
           : '【惊天奇耻】贼寇高迎祥、张献忠突袭凤阳，焚毁太祖皇陵享殿！',
-        senderId: s.offices.grand_secretary ?? 'wen_tiren',
+        senderId: s.offices.grand_secretary ?? 'grand_secretary',
         senderName: '凤阳巡抚与南京兵部泣血急奏',
         senderTitle: '中都凤阳急报',
         senderFaction: 'donglin',
@@ -1914,9 +2160,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 35,
     maxTurn: 36,
     condition: (s) =>
-      s.ministers.liu_zongzhou &&
-      s.ministers.liu_zongzhou.status !== 'executed' &&
-      s.ministers.liu_zongzhou.status !== 'dead',
+      available(s, 'liu_zongzhou'),
     build: (s) => ({
       id: `hist_liu_remonstrance_${s.turn}`,
       turn: s.turn,
@@ -2026,13 +2270,14 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_qing_proclaimed',
     minTurn: 37,
     maxTurn: 40,
+    condition: (s) => available(s, 'yang_sichang'),
     build: (s) => ({
       id: `hist_qing_empire_${s.turn}`,
       turn: s.turn,
       title: '皇太极沈阳称帝改国号“大清”· 兵部密陈外和内剿疏',
-      senderId: s.offices.war ?? 'yang_sichang',
-      senderName: s.ministers.yang_sichang ? '杨嗣昌' : '兵部尚书',
-      senderTitle: '兵部尚书',
+      senderId: 'yang_sichang',
+      senderName: '杨嗣昌',
+      senderTitle: s.offices.war === 'yang_sichang' ? '兵部尚书' : '边务密奏',
       senderFaction: 'pragmatists',
       category: 'historical',
       urgency: 'crisis',
@@ -2051,7 +2296,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         '【东厂密探回报】皇太极新立国号、辽东亦遭旱灾，其内部确有暂和休整、索取互市岁币之意。然阁中东林耳目众多，若要秘和，须极力封口。',
       audienceSeed: {
         topic: '大清建号廷议：冒天下骂名秘密议和，还是誓不两立双线血战？',
-        context: '皇太极沈阳称帝，关外与中原同时告急。杨嗣昌主张外和内剿，卢象升痛斥议和丧权，刘宗周以南宋秦桧为戒泣血死谏。',
+        context: '皇太极沈阳称帝，关外与中原同时告急。杨嗣昌主张外和内剿，主战诸臣则忧议和丧权。',
         participantIds: ['yang_sichang', 'lu_xiangsheng', 'liu_zongzhou', 'wang_chengen'],
         fallbackExchanges: [
           {
@@ -2086,14 +2331,14 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           },
           {
             label: '誓不议和！严斥和议、厚奖主战将帅',
-            description: '威望大振、卢象升与边军士气高昂，但必须硬扛双线苦战',
+            description: '威望大振、边军士气高昂，但必须硬扛双线苦战',
             actions: [
               { type: 'POLICY_TOGGLE', policy: 'secret_peace', value: false },
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 8 },
               { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'small' },
               { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: 1, tier: 'small' },
             ],
-            outcomeText: '你拔剑断案：“我大明绝无城下之盟！”卢象升热泪滚烫，请命死战报国！',
+            outcomeText: '你拔剑断案：“我大明绝无城下之盟！”诸将请命死战报国！',
           },
         ],
       },
@@ -2130,7 +2375,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 8 },
             { type: 'FACTION_SHIFT', faction: 'pragmatists', stat: 'satisfaction', sign: 1, tier: 'small' },
           ],
-          responseText: '满朝沸腾，卢象升与孙传庭闻讯慨然上疏请缨死战！只是太仓的亏空并未因口号减少分毫。',
+          responseText: '满朝沸腾，边军将士闻讯慨然上疏请缨死战！只是太仓的亏空并未因口号减少分毫。',
           chronicleText: '帝明诏斥和议，申太祖守国门之志，中外凛然。',
         },
       ],
@@ -2143,6 +2388,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_yang_sichang_net',
     minTurn: 40,
     maxTurn: 42,
+    condition: (s) => available(s, 'yang_sichang'),
     build: (s) => {
       const rebelsSuppressed = s.rebelStrength <= 25
       const soil = Math.round(s.rebelSoil ?? 45)
@@ -2152,12 +2398,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         turn: s.turn,
         title: rebelsSuppressed
           ? soil >= 42
-            ? '兵部尚书杨嗣昌密奏：贼首虽蛰伏商洛、然灾荒未消恐死灰复燃，请留剿饷设网防复炽疏'
-            : '兵部尚书杨嗣昌奏陈：中原贼锋暂敛，请议设防安民抑或筹饷备辽疏'
-          : '兵部尚书杨嗣昌进呈《四正六隅·十面张网剿寇总图》暨请加派剿饷疏',
+            ? '杨嗣昌密奏：贼首虽蛰伏商洛、然灾荒未消恐死灰复燃，请留剿饷设网防复炽疏'
+            : '杨嗣昌奏陈：中原贼锋暂敛，请议设防安民抑或筹饷备辽疏'
+          : '杨嗣昌进呈《四正六隅·十面张网剿寇总图》暨请加派剿饷疏',
         senderId: 'yang_sichang',
         senderName: '杨嗣昌',
-        senderTitle: '兵部尚书（夺情起复）',
+        senderTitle: s.offices.war === 'yang_sichang' ? '兵部尚书' : '剿寇方略奏议',
         senderFaction: 'pragmatists',
         category: 'historical',
         urgency: 'urgent',
@@ -2216,7 +2462,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
           ],
-          responseText: '杨嗣昌捧旨震撼不已，洪承畴与孙传庭得足饷后合力兜剿，流寇连吃败仗且无人新附，中原竟现肃清曙光！',
+          responseText: '杨嗣昌捧旨震撼不已，各路官军得足饷后合力兜剿，流寇连吃败仗且无人新附，中原竟现肃清曙光！',
           chronicleText: '帝行十面张网而独斥剿饷加派，自发内帑充军，中原群贼大溃。',
         },
         {
@@ -2247,7 +2493,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'small' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 7 },
           ],
-          responseText: '农税一文未增，盐引专款直抵潼关！孙传庭与洪承畴南北夹击，闯军主力被杀得七零八落、龟缩深山！',
+          responseText: '农税一文未增，盐引专款直抵潼关！官军南北夹击，闯军主力被杀得七零八落、龟缩深山！',
           chronicleText: '帝采十面张网策而以盐课代剿饷，既不困民，群贼几尽。',
         },
       ],
@@ -2262,9 +2508,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 43,
     maxTurn: 44,
     condition: (s) =>
-      s.ministers.song_yingxing &&
-      s.ministers.song_yingxing.status !== 'executed' &&
-      s.ministers.song_yingxing.status !== 'dead',
+      available(s, 'song_yingxing'),
     build: (s) => ({
       id: `hist_song_tiangong_${s.turn}`,
       turn: s.turn,
@@ -2363,7 +2607,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_lu_xiangsheng_julu',
     minTurn: 45,
     maxTurn: 48,
-    condition: (s) => s.ministers.lu_xiangsheng && s.ministers.lu_xiangsheng.status !== 'dead' && s.ministers.lu_xiangsheng.status !== 'executed',
+    condition: (s) => available(s, 'lu_xiangsheng') && available(s, 'gao_qiqian') && !s.secretPeaceActive,
     build: (s) => ({
       id: `hist_lu_julu_${s.turn}`,
       turn: s.turn,
@@ -2380,7 +2624,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         '臣卢象升咬指血书：臣率天雄军五千残卒于巨鹿贾庄遭清军数万铁骑合围，粮尽矢绝！然总监军高起潜拥关宁精锐数万就在五十里外鸡泽按兵不动、坐视不救！臣自知今日必死，唯求陛下严旨斥责拥兵观望之辈，莫寒天下死战将士之心！',
       groundTruth: {
         distortion: 'honest',
-        summary: '字字泣血、句句属实！高起潜与杨嗣昌党同伐异、嫉恨卢象升主战，故意按兵不动坐看卢象升战死。此刻唯有动用内帑急催亲卫宣旨强迫高起潜出兵，方能救出大明第一悍将！',
+        summary: '字字泣血、句句属实！高起潜嫉恨卢象升主战，故意按兵不动坐看卢象升战死。此刻唯有动用内帑急催亲卫宣旨强迫高起潜出兵，方能救出大明第一悍将！',
         involvedMinisterId: 'lu_xiangsheng',
         region: 'jingji',
         severity: 'large',
@@ -2552,13 +2796,13 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     maxTurn: 52,
     build: (s) => {
       const lowRebels = s.rebelStrength < 22
-      return {
+      const report: Memorial = {
         id: `hist_xiangyang_${s.turn}`,
         turn: s.turn,
         title: lowRebels
           ? '【湖广急警】流寇残部流窜汉水偷袭襄阳，湖广防务告急疏'
-          : '【楚中巨变】张献忠假冒督师信使赚开襄阳城，杀襄王朱翊铭、夺杨嗣昌军资！',
-        senderId: s.offices.war ?? 'yang_sichang',
+          : '【楚中巨变】张献忠假冒督师信使赚开襄阳城，杀襄王朱翊铭、夺军资！',
+        senderId: s.offices.war ?? 'war',
         senderName: '湖广巡按与兵部泣血急报',
         senderTitle: '湖广八百里加急',
         senderFaction: 'pragmatists',
@@ -2568,18 +2812,19 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         isAiGenerated: false,
         content: lowRebels
           ? '陛下急览！张献忠残众趁湖广守备松懈，竟乔装官军突袭襄阳外城，焚毁粮栈数座！所幸中原主帅尚稳、城防未溃，然汉水直通武昌南京，江防已响警钟，乞陛下急拨湖广兵饷以清余孽！'
-          : '陛下急览！八大王张献忠声东击西甩开官军追剿，竟一日夜狂奔三百里、截杀督师使者夺其印信符节，假冒军使赚开大明中游重镇襄阳城！襄王朱翊铭遭贼擒杀于王府，督师杨嗣昌囤积于襄阳的数十万两军饷器械尽资贼手！长江中游顿时震恐，南京留都亦闻警戒严，杨嗣昌惊闻噩耗绝食吐血危在旦夕！',
+          : '陛下急览！八大王张献忠声东击西甩开官军追剿，竟一日夜狂奔三百里、截杀督师使者夺其印信符节，假冒军使赚开大明中游重镇襄阳城！襄王朱翊铭遭贼擒杀于王府，官军囤积于襄阳的数十万两军饷器械尽资贼手！长江中游顿时震恐，南京留都亦闻警戒严！',
         groundTruth: {
           distortion: 'honest',
-          summary:
-            '襄阳乃南北咽喉、杨嗣昌督师大本营！襄阳失守不仅宣告“十面张网”彻底破产，更将长江中游与南京上游门户暴露在流寇铁蹄下！此刻必须火速稳住长江防务、重整剿寇帅印（如孙传庭/洪承畴/左良玉钳制），绝不可让战火烧穿湖广直扑南京！',
+          summary: lowRebels
+            ? '外城粮栈被焚，守军仍握城门。须及时补饷，免得敌军去而复返。'
+            : '襄阳失守，长江中游与南京上游门户暴露在流寇铁蹄下！须火速稳住长江防务，重整剿寇军纪。',
           region: 'central',
           severity: 'large',
           recommendedActionHint: '急拨兵饷稳住湖广与南京上游防线，切忌只顾追责骂街而让流寇顺江东下！',
         },
         audited: false,
         auditReport:
-          '【东厂湖广密报】张献忠夺城时，湖广总兵左良玉手握数万精兵却距襄阳百里按兵不动、只顾坐大养寇自重！杨嗣昌实因军令难行、骄将跋扈而遭奇袭，若只斩文官不抑骄将，湖广仍无宁日！',
+          '【东厂湖广密报】张献忠袭城时，湖广总兵左良玉手握数万精兵却距襄阳百里按兵不动、只顾坐大养寇自重！若只责文官不抑骄将，湖广仍无宁日！',
         choices: [
           {
             id: 'xiangyang_reinforce_yangtze',
@@ -2594,7 +2839,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
             ],
             responseText: '长江中游各镇得饷迅速筑垒封江，张献忠见武昌、安庆防备森严，不敢顺流东下，只得转头退入川鄂深山。',
-            chronicleText: '张献忠袭破襄阳，帝急拨饷固长江防务，江左得以无恙。',
+            chronicleText: '张献忠袭襄阳，帝急拨饷固长江防务，江左得以无恙。',
           },
           {
             id: 'xiangyang_blame_yang',
@@ -2603,7 +2848,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             description: '省下太仓银两并迎合东林攻击杨嗣昌，但杨嗣昌抑郁而亡、流寇趁乱坐大！',
             tone: 'harsh',
             actions: [
-              { type: 'DISCIPLINE_MINISTER', ministerId: 'yang_sichang', measure: 'dismiss' },
+              { type: 'SET_FLAG', flag: 'yang_sichang_fell', value: true },
               { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: 1, tier: 'medium' },
               { type: 'FACTION_SHIFT', faction: 'donglin', stat: 'satisfaction', sign: 1, tier: 'small' },
               { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 6 },
@@ -2615,13 +2860,13 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
                 weight: 7,
               },
             ],
-            responseText: '杨嗣昌接旨吐血数升，伏案长叹“臣负陛下”绝食而亡；各镇骄将见背锅的是兵部尚书，越发肆无忌惮养寇自重！',
+            responseText: '杨嗣昌接旨吐血数升，伏案长叹“臣负陛下”绝食而亡；各镇骄将见受责的是文臣，越发肆无忌惮养寇自重！',
             chronicleText: '襄阳陷，襄王遇害，帝责杨嗣昌失职，嗣昌忧愤绝食死，楚豫愈糜烂。',
           },
           {
             id: 'xiangyang_audit_curb_warlord',
             label: '【密查解锁】切责拥兵观望之骄将左良玉，重用孙传庭整肃中原军纪！',
-            stampText: '左良玉坐视亲王遇害，养寇自重！着切责骄将、起孙传庭铁腕整军！',
+            stampText: '左良玉坐视襄阳遇袭，养寇自重！着切责骄将、起孙传庭铁腕整军！',
             description: '直击病根震慑骄兵悍将，大幅压制流寇势头并挽回朝廷威望！',
             tone: 'audit_reveal',
             requiresAudited: true,
@@ -2637,6 +2882,25 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         ],
         resolved: false,
       }
+      if (lowRebels || !available(s, 'yang_sichang')) {
+        report.choices[1] = {
+          id: 'xiangyang_local_defense', label: '令各镇自筹防务，暂缓拨饷',
+          stampText: '各镇就地筹粮，严守江防', tone: 'compromise',
+          description: '暂省太仓银两，各镇各自为战，贼势恐再盛。',
+          actions: [{ type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: 1, tier: 'medium' }],
+          responseText: '各镇纷纷闭营自保，贼军趁隙沿汉水流窜。',
+          chronicleText: '襄阳告警，帝命诸镇自筹粮饷，楚中贼势复炽。',
+        }
+      }
+      if (!available(s, 'sun_chuanting') || s.offices.rebel_commander === 'sun_chuanting') {
+        const audit = report.choices[2]
+        audit.label = '【密查解锁】切责左良玉，令诸镇出兵追贼'
+        audit.stampText = '左良玉坐视襄阳遇袭，着戴罪追贼！'
+        audit.actions = audit.actions.filter(a => a.type !== 'APPOINT_MINISTER')
+        audit.responseText = '左良玉闻旨，连夜点兵赴援，诸镇亦不敢再观望。'
+        audit.chronicleText = '帝察骄将观望，切责左良玉，命诸镇追贼。'
+      }
+      return report
     },
   },
 
@@ -2718,16 +2982,14 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 55,
     maxTurn: 56,
     condition: (s) =>
-      s.ministers.zhou_yanru &&
-      s.ministers.zhou_yanru.status !== 'executed' &&
-      s.ministers.zhou_yanru.status !== 'dead',
+      available(s, 'zhou_yanru'),
     build: (s) => ({
       id: `hist_zhou_yanru_${s.turn}`,
       turn: s.turn,
-      title: '首辅周延儒奏报“督师京畿大捷、朝野欣然减赋”美言报喜疏',
+      title: '周延儒奏报“督师京畿大捷、朝野欣然减赋”美言报喜疏',
       senderId: 'zhou_yanru',
       senderName: '周延儒',
-      senderTitle: '内阁首辅（状元相公）',
+      senderTitle: s.offices.grand_secretary === 'zhou_yanru' ? '内阁首辅' : '京畿督师',
       senderFaction: 'donglin',
       category: 'historical',
       urgency: 'urgent',
@@ -2745,7 +3007,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       },
       audited: false,
       auditReport:
-        '【王承恩冷汗密报】周首辅好大的胆子！东厂探子亲眼所见：通州大营每日丝竹管弦、行贿求官者排队进帐，八旗铁骑就在三十里外劫掠百姓，周延儒竟一兵未发，反斥重金买通塘报官伪造三份大捷！连门生买官价码都明码标价记在账册里！',
+        '【王承恩冷汗密报】周延儒好大的胆子！东厂探子亲眼所见：通州大营每日丝竹管弦、行贿求官者排队进帐，八旗铁骑就在三十里外劫掠百姓，周延儒竟一兵未发，反斥重金买通塘报官伪造三份大捷！连门生买官价码都明码标价记在账册里！',
       choices: [
         {
           id: 'zhou_trust_sweet_talk',
@@ -2809,7 +3071,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     id: 'evt_songjin_battle',
     minTurn: 56,
     maxTurn: 59,
-    condition: (s) => !s.secretPeaceActive,
+    condition: (s) => !s.secretPeaceActive && available(s, 'hong_chengchou'),
     build: (s) => {
       const cannonsSaved = Boolean(s.flags.wuqiao_cannons_saved)
       const qingHasCannons = Boolean(s.flags.qing_got_red_cannons)
@@ -2827,13 +3089,13 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         title: '【辽东十万火急】松锦大战！洪承畴率十三万精锐赴援锦州，催战还是稳守？',
         senderId: 'hong_chengchou',
         senderName: '洪承畴与兵部急奏',
-        senderTitle: '蓟辽督师',
+        senderTitle: '松锦援军主帅',
         senderFaction: 'pragmatists',
         category: 'historical',
         urgency: 'crisis',
         isHistorical: true,
         isAiGenerated: false,
-        content: `陛下圣鉴！大清围困锦州祖大寿甚急，臣洪承畴统率吴三桂等八总兵、明朝关外主力云集宁远松山！${artilleryNote}臣拟“步步为营、携半年粮草稳扎稳打”，然兵部以“太仓无力久供十三万大军粮饷”为由，屡下严旨催臣三日内浪战速决！若轻进遭皇太极截断粮道，大明关外精锐恐全军覆没！`,
+        content: `陛下圣鉴！大清围困锦州甚急，臣洪承畴统率八总兵、明朝关外主力云集宁远松山！${artilleryNote}臣拟“步步为营、携半年粮草稳扎稳打”，然兵部以“太仓无力久供十三万大军粮饷”为由，屡下严旨催臣三日内浪战速决！若轻进遭皇太极截断粮道，大明关外精锐恐全军覆没！`,
         groundTruth: {
           distortion: 'honest',
           summary: '松锦之战乃大明辽东国运最后一搏！洪承畴步步为营之策完全正确；历史悲剧正是崇祯因急躁心疼军费、强令速战导致十三万关宁精锐灰飞烟灭、洪承畴被俘降清！',
@@ -2889,7 +3151,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: 1, tier: 'large' },
               { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 8 },
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -8 },
-              { type: 'DISCIPLINE_MINISTER', ministerId: 'hong_chengchou', measure: 'dismiss' },
+              { type: 'SET_FLAG', flag: 'hong_chengchou_defected', value: true },
             ],
             outcomeText: '明军被迫仓促浪战，笔架山粮道遭清军奇袭断绝！八总兵夜逃溃散，十三万精锐灰飞烟灭，大明仅剩山海关孤城！',
           },
@@ -2920,7 +3182,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           tone: 'impulsive',
           actions: [
             { type: 'ADJUST_GLOBAL', stat: 'qingPressure', sign: 1, tier: 'large' },
-            { type: 'DISCIPLINE_MINISTER', ministerId: 'hong_chengchou', measure: 'dismiss' },
+            { type: 'SET_FLAG', flag: 'hong_chengchou_defected', value: true },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -8 },
             { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 8 },
             {
@@ -2947,15 +3209,13 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     maxTurn: 60,
     condition: (s) =>
       (s.secretPeaceActive || s.peaceProgress >= 20) &&
-      s.ministers.chen_xinjia &&
-      s.ministers.chen_xinjia.status !== 'executed' &&
-      s.ministers.chen_xinjia.status !== 'dead',
+      available(s, 'chen_xinjia'),
     build: (s) => {
       const peaceWasActive = Boolean(s.secretPeaceActive)
       return {
         id: `hist_chen_xinjia_${s.turn}`,
         turn: s.turn,
-        title: '【满朝哗然】兵部尚书陈新甲暗通大清密和文书泄露、抄登《京报》案！',
+        title: '【满朝哗然】陈新甲暗通大清密和文书泄露、抄登《京报》案！',
         senderId: 'chen_xinjia',
         senderName: '科道言官联名急劾（附陈新甲泣血辩疏）',
         senderTitle: '惊天泄密案',
@@ -2965,8 +3225,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         isHistorical: true,
         isAiGenerated: false,
         content: peaceWasActive
-          ? '陛下急览！昨夜全京师士大夫炸开了锅！兵部尚书陈新甲书童误将陛下亲授“密与大清议和”之绝密敕谕当作寻常塘报，竟直接交给了抄发《京报》的塘报官！今日清晨，“大明屈膝议和、割让关外岁币”的密件传遍九门茶坊！六科给事中与东林清流如疯魔般跪满午门，齐声痛斥陈新甲乃“当世秦桧、私通建奴卖国”，而陈新甲却在殿外颤抖泣诉：“皇爷，那密旨分明是陛下亲笔密授的呀！”'
-          : '陛下急览！惊天丑闻震动九门！兵部尚书陈新甲眼见两线俱危，竟私下遣使赴沈阳试探大清议和条件，孰料其糊涂书童竟将往来密信错当寻常公文送去抄登《京报》！满朝清流群情激愤、痛骂“朝中有秦桧卖国”，更有人暗指此事背后定有宫中默许！陈新甲跪于午门外战栗泣称“一切全为圣上分忧缓兵，不敢连累圣名”，百官皆屏息看陛下如何处置！',
+          ? '陛下急览！昨夜全京师士大夫炸开了锅！陈新甲书童误将陛下亲授“密与大清议和”之绝密敕谕当作寻常塘报，竟直接交给了抄发《京报》的塘报官！今日清晨，“大明屈膝议和、割让关外岁币”的密件传遍九门茶坊！六科给事中与东林清流如疯魔般跪满午门，齐声痛斥陈新甲乃“当世秦桧、私通建奴卖国”，而陈新甲却在殿外颤抖泣诉：“皇爷，那密旨分明是陛下亲笔密授的呀！”'
+          : '陛下急览！惊天丑闻震动九门！陈新甲眼见两线俱危，竟私下遣使赴沈阳试探大清议和条件，孰料其糊涂书童竟将往来密信错当寻常公文送去抄登《京报》！满朝清流群情激愤、痛骂“朝中有秦桧卖国”，更有人暗指此事背后定有宫中默许！陈新甲跪于午门外战栗泣称“一切全为圣上分忧缓兵，不敢连累圣名”，百官皆屏息看陛下如何处置！',
         groundTruth: {
           distortion: 'partisan_slander',
           summary:
@@ -3016,7 +3276,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
                   type: 'RECORD_GRUDGE',
                   kind: 'scapegoat',
                   involvedIds: ['chen_xinjia', 'sun_chuanting', 'hong_chengchou', 'pragmatists'],
-                  summary: '崇祯十五年春密和事泄，帝为全清名翻脸杀兵部尚书陈新甲顶缸，满朝寒心、再无人敢替天子担责。',
+                  summary: '崇祯十五年春密和事泄，帝为全清名翻脸杀陈新甲顶缸，满朝寒心、再无人敢替天子担责。',
                   weight: 10,
                 },
               ],
@@ -3058,7 +3318,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               },
             ],
             responseText: '陈新甲临刑犹不敢相信皇帝真会杀自己顶缸！自此大明朝堂流传一句冷笑话：“替皇上办密差，先给自己买副薄皮棺材。”',
-            chronicleText: '密和事泄，帝讳言己意，竟诛兵部尚书陈新甲以塞清议，中外解体。',
+            chronicleText: '密和事泄，帝讳言己意，竟诛陈新甲以塞清议，中外解体。',
           },
           {
             id: 'chen_own_responsibility',
@@ -3217,9 +3477,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 60,
     maxTurn: 62,
     condition: (s) =>
-      s.ministers.sun_chuanting &&
-      s.ministers.sun_chuanting.status !== 'executed' &&
-      s.ministers.sun_chuanting.status !== 'dead',
+      available(s, 'sun_chuanting'),
     build: (s) => {
       const rebelsLow = s.rebelStrength <= 24
       const soil = Math.round(s.rebelSoil ?? 40)
@@ -3231,7 +3489,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           : '【大明最后脊梁】督师孙传庭泣请宽限练兵筹粮，秦中士绅与兵部却联名催战出潼关！',
         senderId: 'sun_chuanting',
         senderName: '孙传庭',
-        senderTitle: '兵部尚书兼督师七省（秦军主帅）',
+        senderTitle: '督师七省（秦军主帅）',
         senderFaction: 'pragmatists',
         category: 'historical',
         urgency: 'crisis',
@@ -3239,7 +3497,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         isAiGenerated: false,
         content: rebelsLow
           ? `臣孙传庭顿首泣陈：今虽大股流寇暂遁深山、锋芒稍敛，然关中连年旱蝗、陕豫造反土壤犹达 ${soil}/100！李自成残部与大西余党正潜伏山野静候官军空虚！奈何陕西乡绅不愿再担养兵之费，竟勾结科道弹劾臣“无贼拥兵、糜费钱粮”，兵部更连发七道金牌催臣即刻冒雨出潼关清剿搜山或裁撤秦军！陛下明鉴：此军一散，关中政令再断，三秦大地必立时复燃！`
-          : '臣孙传庭顿首泣血：今大明关外已残，唯一能与李自成数十万闯军正面抗衡者，唯臣在关中含辛茹苦练成之十万秦军新兵与三万辆火炮战车！然新兵成军未及半载、马匹枪械犹欠三成、关中连阴大雨泥泞难行！奈何陕西乡绅不愿养兵，竟勾结朝中科道日日弹劾臣“拥兵自重、糜费钱粮”，兵部更连发七道金牌催臣即刻出潼关与闯贼决战！陛下明鉴：此军一溃，秦中不可复守，大明便再无一旅可战之师矣！',
+          : '臣孙传庭顿首泣血：今中原军情紧急，唯一能与李自成数十万闯军正面抗衡者，唯臣在关中含辛茹苦练成之十万秦军新兵与三万辆火炮战车！然新兵成军未及半载、马匹枪械犹欠三成、关中连阴大雨泥泞难行！奈何陕西乡绅不愿养兵，竟勾结朝中科道日日弹劾臣“拥兵自重、糜费钱粮”，兵部更连发七道金牌催臣即刻出潼关与闯贼决战！陛下明鉴：此军一溃，秦中不可复守，大明便再无一旅可战之师矣！',
         groundTruth: {
           distortion: 'honest',
           summary:
@@ -3301,7 +3559,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             label: '“国库耗不起了！”强令孙传庭即刻冒雨出潼关决战！（史实亡国转折）',
             description: '省下眼下养兵钱，但秦军冒雨断粮惨败、孙传庭战死潼关，流寇直卷西北与京师！',
             actions: [
-              { type: 'DISCIPLINE_MINISTER', ministerId: 'sun_chuanting', measure: 'dismiss' },
+              { type: 'SET_FLAG', flag: 'sun_chuanting_fell', value: true },
               { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: 1, tier: 'large' },
               { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'large' },
               { type: 'EMPEROR_TRAIT', trait: 'stubbornness', delta: 8 },
@@ -3343,7 +3601,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           description: '省下眼下内帑，却逼死大明最后战神孙传庭，流寇声势彻底失控！',
           tone: 'impulsive',
           actions: [
-            { type: 'DISCIPLINE_MINISTER', ministerId: 'sun_chuanting', measure: 'dismiss' },
+            { type: 'SET_FLAG', flag: 'sun_chuanting_fell', value: true },
             { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: 1, tier: 'large' },
             { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'large' },
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -8 },
@@ -3588,7 +3846,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       },
       audited: false,
       auditReport:
-        '【王承恩气得直哆嗦的密报】皇爷！奴婢暗查周国丈府，他后院地窖堆着整整五十三万两雪花银，昨晚还在数银子呢！皇后娘娘悄悄给他的五千两助捐银，他竟扣下两千两私吞了！',
+        '【王承恩气得直哆嗦的密报】皇爷！奴婢暗查周国丈府，他后院地窖堆着整整五十二万两雪花银，昨晚还在数银子呢！皇后娘娘悄悄给他的五千两助捐银，他竟扣下两千两私吞了！',
       choices: [
         {
           id: 'zhou_confiscate',
@@ -3631,34 +3889,35 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     }),
   },
 
-  // 13b. 崇祯十六年冬（Turn 65）：李自成西安建国大顺 · 吴三桂宁远去留抉择
+  // 13b. 崇祯十六年秋（Turn 65）：李自成西安建国大顺 · 吴三桂宁远去留抉择
   {
     id: 'evt_dashun_wu_sangui',
     minTurn: 65,
     maxTurn: 66,
+    condition: s => available(s, 'wu_sangui') && s.armies.guanning.region === 'liaodong' &&
+      !s.armies.guanning.inTransitTo && s.armies.guanning.strength > 0,
     build: (s) => {
-      const rebelsCrushed = s.rebelStrength <= 25
+      const guanning = s.armies.guanning
+      const atGate = s.rebelCampaign.currentNode === 'beijing_gate'
+      const front = atGate ? '流寇已逼京师，九门告急' : s.rebelStrength <= 25
+        ? '中原流寇渐受遏制，边镇仍须提防关外' : '中原军情未定，两线都在催兵'
+      const pay = guanning.arrearsMonths > 0 ? `积欠军饷${guanning.arrearsMonths}个月` : '旧饷已清'
       return {
         id: `hist_dashun_wu_${s.turn}`,
         turn: s.turn,
-        title: rebelsCrushed
-          ? '【山海急议】平西伯吴三桂请示宁远孤城去留与关宁军冬饷疏'
-          : '【西北天崩】李自成西安建国号“大顺”称王东渡黄河，急议弃宁远召吴三桂入关勤王！',
+        title: atGate ? '【京师告急】是否急调关宁军入卫九门？' : '【山海急议】吴三桂请示关宁军去留与粮饷疏',
         senderId: 'wu_sangui',
         senderName: '吴三桂与兵部急奏',
-        senderTitle: '山海关总兵（平西伯）',
+        senderTitle: '关宁军将领',
         senderFaction: 'pragmatists',
         category: 'historical',
         urgency: 'crisis',
         isHistorical: true,
         isAiGenerated: false,
-        content: rebelsCrushed
-          ? '臣吴三桂顿首：虽中原流寇已渐受遏制，然关外宁远孤城悬于塞外、粮道漫长，每季转运耗银数十万！今京师财政奇绌，朝中议论纷纷：或主张弃宁远退守山海关以省百万辽饷，或主张继续死守宁远寸土不让！臣麾下三万关宁铁骑久欠冬饷，请陛下明示去留！'
-          : '陛下十万火急！李自成已于西安正式称王建国、国号“大顺”、年号永昌，高呼“迎闯王不纳粮”，率数十万大军东渡黄河直指太原、宣大与京师！满朝上下已无兵可调，唯宁远总兵吴三桂尚握三万关宁铁骑！朝臣吵翻了天：主弃宁远者泣呼“立刻封吴三桂平西伯，尽撤关外军民入关勤王保京师”；守旧清流却骂“弃祖宗寸土乃亡国之罪，绝不可弃宁远”！',
+        content: `臣吴三桂顿首。${front}。关宁军现驻辽东，${pay}。兵部议调关宁精锐入卫，守边诸将却恐宁远空虚、清兵乘隙。去留两难，伏乞圣裁。`,
         groundTruth: {
           distortion: 'honest',
-          summary:
-            '历史最残酷的倒计时抉择！崇祯十六年冬若犹豫不决，等李自成兵临居庸关才仓促下旨召吴三桂，关宁军携几十万百姓蜗行入关，走到丰润便听说京城破了！此刻唯有当机立断——要么果断弃宁远急调吴三桂火速回援京畿（顺手给足赏银拴住吴三桂忠心），要么确有把握靠秦军京营顶住流寇而令吴三桂死守辽东防多尔衮！',
+          summary: '关宁军移防需要一季。拔营后即撤出辽东守备，抵京前也不能计入京畿守军。留守则本季可继续守辽。',
           involvedMinisterId: 'wu_sangui',
           region: 'liaodong',
           army: 'guanning',
@@ -3679,11 +3938,10 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               { type: 'FUND_ARMY', army: 'guanning', tier: 'medium' },
               { type: 'REDEPLOY_ARMY', army: 'guanning', destination: 'jingji' },
               { type: 'DISCIPLINE_MINISTER', ministerId: 'wu_sangui', measure: 'praise' },
-              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'medium' },
               { type: 'SET_FLAG', flag: 'wu_sangui_recalled_early', value: true },
             ],
-            responseText: '早于史实三个月的勤王密旨与沉甸甸的赏银驰抵宁远！吴三桂眼前一亮，即刻轻骑简从日夜兼程入关，京师终于有了真正的野战铁拳！',
-            chronicleText: '闯贼建号大顺东犯，帝果断封吴三桂平西伯、足饷急调关宁精锐入卫京畿。',
+            responseText: '关宁军奉旨拔营，须到下季方能抵京。九门守卒仍须独守今季。',
+            chronicleText: '帝封吴三桂平西伯，拨饷令关宁军入卫京畿。',
           },
           {
             id: 'wu_hold_liaodong',
@@ -3701,9 +3959,9 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           },
           {
             id: 'wu_delay_and_hesitate',
-            label: '左右为难、令兵部与内阁再议旬日（史实致命拖延）',
+            label: '不另发军令，着兵部核明军情再议',
             stampText: '弃地关乎清议、失京关乎社稷，着内阁九卿速议具奏',
-            description: '不花一文钱，却错失最后窗口，大顺军长驱直入、吴三桂愈发离心观望！',
+            description: '本折不另拨银调兵。朝议拖延，流寇声势与猜忌上升，威望受损。',
             tone: 'impulsive',
             actions: [
               { type: 'ADJUST_GLOBAL', stat: 'rebelStrength', sign: 1, tier: 'medium' },
@@ -3713,18 +3971,18 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
                 type: 'RECORD_GRUDGE',
                 kind: 'broken_promise',
                 involvedIds: ['wu_sangui', 'fan_jingwen', 'pragmatists'],
-                summary: '崇祯十六年冬大顺东渡之际朝堂议而不决、迟迟不发勤王饷，吴三桂彻底观望自保。',
+                summary: '廷臣争论宁远去留，朝堂议而不决，未就此折另发军令。',
                 weight: 9,
               },
             ],
-            responseText: '文官们在朝堂上就“谁来背弃地黑锅”互喷了半个月口水，而李自成的大军已经越过黄河、兵临太原城下！',
-            chronicleText: '贼渡河逼晋，廷臣争论弃宁远久不决，遂失勤王先机。',
+            responseText: '朝臣争论旬日未决。兵部奉旨核查军情，已发军令照旧执行。',
+            chronicleText: '帝命兵部复核军情，此折未另发调令。',
           },
           {
             id: 'wu_audit_bind_loyalty',
             label: '【密查解锁】厚赐内帑安家银并厚礼优抚其在京父兄，敕吴三桂疾驰保京！',
             stampText: '发朕内帑重赏三军，厚礼安抚吴襄父子！着平西伯铁骑轻装入卫！',
-            description: '精准拿捏吴三桂软肋！关宁军全速回援京畿且忠心大振、重挫大顺锐气！',
+            description: '精准拿捏吴三桂软肋！关宁军拔营入卫，下季方能抵京。',
             tone: 'audit_reveal',
             requiresAudited: true,
             actions: [
@@ -3735,7 +3993,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 7 },
               { type: 'SET_FLAG', flag: 'wu_sangui_recalled_early', value: true },
             ],
-            responseText: '吴三桂闻听圣上亲自厚礼优抚在京老父并拨来白花花的内帑现银，当场叩首立誓誓死护驾，三万铁骑如雷霆卷入京畿！',
+            responseText: '吴三桂闻听圣上亲自厚礼优抚在京老父并拨来白花花的内帑现银，当场叩首立誓誓死护驾，关宁军已在入关途中，预计下季抵京。',
             chronicleText: '帝发内帑厚犒吴三桂并优抚其家，三桂感奋，轻骑星夜入卫神京。',
           },
         ],
@@ -3750,14 +4008,23 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 66,
     maxTurn: 67,
     build: (s) => {
+      const defer: Memorial['choices'][number] = {
+        id: 'jiashen_defer_move', label: '暂缓迁守之议，命两京分别清点人马舟船',
+        stampText: '先具实册，未奉明诏不得擅调一兵一船',
+        description: '不拨银调兵，南迁筹备与守备均无进展。朝议悬而未决，威望受损。',
+        tone: 'compromise',
+        actions: [{ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -4 }],
+        responseText: '两京奉旨清点船马，迁守之争仍未平息。廷臣散去，宫门外仍有人候旨。',
+        chronicleText: '帝命两京核实船马，迁守之议未决。',
+      }
       const capitalSecure =
         s.regions.jingji.control >= 62 && s.rebelStrength <= 38 && s.qingPressure <= 50
       return {
         id: `hist_jiashen_south_${s.turn}`,
         turn: s.turn,
         title: capitalSecure
-          ? '【甲申前夕密议】左中允李明睿奏请充实南京陪都备不虞、群臣力争稳守神京疏'
-          : '【崇祯十七年惊变】左中允李明睿密奏南迁金陵疏',
+          ? '【两京密议】左中允李明睿奏请充实南京陪都备不虞、群臣力争稳守神京疏'
+          : '【两京急议】左中允李明睿密奏南迁金陵疏',
         senderId: s.offices.grand_secretary ?? 'fan_jingwen',
         senderName: '李明睿与内阁密奏',
         senderTitle: '乾清宫密议',
@@ -3767,8 +4034,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         isHistorical: true,
         isAiGenerated: false,
         content: capitalSecure
-          ? '陛下密览！今岁甲申，虽赖陛下十六载焦劳、京畿与双线尚稳，然小冰河余威犹存、关外多尔衮与蛰伏流寇仍伺机而动！臣李明睿深谋远虑密奏：宜趁神京安堵之际，遣重臣暗中整备南京留都水师与漕运陪都以备万一之虞！然兵科给事中光时亨当廷怒斥“今日天威犹固，何出南幸不祥之言动摇军心”，群臣各执一词，静待圣裁！'
-          : '陛下密览！今岁甲申，天下危局已至最后关头。臣李明睿泣血密奏：若北疆与中原危机难解，不如效唐玄宗幸蜀、宋高宗渡江故事，速奉圣驾与太子南迁南京留都，凭长江天险与江南财赋图谋中兴！然兵科给事中光时亨当廷大骂“奉太子往江南，诸臣意欲何为？莫非欲效灵武故事乎！”群臣顿时噤若寒蝉，无人敢替陛下担此骂名！',
+          ? '陛下密览！虽赖陛下十六载焦劳、京畿与双线尚稳，然小冰河余威犹存、关外多尔衮与蛰伏流寇仍伺机而动！臣李明睿深谋远虑密奏：宜趁神京安堵之际，遣重臣暗中整备南京留都水师与漕运陪都以备万一之虞！然兵科给事中光时亨当廷怒斥“今日天威犹固，何出南幸不祥之言动摇军心”，群臣各执一词，静待圣裁！'
+          : '陛下密览！天下危局已至最后关头。臣李明睿泣血密奏：若北疆与中原危机难解，不如效唐玄宗幸蜀、宋高宗渡江故事，速奉圣驾与太子南迁南京留都，凭长江天险与江南财赋图谋中兴！然兵科给事中光时亨当廷大骂“奉太子往江南，诸臣意欲何为？莫非欲效灵武故事乎！”群臣顿时噤若寒蝉，无人敢替陛下担此骂名！',
         groundTruth: {
           distortion: 'honest',
           summary: capitalSecure
@@ -3783,7 +4050,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           '【王承恩密报】叫骂南迁最凶之光时亨，私下早已遣家眷携细软南逃，口称忠义实则怕替圣上担责罢了！此刻全看圣上自决。',
         audienceSeed: {
           topic: '甲申终极廷议：南迁南京留都，还是君王死社稷？',
-          context: '崇祯十七年，历史走到命运的十字路口。群臣互相推诿绝不肯主动担下“主张南迁”的黑锅，等待皇帝亲口定夺。',
+          context: '两京去留之议未决。群臣互相推诿绝不肯主动担下“主张南迁”的黑锅，等待皇帝亲口定夺。',
           participantIds: ['fan_jingwen', 'ni_yuanlu', 'zhou_yanru', 'wang_chengen'],
           fallbackExchanges: [
             {
@@ -3808,7 +4075,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           fallbackDecrees: [
             {
               label: '朕自己背这骂名！即刻筹备南迁南京留都',
-              description: '大幅提升南迁筹备度，若京师失守将触发【偏安江左·南明续命】',
+              description: '大幅提升南迁筹备度，若京师失守，仍须满足漕运及江南、南京控制等南迁条件',
               actions: [
                 { type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true },
                 { type: 'ADJUST_GLOBAL', stat: 'southernPrep', sign: 1, tier: 'large' },
@@ -3817,14 +4084,18 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
               outcomeText: '你拍案长叹：“既诸臣惜名，朕自担之！”漕船与禁卫连夜暗集通州，为大明留下一线火种。',
             },
             {
-              label: '天子守国门！绝不南迁，尽调关宁与京师决一死战',
+              label: '天子守国门！绝不南迁，京畿、辽东两处各守本防',
               description: '威望与守军士气大振，赌上国运迎战甲申大考！',
               actions: [
                 { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
-                { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
+                { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', theater: 'jingji', tier: 'large' },
                 { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
               ],
               outcomeText: '你正冠端坐乾清宫：“朕乃大明天子，岂有弃祖宗陵寝南逃之理！”京师军民闻之士气一振！',
+            },
+            {
+              label: defer.label, description: defer.description,
+              actions: defer.actions, outcomeText: defer.responseText,
             },
           ],
         },
@@ -3837,17 +4108,17 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             tone: 'rational',
             actions: [
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
-              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
+              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', theater: 'jingji', tier: 'large' },
               { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'medium' },
             ],
             responseText: '誓守国门之诏晓谕天下，九门守军齐呼万岁。大明是重演煤山悲歌，还是逆天中兴，尽在此一役！',
-            chronicleText: '甲申之春，帝斥南迁议，宣示与社稷共存亡。',
+            chronicleText: '帝斥南迁议，宣示与社稷共存亡。',
           },
           {
             id: 'jiashen_move_south',
             label: '朕独担骂名！火速整备漕船护驾南迁留都！',
             stampText: '诸臣皆惜清名，骂名朕自担之！速备南幸！',
-            description: '大幅提升南迁筹备度，一旦北方倾覆立刻转入南明划江而治。',
+            description: '大幅提升南迁筹备度，能否立足江南仍取决于留都控制、漕运与战局。',
             tone: 'compromise',
             actions: [
               { type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true },
@@ -3857,6 +4128,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             responseText: '你挥笔签发密诏，不再等那帮嘴炮言官表态！南京留都水师与粮草迅速接应北上。',
             chronicleText: '甲申危迫，帝独决南迁大计，敕留都备驾以存正朔。',
           },
+          defer,
         ],
         resolved: false,
       }
@@ -3869,6 +4141,9 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
     minTurn: 67,
     maxTurn: 69,
     build: (s) => {
+      const date = formatImperialDate(s.turn)
+      const wangPresent = available(s, 'wang_chengen')
+      const attendant = wangPresent ? '王承恩' : '随侍内臣'
       const revivalInSight =
         s.regions.jingji.control >= 60 &&
         s.rebelStrength <= 45 &&
@@ -3877,17 +4152,17 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         return {
           id: `hist_jiashen_revival_${s.turn}`,
           turn: s.turn,
-          title: '【甲申大考·中兴在望】崇祯十七年仲春大朝会：小冰河寒冬渐退、群臣请议中兴新政疏',
+          title: `【甲申大考·中兴在望】${date}大朝会，群臣请议中兴新政疏`,
           senderId: s.offices.grand_secretary ?? 'fan_jingwen',
           senderName: '内阁与六部九卿联署恭贺',
-          senderTitle: '甲申仲春大朝',
+          senderTitle: '甲申大朝',
           senderFaction: 'pragmatists',
           category: 'historical',
           urgency: 'urgent',
           isHistorical: true,
           isAiGenerated: false,
           content:
-            '臣等百拜顿首！今岁甲申仲春，往年此时天象凶险、传言纷纷，然赖陛下十七载焦劳运筹、开源节流、平抑党争、稳固双线，如今神京安如磐石、运河漕船如织，连肆虐十余载的小冰河严寒亦露缓和之象！满朝文武济济一堂，绝无半人托病缺席，咸请陛下定夺甲申大考后的帝国新策：是趁势宽恤民力减免三饷以图长治，还是厉兵秣马一举扫清残敌？',
+            '臣等百拜顿首！今岁甲申，往年此时天象凶险、传言纷纷，然赖陛下十七载焦劳运筹、开源节流、平抑党争、稳固双线，如今神京安如磐石、运河漕船如织，连肆虐十余载的小冰河严寒亦露缓和之象！满朝文武济济一堂，绝无半人托病缺席，咸请陛下定夺甲申大考后的帝国新策：是趁势宽恤民力减免三饷以图长治，还是厉兵秣马一举扫清残敌？',
           groundTruth: {
             distortion: 'honest',
             summary:
@@ -3898,7 +4173,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           },
           audited: false,
           auditReport:
-            '【王承恩含泪贺呈】皇爷，老奴方才走过午门，百官无一人装病告假，京城茶坊都在传颂陛下熬过甲申大劫、乃大明中兴圣主！唯关外与残贼犹须最后扫尾，切莫功亏一篑！',
+            `【${attendant}含泪贺呈】皇爷，老奴方才走过午门，百官无一人装病告假，京城茶坊都在传颂陛下熬过甲申大劫、乃大明中兴圣主！唯关外与残贼犹须最后扫尾，切莫功亏一篑！`,
           choices: [
             {
               id: 'jiashen_revival_mercy',
@@ -3914,7 +4189,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
                 { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 8 },
               ],
               responseText: '蠲免三饷的黄榜贴满九州城头，百姓伏地痛哭称颂“大明活过来了”！紫禁城上空的阴霾终于散开第一缕春阳！',
-              chronicleText: '崇祯十七年春，神京安堵，帝大减三饷与民休息，天下始闻中兴之颂。',
+              chronicleText: '神京安堵，帝大减三饷与民休息，天下始闻中兴之颂。',
             },
             {
               id: 'jiashen_revival_sweep',
@@ -3929,7 +4204,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
                 { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 8 },
               ],
               responseText: '三军将士士气如虹，捷报从辽西与陕豫接连雪片般飞入乾清宫，大明山河重光在即！',
-              chronicleText: '甲申之春，帝乘胜敕诸军南北荡寇，残敌望风瓦解。',
+              chronicleText: '甲申年间，帝乘胜敕诸军南北荡寇，残敌望风瓦解。',
             },
             {
               id: 'jiashen_revival_audit_tech',
@@ -3944,8 +4219,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
                 { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
                 { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
               ],
-              responseText: '王承恩含泪笑着替你研墨，你挥毫写下大明新政蓝图——历史在这一刻彻底改道！',
-              chronicleText: '甲申仲春，帝大兴西学海贸、修明漕政，大明国祚由是再兴。',
+              responseText: `${attendant}含泪笑着替你研墨，你挥毫写下大明新政蓝图——历史在这一刻彻底改道！`,
+              chronicleText: '甲申年间，帝大兴西学海贸、修明漕政，大明国祚由是再兴。',
             },
           ],
           resolved: false,
@@ -3955,10 +4230,10 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
       return {
         id: `hist_jiashen_absent_${s.turn}`,
         turn: s.turn,
-        title: '【煤山前夜】崇祯十七年春大朝鸣钟，满朝百官竟托病缺席十之七八！',
-        senderId: 'wang_chengen',
-        senderName: '王承恩泣呈',
-        senderTitle: '司礼监秉笔太监',
+        title: `【煤山前夜】${date}大朝鸣钟，满朝百官竟托病缺席十之七八！`,
+        senderId: wangPresent ? 'wang_chengen' : 'palace_attendant',
+        senderName: attendant + '泣呈',
+        senderTitle: '御前内侍',
         senderFaction: 'eunuch',
         category: 'historical',
         urgency: 'crisis',
@@ -3969,7 +4244,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         groundTruth: {
           distortion: 'honest',
           summary:
-            '崇祯十七年三月最具窒息感的史实名场面：“朕非亡国之君，诸臣皆亡国之臣”！此刻百官心怀观望、各自留后路；唯有发内帑死守九门做最后一搏，或趁最后缝隙启程南迁/泛海东宁，抑或以雷霆酷烈手段逼百官献银出兵，方能在绝境中争得一线天机！',
+            '御前大朝的危局让人想起那句“朕非亡国之君，诸臣皆亡国之臣”！此刻百官心怀观望、各自留后路；唯有发内帑死守九门做最后一搏，或趁最后缝隙启程南迁/泛海东宁，抑或以雷霆酷烈手段逼百官献银出兵，方能在绝境中争得一线天机！',
           region: 'jingji',
           army: 'jingying',
           severity: 'large',
@@ -3977,22 +4252,22 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
         },
         audited: false,
         auditReport:
-          '【王承恩红着眼圈的最后密报】皇爷！装病不上朝的那批人里，已有二十余名高官悄悄把《劝进表》藏在袖口准备出城迎闯王，府里地窖还藏着不下百万两现银！若皇爷狠得下心，老奴拼了这条命也带禁军去把他们的银子和脑壳全抄出来充作守城死士赏银！',
+          `【${attendant}红着眼圈的最后密报】皇爷！装病不上朝的那批人里，已有二十余名高官悄悄把《劝进表》藏在袖口准备出城迎闯王，府里地窖还藏着不下百万两现银！若皇爷狠得下心，老奴拼了这条命也带禁军去把他们的银子和脑壳全抄出来充作守城死士赏银！`,
         choices: [
           {
             id: 'jiashen_eve_last_stand',
-            label: '倾尽内帑赏赐死守九门之忠勇卒伍，朕亲披御甲登城督战！',
-            stampText: '百官既负朕，朕岂可负太祖与百姓！发尽内帑犒守卒，朕亲登城！',
-            description: '燃尽帝王最后气节与内帑，死守京畿搏取一线生机或悲壮【君王死社稷】！',
+            label: '从内帑拨银补京营军饷，朕亲披御甲登城督战！',
+            stampText: '百官既负朕，朕岂可负太祖与百姓！发内帑犒守卒，朕亲登城！',
+            description: '拨内帑入太仓，补京营军饷，死守京畿搏取一线生机或悲壮【君王死社稷】！',
             tone: 'rational',
             actions: [
               { type: 'TRANSFER_NEITANG_TO_TAICANG', tier: 'large' },
               { type: 'FUND_ARMY', army: 'jingying', tier: 'medium' },
-              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
+              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', theater: 'jingji', tier: 'large' },
               { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
             ],
-            responseText: '你亲披龙鳞铁甲登上正阳门箭楼，满身硝烟的底层守军见皇帝亲至，红着眼齐声嘶吼死战到底！',
+            responseText: '你亲披御甲登上正阳门箭楼，守军见皇帝亲至，齐声高呼死战到底！',
             chronicleText: '甲申危急，百官多托病不朝，帝自发内帑亲登城楼督战，士卒感泣。',
           },
           {
@@ -4020,8 +4295,8 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           },
           {
             id: 'jiashen_eve_evacuate',
-            label: '“诸臣误我至此，何必为这群鼠辈陪葬！”立刻启程南迁留都或泛海东宁！',
-            stampText: '留得青山在！着王承恩护送太子与忠臣即刻南下！',
+            label: '“诸臣误我至此，何必为这群鼠辈陪葬！”命有司筹备南迁、查验舟船！',
+            stampText: '留得青山在！着内廷为太子南下预备仪仗舟车！',
             description: '果断保全帝室血脉与大明衣冠，极大推进南迁筹备，为南明或东宁出海铺路！',
             tone: 'compromise',
             actions: [
@@ -4034,7 +4309,7 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
           },
           {
             id: 'jiashen_eve_audit_arrest_traitors',
-            label: '【密查解锁】按王承恩名册精准抄斩二十名私备劝进表高官，银饷直发三军死守！',
+            label: `【密查解锁】按${attendant}名册精准抄斩二十名私备劝进表高官，银饷直发三军死守！`,
             stampText: '袖藏劝进表者立斩悬头九门！抄其百万家财尽赏忠义死士！',
             description: '精准清君侧不伤无辜！狂收军费、重振九门士气并暴涨天威！',
             tone: 'audit_reveal',
@@ -4042,12 +4317,12 @@ export const HISTORICAL_EVENTS: HistoricalEventDef[] = [
             actions: [
               { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'collect', tier: 'large' },
               { type: 'FUND_ARMY', army: 'jingying', tier: 'large' },
-              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', tier: 'large' },
+              { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'defend', theater: 'jingji', tier: 'large' },
               { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: 1, tier: 'medium' },
               { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 10 },
             ],
             responseText: '二十颗私藏劝进表的卖国高官头颅挂上正阳门城楼，抄出的百万现银当街发给守城将士与京城百姓！京师军民沸腾，竟硬生生将历史悲歌改写！',
-            chronicleText: '帝凭王承恩密册尽诛私备降表高官，散其巨财犒守军，京师绝处逢生！',
+            chronicleText: `帝凭${attendant}密册尽诛私备降表高官，散其巨财犒守军，京师绝处逢生！`,
           },
         ],
         resolved: false,

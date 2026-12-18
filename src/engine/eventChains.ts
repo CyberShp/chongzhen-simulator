@@ -1,3 +1,4 @@
+import { canServe } from './personnel'
 import { appendCourtMemory } from './actions'
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
 import type {
@@ -105,18 +106,24 @@ export const EVENT_CHAIN_TEMPLATES: readonly EventChainTemplate[] = [
   },
 ] as const
 
+type ChainSender = Pick<Minister, 'id' | 'name' | 'office' | 'faction'>
+
+export function servingMinister(state: GameState, id: string | null | undefined): Minister | undefined {
+  if (!id) return
+  const m = state.ministers[id]
+  if (canServe(m, state.turn) && m.status === 'active' && Object.values(state.offices).includes(id)) return m
+}
+
 function pickMinisterForChain(
   state: GameState,
   preferredOffices: Array<keyof GameState['offices']>,
-): Minister {
-  for (const off of preferredOffices) {
-    const id = state.offices[off]
-    if (id && state.ministers[id]?.status === 'active') {
-      return state.ministers[id]
-    }
+): ChainSender {
+  const ids = [...preferredOffices.map(off => state.offices[off]), ...Object.values(state.offices)]
+  for (const id of ids) {
+    const minister = servingMinister(state, id)
+    if (minister) return minister
   }
-  const active = Object.values(state.ministers).find((m) => m.status === 'active')
-  return active ?? Object.values(state.ministers)[0]
+  return { id: 'court_registry', name: '通政司', office: null, faction: 'pragmatists' }
 }
 
 function pickAntagonist(
@@ -124,14 +131,8 @@ function pickAntagonist(
   leadId: string,
   preferredFaction: Minister['faction'],
 ): Minister | undefined {
-  const active = Object.values(state.ministers).filter(
-    (m) => m.id !== leadId && (m.status === 'active' || m.status === 'idle'),
-  )
-  return (
-    active.find((m) => m.faction === preferredFaction && m.status === 'active') ??
-    active.find((m) => m.faction === preferredFaction) ??
-    active[0]
-  )
+  const active = Object.values(state.ministers).filter(m => m.id !== leadId && servingMinister(state, m.id))
+  return active.find(m => m.faction === preferredFaction) ?? active[0]
 }
 
 export function pickEligibleChainTemplate(state: GameState): EventChainTemplate | null {
@@ -183,6 +184,8 @@ export function createAIEmergentChain(
   sourceMemorial: Memorial,
   hook: { title: string; nextStagePrompt: string },
 ): MemorialEventChain {
+  const lead = servingMinister(state, sourceMemorial.senderId) ?? pickMinisterForChain(state, [])
+  const opponent = servingMinister(state, sourceMemorial.groundTruth.involvedMinisterId)
   return {
     id: `chain_ai_${state.turn}_${Math.random().toString(36).slice(2, 6)}`,
     templateId: `ai_emergent_${state.turn}`,
@@ -191,8 +194,8 @@ export function createAIEmergentChain(
     currentStage: 1,
     maxStages: 3,
     dueTurn: state.turn,
-    leadMinisterId: sourceMemorial.senderId,
-    antagonistMinisterId: sourceMemorial.groundTruth.involvedMinisterId,
+    leadMinisterId: lead.id,
+    antagonistMinisterId: opponent?.id === lead.id ? undefined : opponent?.id,
     region: sourceMemorial.groundTruth.region,
     army: sourceMemorial.groundTruth.army,
     tension: 45,
@@ -205,7 +208,12 @@ export function createAIEmergentChain(
 
 export function getDueEventChains(state: GameState, targetTurn?: number): MemorialEventChain[] {
   const checkTurn = targetTurn ?? state.turn
-  return (state.activeEventChains ?? []).filter((c) => !c.resolved && c.dueTurn <= checkTurn)
+  return (state.activeEventChains ?? [])
+    .filter(c => !c.resolved && c.dueTurn <= checkTurn)
+    .map(chain => {
+      const { sender, antagonist } = resolveSender(state, chain)
+      return { ...chain, leadMinisterId: sender.id, antagonistMinisterId: antagonist?.id }
+    })
 }
 
 export function inferBranchTagFromDecision(
@@ -244,6 +252,14 @@ export function advanceEventChainAfterResolution(
   if (idx === -1) return null
 
   const chain = chains[idx]
+  if (meta.stage !== chain.currentStage || (meta.branchTag && meta.branchTag !== chain.branchTag)) return null
+  if (resolution.branchTag === 'return_for_review') {
+    // The petition was sent back. No decision or reward exists for this stage.
+    const deferred = { ...chain, dueTurn: state.turn + 1 }
+    chains[idx] = deferred
+    return { chain: deferred, completedNow: false }
+  }
+  const { sender, antagonist } = resolveSender(state, chain)
   const branchTag = inferBranchTagFromDecision(
     resolution.decisionLabel,
     resolution.branchTag,
@@ -275,6 +291,8 @@ export function advanceEventChainAfterResolution(
   const completedNow = meta.stage >= chain.maxStages
   const nextChain: MemorialEventChain = {
     ...chain,
+    leadMinisterId: sender.id,
+    antagonistMinisterId: antagonist?.id,
     history: updatedHistory,
     branchTag,
     tension: clamp(chain.tension + tensionShift, 10, 100),
@@ -303,28 +321,18 @@ export function advanceEventChainAfterResolution(
   return { chain: nextChain, completedNow }
 }
 
-function resolveSender(state: GameState, chain: MemorialEventChain): {
-  sender: Minister
-  senderTitle: string
-  antagonist: Minister | undefined
-} {
-  const candidate = state.ministers[chain.leadMinisterId]
-  const sender =
-    candidate && candidate.status === 'active'
-      ? candidate
-      : Object.values(state.ministers).find((m) => m.status === 'active') ??
-        Object.values(state.ministers)[0]
-  const senderTitle = sender.office ? OFFICE_LABELS[sender.office] : '候缺重臣'
-  const antagonist = chain.antagonistMinisterId
-    ? state.ministers[chain.antagonistMinisterId]
-    : undefined
+function resolveSender(state: GameState, chain: MemorialEventChain) {
+  const sender = servingMinister(state, chain.leadMinisterId) ?? pickMinisterForChain(state, [])
+  const senderTitle = sender.office ? OFFICE_LABELS[sender.office] : '汇呈'
+  const antagonist = chain.antagonistMinisterId === sender.id
+    ? undefined : servingMinister(state, chain.antagonistMinisterId)
   return { sender, senderTitle, antagonist }
 }
 
 function buildBranchContextQuote(chain: MemorialEventChain): string {
   const prev = chain.history[chain.history.length - 1]
   if (!prev) return ''
-  return `前季（${prev.dateLabel}）陛下就「${prev.memorialTitle}」已断「${prev.playerDecision.slice(0, 28)}」`
+  return `前次（${prev.dateLabel}）陛下就「${prev.memorialTitle}」已断「${prev.playerDecision.slice(0, 28)}」`
 }
 
 /**
@@ -1457,7 +1465,7 @@ export function buildChainMemorialOffline(
         antagonist?.id,
         state.offices.grand_secretary,
         state.offices.revenue,
-      ].filter((id): id is string => Boolean(id && state.ministers[id])),
+      ].filter((id): id is string => Boolean(servingMinister(state, id))),
     ),
   ).slice(0, 4)
 
@@ -1473,13 +1481,13 @@ export function buildChainMemorialOffline(
     urgency,
     isHistorical: false,
     isAiGenerated: false,
-    content,
+    content: sender.id === 'court_registry' ? content.replace('臣通政司', '通政司汇呈，') : content,
     groundTruth: {
       distortion,
       summary: `事件链「${chain.title}」第 ${stage}/${chain.maxStages} 回（当前分支：${chain.branchTag}，张力 ${chain.tension}）。`,
       region: chain.region,
       army: chain.army,
-      involvedMinisterId: antagonist?.id ?? sender.id,
+      involvedMinisterId: antagonist?.id,
       severity: stage === 3 ? 'large' : 'medium',
       recommendedActionHint: '结合前情抉择与东厂密查稳妥定案，本折结果将直接决定后续分支走势。',
     },

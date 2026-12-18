@@ -1,5 +1,14 @@
 import { formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
-import type { GameState, ScenarioId } from './types'
+import type { Difficulty, GameState, ScenarioId } from './types'
+
+export function scenarioFunds(id: ScenarioId, difficulty: Difficulty) {
+  const hell = difficulty === 'hell'
+  switch (id) {
+    case 'tianqi_accession': return { taicang: hell ? 55 : 85, neitang: hell ? 95 : 130 }
+    case 'chongzhen_year9': return { taicang: hell ? 42 : 68, neitang: hell ? 75 : 105 }
+    case 'jiashen_100_days': return { taicang: hell ? 18 : 28, neitang: hell ? 42 : 68 }
+  }
+}
 
 export interface ScenarioDef {
   id: ScenarioId
@@ -18,33 +27,33 @@ export const HISTORICAL_SCENARIOS: readonly ScenarioDef[] = [
     title: '天启七年 · 潜龙登极',
     eraLabel: '1627 秋（第 1 季起）',
     startTurn: 1,
-    targetLengthLabel: '67 季史诗全本',
+    targetLengthLabel: '甲申春为第 67 季',
     badge: '正史全篇',
     summary:
       '十七岁信王初入乾清宫，直面魏忠贤阉党、辽东铁骑与小冰河寒冬。从零规划十七年变法、人事与双线破局。',
-    highlights: ['完整 36 史实大案 + 44 支线/内廷奏折', '自由搭配五种先帝遗诏开局'],
+    highlights: ['从登极起处理朝局与边患', '自由搭配五种先帝遗诏开局'],
   },
   {
     id: 'chongzhen_year9',
     title: '崇祯九年 · 双线合围',
     eraLabel: '1636 夏（第 36 季起）',
     startTurn: 36,
-    targetLengthLabel: '32 季高燃中局',
+    targetLengthLabel: '31 季后入甲申春',
     badge: '中盘破局',
     summary:
-      '皇太极改国号「大清」称帝，李自成、张献忠肆虐中原，小冰河严灾正烈！阉党早除，卢象升、孙传庭、洪承畴等名将齐聚待命。',
-    highlights: ['跳过前期铺垫，开局直入松锦/洛阳双线决战', '高燃 32 季冲刺中兴、澶渊议和或火器维新'],
+      '皇太极改国号「大清」称帝，李自成、张献忠肆虐中原，小冰河严灾正烈！魏忠贤已伏诛，卢象升督剿，洪承畴督辽，孙传庭待命。',
+    highlights: ['跳过前期铺垫，兼顾辽东与中原两线', '可谋中兴、议和或火器维新'],
   },
   {
     id: 'jiashen_100_days',
-    title: '崇祯十七年春 · 甲申百日',
-    eraLabel: '1643 夏末（第 64 季起）',
+    title: '崇祯十六年夏 · 甲申百日推演',
+    eraLabel: '1643 夏（第 64 季起）',
     startTurn: 64,
-    targetLengthLabel: '4–8 季极限绝境',
+    targetLengthLabel: '3 季后入甲申春',
     badge: '极限速通',
     summary:
-      '李自成已破西安建号「大顺」兵临广宁门，太仓仅余 24 万两，关宁吴三桂远在宁远，漕运濒断！于煤山前夕力挽狂澜或决断南迁东渡！',
-    highlights: ['开局即触发广宁门保卫战级生死考验', '单局 10 分钟高能挑战，逆天改命或血战德胜门'],
+      '推演甲申危局提前到来。李自成已破西安，兵逼广宁门。吴三桂远在宁远，太仓告急，你要守京还是南迁？',
+    highlights: ['开局闯军已逼近京师', '逆天改命或血战德胜门'],
   },
 ] as const
 
@@ -58,17 +67,14 @@ export function getScenarioDef(id: ScenarioId): ScenarioDef {
 export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): void {
   state.scenarioId = scenarioId
 
-  if (scenarioId === 'tianqi_accession') {
-    return
-  }
+  state.turn = getScenarioDef(scenarioId).startTurn
+  Object.assign(state, turnToDate(state.turn))
+  state.climateSeverity = getClimateForTurn(state.turn).severity
+  Object.assign(state.fiscal, scenarioFunds(scenarioId, state.difficulty))
+
+  if (scenarioId === 'tianqi_accession') return
 
   if (scenarioId === 'chongzhen_year9') {
-    state.turn = 36
-    const { year, season } = turnToDate(state.turn)
-    state.year = year
-    state.season = season
-    state.climateSeverity = getClimateForTurn(state.turn).severity
-
     // Post-Wei Zhongxian mid-reign political landscape
     state.ministers.wei_zhongxian.status = 'executed'
     state.ministers.wei_zhongxian.office = null
@@ -99,8 +105,6 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
       }
     }
 
-    state.fiscal.taicang = state.difficulty === 'hell' ? 42 : 68
-    state.fiscal.neitang = state.difficulty === 'hell' ? 75 : 105
     state.fiscal.sanxiangLevel = 2
     state.qingPressure = state.difficulty === 'hell' ? 72 : 64
     state.rebelStrength = state.difficulty === 'hell' ? 64 : 56
@@ -148,7 +152,7 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
         turn: state.turn,
         dateLabel: formatImperialDate(state.turn),
         category: 'historical',
-        text: '【剧本·崇祯九年双线合围】皇太极于盛京改国号「大清」称帝，中原李自成、张献忠双寇肆虐，小冰河严灾愈烈。卢象升、洪承畴、孙传庭等名将已在阵前，破局在此一搏！',
+        text: '【剧本·崇祯九年双线合围】皇太极于盛京改国号「大清」称帝，中原李自成、张献忠双寇肆虐，小冰河严灾愈烈。卢象升督剿，洪承畴督辽，孙传庭待命，破局在此一搏！',
       },
     ]
     state.gazette = [
@@ -158,7 +162,7 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
       },
       {
         source: '九边军谣',
-        text: '李自成、张献忠转战陕豫湖广，卢象升天雄军与洪承畴秦军正驰驱围剿。',
+        text: '李自成、张献忠转战陕豫湖广，卢象升领兵督剿，洪承畴坐镇辽东。',
       },
       {
         source: '江南清议',
@@ -169,12 +173,6 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
   }
 
   // Scenario 3: jiashen_100_days (Turn 64 — extreme late-crisis sprint!)
-  state.turn = 64
-  const { year, season } = turnToDate(state.turn)
-  state.year = year
-  state.season = season
-  state.climateSeverity = getClimateForTurn(state.turn).severity
-
   state.ministers.wei_zhongxian.status = 'executed'
   state.ministers.cui_chengxiu.status = 'executed'
   state.ministers.yuan_chonghuan.status = 'executed'
@@ -204,8 +202,6 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
     }
   }
 
-  state.fiscal.taicang = state.difficulty === 'hell' ? 18 : 28
-  state.fiscal.neitang = state.difficulty === 'hell' ? 42 : 68
   state.fiscal.sanxiangLevel = 3
   state.qingPressure = state.difficulty === 'hell' ? 82 : 74
   state.rebelStrength = state.difficulty === 'hell' ? 84 : 76
@@ -256,7 +252,7 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
       turn: state.turn,
       dateLabel: formatImperialDate(state.turn),
       category: 'historical',
-      text: '【剧本·甲申百日绝境】李自成已破西安建号「大顺」直逼广宁门，关宁吴三桂尚在宁远，京城太仓如洗！唯有火速调兵勤王、筹银死守德胜门，或力排清议决断南迁/东渡，方可改写甲申煤山命运！',
+      text: '【剧本·甲申百日推演】李自成已破西安建号「大顺」直逼广宁门，关宁吴三桂尚在宁远，京城太仓如洗！唯有火速调兵勤王、筹银死守德胜门，或力排清议决断南迁/东渡，方可改写甲申煤山命运！',
     },
   ]
   state.gazette = [
@@ -266,7 +262,7 @@ export function applyScenarioPreset(state: GameState, scenarioId: ScenarioId): v
     },
     {
       source: '京师茶坊',
-      text: '太仓仅余廿余万两，满朝公侯犹哭穷吝银，唯有盼吴三桂关宁铁骑火速入援！',
+      text: '太仓告急，满朝公侯犹哭穷吝银，唯有盼吴三桂关宁铁骑火速入援！',
     },
     {
       source: '江南清议',

@@ -1,4 +1,6 @@
-import { appendCourtMemory } from './actions'
+import { computeRegionGarrisonPower } from './warfare'
+import { appendCourtMemory, orderBlockReason } from './actions'
+import { canServe } from './personnel'
 import { clamp } from './dateUtils'
 import type {
   DistortionType,
@@ -413,6 +415,51 @@ function buildDraftNote(secretary: Minister, recChoice: MemorialChoice | null): 
   return `首辅${secretary.name}拟票：臣参酌军国实情，谨拟${label}呈请御览。`
 }
 
+// Ticket eligibility is shared by the desk, the cabinet and handwritten approvals.
+const returnPetition: MemorialChoice = {
+  id: 'return_unworkable_petition',
+  label: '驳回原议，责成经办衙门复核',
+  stampText: '原拟各款均难施行，着驳回复核',
+  description: '本折不拨款、不发兵，威望受损。连环案保留本回，待后续再奏。',
+  tone: 'compromise',
+  actions: [{ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -4 }],
+  responseText: '通政司领回原折，所请各项暂不施行。',
+  chronicleText: '原拟各款无从施行，帝驳回原议，命有司复核。',
+  chainBranch: 'return_for_review',
+}
+
+// An earlier memorial may have spent the last silver or moved the last garrison.
+export function deskChoices(state: GameState, memorial: Memorial): MemorialChoice[] {
+  return memorial.resolved || memorial.choices.some(c => !choiceBlockReason(state, memorial, c))
+    ? memorial.choices : [...memorial.choices, returnPetition]
+}
+
+export function choiceBlockReason(state: GameState, memorial: Memorial, choice: MemorialChoice): string {
+  if (choice.id === returnPetition.id && memorial.choices.some(c => c.id !== returnPetition.id && !choiceBlockReason(state, memorial, c))) {
+    return '已有可行批法，请重新阅折。'
+  }
+  if (choice.requiresAudited && !memorial.audited) return '请先遣东厂密查。'
+  if (choice.requiresHighSuspicion && state.emperor.suspicion < 62) return '猜忌尚未达到 62。'
+  if (choice.blockedByHighSuspicion && state.emperor.suspicion >= 75) {
+    return '【圣心多疑锁定】当前猜忌值 ≥ 75，你已难以相信此般宽容之策。'
+  }
+  if (['wu_hold_liaodong', 'wu_recall_to_jingji', 'wu_audit_bind_loyalty'].includes(choice.id) &&
+      (state.armies.guanning.region !== 'liaodong' || state.armies.guanning.inTransitTo ||
+        state.armies.guanning.strength <= 0 || !canServe(state.ministers.wu_sangui, state.turn))) {
+    return '关宁军或主将已异于来报，请依现况重新处置。'
+  }
+  if (choice.id.endsWith('_liaodong_empty') && computeRegionGarrisonPower(state, 'liaodong') > 0) {
+    return '辽东尚有守军，另议迎敌之策。'
+  }
+  if (choice.actions.some(a => a.type === 'SET_FLAG' && a.flag === 'dongjiang_stabilized' && a.value) &&
+      state.fiscal.taicang < 28) return '东江专饷须备足太仓 28 万两。'
+  // The post-station memorial grants campaign-wide benefits only if grain can be sent.
+  if (choice.id === 'post_relief_shaanxi' && state.fiscal.taicang < 1) {
+    return '太仓无银，无法赈陕。可先拨内帑贴补太仓，或密查后改筹驿银。'
+  }
+  return orderBlockReason(state, choice.actions)
+}
+
 /**
  * Evaluates the sitting Grand Secretary's Cabinet Draft ("内阁票拟") recommendation
  * and Six-Office Scrutiny ("六科封驳") risk for a memorial.
@@ -421,11 +468,7 @@ export function evaluateCabinetDraft(state: GameState, memorial: Memorial): Cabi
   const gsId = state.offices.grand_secretary
   const secretary = gsId ? state.ministers[gsId] : undefined
 
-  const visibleChoices = memorial.choices.filter((c) => {
-    if (c.requiresAudited && !memorial.audited) return false
-    if (c.requiresHighSuspicion && state.emperor.suspicion < 62) return false
-    return true
-  })
+  const visibleChoices = deskChoices(state, memorial).filter((c) => !choiceBlockReason(state, memorial, c))
 
   const remonstranceChoiceIds = visibleChoices
     .filter((c) => risksSixOfficeRemonstrance(state, c))

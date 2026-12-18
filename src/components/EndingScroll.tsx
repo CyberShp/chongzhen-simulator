@@ -157,7 +157,7 @@ export function EndingScroll() {
               }}
             >
               <RotateCcw size={15} />
-              重开崇祯十七年
+              重开本剧本
             </button>
           </div>
         </div>

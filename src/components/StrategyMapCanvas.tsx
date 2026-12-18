@@ -1,7 +1,7 @@
 import { Flame, Layers, LocateFixed, Navigation, Shield, Swords, ZoomIn, ZoomOut } from 'lucide-react'
 import { Fragment, useRef, useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
-import { BATTLE_TEMPLATES, type BattleTemplate } from '../engine/battles'
+import { getEligibleBattleTemplates, type BattleTemplate } from '../engine/battles'
 import type { ArmyId, ArmyState, RebelNodeId, RegionId } from '../engine/types'
 import {
   computeRegionGarrisonPower,
@@ -109,17 +109,11 @@ export function StrategyMapCanvas() {
   const armyIds = Object.keys(game.armies) as ArmyId[]
   const allArmies = armyIds.map((id) => game.armies[id])
 
-  const resolvedBattleSet = new Set(game.resolvedBattleIds ?? [])
   const availableBattlesByRegion: Partial<Record<RegionId, BattleTemplate[]>> = {}
-  if (!game.ending) {
-    for (const tpl of BATTLE_TEMPLATES) {
-      if (resolvedBattleSet.has(tpl.id)) continue
-      if (tpl.triggerCondition(game)) {
-        const list = availableBattlesByRegion[tpl.theater] ?? []
-        list.push(tpl)
-        availableBattlesByRegion[tpl.theater] = list
-      }
-    }
+  for (const tpl of getEligibleBattleTemplates(game)) {
+    const list = availableBattlesByRegion[tpl.theater] ?? []
+    list.push(tpl)
+    availableBattlesByRegion[tpl.theater] = list
   }
 
   const isWinterSnow = game.season === 'winter' || game.climateSeverity >= 4
@@ -393,7 +387,7 @@ export function StrategyMapCanvas() {
             </div>
           </div>
 
-          <div className="map-hover-footer">点击军团旗帜进入兵部军机（补饷 · 整训 · 调防）</div>
+          <div className="map-hover-footer">点击旗帜进入兵部军机（{inTransit ? '补饷 · 改道，在途不计驻防' : '补饷 · 整训 · 调防'}）</div>
         </aside>
       )
     }
@@ -875,7 +869,7 @@ export function StrategyMapCanvas() {
                 type="button"
                 className={`map-army-token ${inTransit ? 'in-transit' : ''} ${army.arrearsMonths >= 6 ? 'arrears-danger' : ''}`}
                 style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                onClick={() => handleSelectRegion(army.inTransitTo ?? army.region)}
+                onClick={() => handleSelectRegion(army.region)}
                 onMouseEnter={() => setHoveredTarget({ kind: 'army', id: aId })}
                 onMouseLeave={() => clearHoverIfMatch({ kind: 'army', id: aId })}
                 onFocus={() => setHoveredTarget({ kind: 'army', id: aId })}

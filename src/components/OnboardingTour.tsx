@@ -1,6 +1,8 @@
 import { ArrowLeft, ArrowRight, Compass, Map, Scale, ScrollText, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
+import { formatImperialDate } from '../engine/dateUtils'
+import { getScenarioDef } from '../engine/scenarios'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore, type WindowId } from '../store/windowStore'
 
@@ -35,19 +37,19 @@ interface TourStep {
 
 const TOUR_STEPS: TourStep[] = [
   {
-    eyebrow: '初登大宝 · 卷一 / 三',
+    eyebrow: '御政指引 · 卷一 / 三',
     title: '御案批红、奏折迷雾与东厂密查',
-    body: '百官所奏往往掺杂党争私心或报喜不报忧。每季可先展阅本季奏折，按内阁票拟裁决，或提笔亲写自由朱批。',
+    body: '百官所奏往往掺杂党争私心或报喜不报忧。每季可先展阅本季奏折，按内阁票拟裁决，或提笔亲写朱批。',
     bullets: [
       '「遣东厂密查虚实」：耗 8 万两内帑揭破虚报真相，常可解锁扭转危局的隐藏破局选项（代价是猜忌上升）。',
-      '「御笔亲批」：支持手写任意圣旨（含跨区调兵、强推变法），配有 AI 司礼监防开挂转译与本地规则解析。',
+      '「御笔亲批」：写下旨意后请司礼监拟旨，核对复诵再落印。中旨直发耗 1 政令点，只密查则留待后议。',
       '「平台廷议」：遇重大危局可召重臣入乾清宫当面对质甩锅，套话后再拍板定案。',
     ],
     focusWindow: 'memorial',
     focusActionLabel: '聚焦【御案奏折】窗',
   },
   {
-    eyebrow: '初登大宝 · 卷二 / 三',
+    eyebrow: '御政指引 · 卷二 / 三',
     title: '悬停公式拆解与五项中兴变法',
     body: '明末死结在于「太仓漏银 + 三饷逼民为寇」。鼠标悬停顶部任意国势芯片，即可透视实时计算公式与短板。',
     bullets: [
@@ -59,13 +61,13 @@ const TOUR_STEPS: TourStep[] = [
     focusActionLabel: '预览【户部变法】窗',
   },
   {
-    eyebrow: '初登大宝 · 卷三 / 三',
+    eyebrow: '御政指引 · 卷三 / 三',
     title: '全屏舆图调度、档库回档与季度结算',
     body: '背景即为大明实时大战略舆图：点击城徽或军旗可直接调兵、补饷与疏浚大运河，运河一旦跌破 45 将重创秋赋与北军补给。',
     bullets: [
       '全局快捷键：数字键 1–5 开关五大浮窗，M 键一键清屏俯瞰全屏舆图，Esc 关闭最前浮窗。',
       '顶栏【档库】支持 5 座手动档位、自动「上季回档」与历史节点快照（开启铁人模式则锁定回档）。',
-      '批完奏折并用好政令点后，点击右下角「结束本季」进入户部四柱结算，挺过崇祯十七年春（第 67 季）方见中兴！',
+      '批完奏折并用好政令点后，点击右下角「结束本季」进入户部四柱结算，第 67 季为崇祯十七年春，若胜负未分可继续至第 80 季。',
     ],
     focusWindow: 'map',
     focusActionLabel: '清屏俯瞰【大明全图】',
@@ -73,6 +75,7 @@ const TOUR_STEPS: TourStep[] = [
 ]
 
 export function OnboardingTour() {
+  const game = useGameStore((s) => s.game)
   const showOnboarding = useGameStore((s) => s.showOnboarding)
   const setShowOnboarding = useGameStore((s) => s.setShowOnboarding)
   const openWindow = useWindowStore((s) => s.openWindow)
@@ -82,6 +85,7 @@ export function OnboardingTour() {
 
   if (!showOnboarding) return null
 
+  const scenario = getScenarioDef(game.scenarioId ?? 'tianqi_accession')
   const step = TOUR_STEPS[stepIdx] ?? TOUR_STEPS[0]
   const isFirst = stepIdx === 0
   const isLast = stepIdx === TOUR_STEPS.length - 1
@@ -120,7 +124,7 @@ export function OnboardingTour() {
   const StepIcon = stepIdx === 0 ? ScrollText : stepIdx === 1 ? Scale : Map
 
   return (
-    <div className="onboarding-overlay" role="dialog" aria-modal="false" aria-label="天启七年初登大宝御政指引">
+    <div className="onboarding-overlay" role="dialog" aria-modal="false" aria-label="御政指引">
       <div className="onboarding-card">
         <div className="onboarding-head">
           <div className="onboarding-eyebrow">
@@ -145,6 +149,12 @@ export function OnboardingTour() {
           <h3 className="onboarding-title">{step.title}</h3>
         </div>
 
+        {isFirst && (
+          <p className="onboarding-body">
+            【{scenario.title}】现为{formatImperialDate(game.turn)}，第 {game.turn} 季。
+            太仓 {Math.round(game.fiscal.taicang)} 万两，内帑 {Math.round(game.fiscal.neitang)} 万两。
+          </p>
+        )}
         <p className="onboarding-body">{step.body}</p>
 
         <ul className="onboarding-bullets">

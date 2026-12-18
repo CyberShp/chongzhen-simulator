@@ -289,6 +289,7 @@ export type WhitelistedAction =
     }
   | {
       type: 'MILITARY_OPERATION'
+      theater?: 'jingji'
       target: 'qing' | 'rebels'
       stance: 'attack' | 'defend' | 'pacify'
       tier: ActionTier
@@ -463,7 +464,15 @@ export interface AudienceSeed {
   }>
 }
 
+export interface CounterReport {
+  signer: string
+  interest: string
+  opinion: '存疑' | '采信' | '回避'
+  statement: string
+}
+
 export interface Memorial {
+  counterReports?: CounterReport[]
   id: string
   turn: number
   title: string
@@ -627,6 +636,9 @@ export interface GameState {
   reforms: Record<ReformId, ReformState>
   rebelCampaign: RebelCampaignState
   courtMemories: MemoryRecord[]
+  commission?: { first: string; second: string; start: number }
+  lastCollationTurn?: number
+  protest?: { ministerId: string; subjectId: string; turn: number }
   triggeredSideMemorialIds: string[]
 
   // V3.0 Geopolitics, Dual-Rebel, Battles & Scenarios

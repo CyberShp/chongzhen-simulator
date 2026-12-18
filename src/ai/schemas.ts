@@ -137,6 +137,7 @@ const PLAYER_SAFE_ACTION_SCHEMAS = [
   }),
   z.object({
     type: z.literal('MILITARY_OPERATION'),
+    theater: z.literal('jingji').optional(),
     target: z.enum(['qing', 'rebels']),
     stance: z.enum(['attack', 'defend', 'pacify']),
     tier: ActionTierSchema,
@@ -264,6 +265,12 @@ export function sanitizePlayerDecreeActions(
 
   for (const raw of actions) {
     if (out.length >= 5) break
+    // Only scripted historical rewards have access to the legacy +45 jump.
+    if (raw.type === 'POLICY_TOGGLE' &&
+        (raw.policy === 'commercial_tax' || raw.policy === 'maritime_trade' || raw.policy === 'western_firearms')) {
+      out.push({ type: 'ADVANCE_REFORM', reform: raw.policy, stance: raw.value ? 'push' : 'suspend', tier: 'medium' })
+      continue
+    }
     if (raw.type === 'ALLOCATE_SILVER' && raw.direction === 'collect') {
       if (collectSilverCount >= 1) continue
       collectSilverCount++

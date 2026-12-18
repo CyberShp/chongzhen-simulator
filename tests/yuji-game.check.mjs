@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {start, play, replay, pending, business, figures, effects, verdict} from '../public/yuji/game.mjs'
+import {start, play, replay, pending, business, figures, effects, verdict, reports, metrics, firstDivergence} from '../public/yuji/game.mjs'
+import {riotProgress, riotTimeline} from '../public/yuji/ledger.mjs'
 import {examples} from '../public/yuji/examples.mjs'
 
 const logs=examples().map(e=>e.log)
@@ -84,6 +85,65 @@ test('按实际兵变出案，解危须付代价，旧令不因重演而消失',
   assert.equal(checkpoint.money.riotEver,true)
 })
 
+test('宁远平息后再变，急报、季报与封卷取最近军情，前次领饷不抵本次缺额',()=>{
+  const riot=all[4]
+  const summer=replay(riot.log.slice(0,riot.records[2].index))
+  const talks=extra(summer,'defense','parley')
+  assert.match(riotProgress(talks.money),/已准交涉/)
+  const paid=extra(talks,'finance','led-pay')
+  assert.match(riotProgress(paid.money),/实领0万两/)
+  const orders=riot.log.slice(riot.records[2].index,riot.records[3].index)
+    .map(cmd=>cmd[1]==='led-road'?['decide','led-road','near']:cmd)
+  const autumn=orders.reduce(play,paid)
+  const path='第136日初变 → 第274日平息 → 第306日再变'
+  assert.equal(riotTimeline(autumn.money),path)
+  assert.equal(autumn.money.riot,true)
+  assert.ok(autumn.money.wagesPaid>4.5)
+  assert.match(riotProgress(autumn.money),/尚未准许交涉.*实领0万两.*4\.5万两.*营粮可支0日.*10日/)
+  assert.match(autumn.records.at(-1).bullets[0],/第306日欠饷9\.75个月，连续断粮14日/)
+  assert.ok(reports(autumn,'finance').some(row=>row.text.includes(path)))
+  const alert=decide(decide(autumn,'shelve'),'hold')
+  assert.match(pending(alert).body,/第306日欠饷9\.75个月/)
+  assert.doesNotMatch(pending(alert).body,/第136日/)
+  const closed=play(decide(decide(decide(alert,'talk'),'levy'),'wait'),['end'])
+  assert.ok(verdict(closed).lines.some(line=>line.includes(path)&&line.includes('第306日欠饷9.75个月')))
+  assert.deepEqual(replay(closed.log),closed)
+})
+
+test('已有马队或曹变蛟时不再花钱加驿，旧档仍按原预算与路程重放',()=>{
+  const gate=decide(decide(start(),'parallel'),'prepare')
+  const guarded=decide(gate,'guard')
+  const cao=extra(replay(logs[2].slice(0,all[2].records[0].index)),'cao','trial')
+  for(const s of [guarded,cao]){
+    const relay=business(s,'defense').find(o=>o.id==='relay')
+    assert.match(relay.disabled,/已/)
+    assert.throws(()=>extra(s,'defense','relay'),/已/)
+  }
+  const legacy=replay([...guarded.log,['extra','defense','relay']])
+  assert.equal(legacy.ap,guarded.ap-1)
+  assert.equal(legacy.money.inner,guarded.money.inner-2)
+  const send=s=>play(extra(decide(s,'inner'),'finance','led-pay'),['end'])
+  const old=send(legacy)
+  assert.deepEqual(old.money.batches,send(guarded).money.batches)
+  assert.deepEqual(old.money.batches.map(b=>b.arrive),[49,53,53])
+  assert.deepEqual(replay(old.log),old)
+  const first=decide(decide(gate,'wall'),'inner')
+  const relayed=extra(first,'defense','relay')
+  assert.deepEqual(extra(relayed,'finance','led-pay').money.orders.map(o=>o.delay),[4,0])
+  assert.throws(()=>replay([...relayed.log,['extra','defense','relay']]))
+})
+
+test('秋粮免征与补仓的差额进入对照表，秋收总量不变',()=>{
+  const original=all[5]
+  const levy=replay(original.log.map(cmd=>cmd[1]==='led-autumn'?['decide','led-autumn','levy']:cmd))
+  const a=original.records.at(-1).values,b=levy.records.at(-1).values
+  assert.equal(a.harvest,b.harvest)
+  assert.deepEqual([a.village,a.store,a.taxGrain],[18,0,0])
+  assert.deepEqual([b.village,b.store,b.taxGrain],[16.5,1.5,1.5])
+  assert.deepEqual(metrics.filter(([key])=>a[key]!==b[key]).map(([key])=>key),['taxGrain','village','store'])
+  assert.ok(verdict(levy).lines.some(line=>line.includes('农户余粮 16.5 万石，县仓存粮 1.5 万石')))
+})
+
 test('不能跳案、提前授袁、超支余暇、越权伪造存档',()=>{
   assert.throws(()=>play(start(),['end']))
   assert.throws(()=>play(start(),['decide','command','yuan']))
@@ -124,4 +184,23 @@ test('混合路线都能到封卷，报表为有限值且二次重放一致',()=
     }
     assert.deepEqual(s,replay(s.log))
   }
+})
+
+test('封卷从首个不同指令改批，区分额外差事与直接过季',()=>{
+  const original=all[5]
+  const levy=replay(original.log.map(cmd=>cmd[1]==='led-autumn'?['decide','led-autumn','levy']:cmd))
+  assert.equal(firstDivergence(levy,levy),null)
+  const fork=firstDivergence(levy,original)
+  assert.equal(fork.turn,5)
+  assert.match(fork.current,/收粮补县仓/)
+  assert.match(fork.other,/免本茬仓粮/)
+  assert.equal(pending(replay(levy.log.slice(0,fork.index))).id,'led-autumn')
+  const plain=all[0]
+  const insert=plain.records[0].index-1
+  const extended=replay([...plain.log.slice(0,insert),['extra','lu','seek'],...plain.log.slice(insert)])
+  const earlier=firstDivergence(plain,extended)
+  assert.equal(earlier.index,insert)
+  assert.equal(earlier.current,'就此过季')
+  assert.match(earlier.other,/卢象升/)
+  assert.equal(replay(plain.log.slice(0,insert)).turn,1)
 })

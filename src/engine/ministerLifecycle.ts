@@ -1,4 +1,6 @@
+import { isTerminal } from './personnel'
 import { appendCourtMemory } from './actions'
+import { getStationedArmies, applyCombatLosses } from './warfare'
 import { clamp } from './dateUtils'
 import type { GameState, Minister, OfficeId } from './types'
 
@@ -54,12 +56,14 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
   // 1a. Frontier commander defection risk (e.g., 祖大寿 / 洪承畴 / 吴三桂 under crushing arrears & distrust)
   const liaodongCmdId = state.offices.liaodong_commander
   const liaodongCmd = liaodongCmdId ? state.ministers[liaodongCmdId] : undefined
-  const guanning = state.armies.guanning
+  const frontierUnpaid = getStationedArmies(state, 'liaodong').filter(
+    a => a.strength > 0 && a.arrearsMonths >= 9,
+  )
   if (
     liaodongCmd &&
     liaodongCmd.status === 'active' &&
     liaodongCmd.loyalty <= 26 &&
-    guanning.arrearsMonths >= 9 &&
+    frontierUnpaid.length > 0 &&
     state.chillingEffect >= 55 &&
     state.turn >= 12
   ) {
@@ -68,11 +72,11 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
     vacateOfficeOfMinister(state, liaodongCmd.id)
     state.qingPressure = clamp(state.qingPressure + 12, 0, 100)
     state.regions.liaodong.control = clamp(state.regions.liaodong.control - 12, 0, 100)
-    guanning.strength = clamp(guanning.strength - 14, 10, 100)
+    const losses = applyCombatLosses(frontierUnpaid, 14)
     state.emperor.prestige = clamp(state.emperor.prestige - 8, 0, 100)
     state.emperor.suspicion = clamp(state.emperor.suspicion + 10, 0, 100)
 
-    const msg = `【边将倒戈】辽东督师${liaodongCmd.name}久遭欠饷且惧朝廷猜忌，竟率部献堡降清！山海关外震动！`
+    const msg = `【边将倒戈】辽东督师${liaodongCmd.name}久遭欠饷且惧朝廷猜忌，竟率部献堡降清！山海关外震动！${losses}`
     events.push(msg)
     appendCourtMemory(state, {
       kind: 'broken_promise',
@@ -86,13 +90,15 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
   // 1b. Central anti-rebel commander mutiny / defection risk under crushing arrears & chilling terror
   const rebelCmdId = state.offices.rebel_commander
   const rebelCmd = rebelCmdId ? state.ministers[rebelCmdId] : undefined
-  const qinjun = state.armies.qinjun
+  const centralUnpaid = getStationedArmies(state, 'central').filter(
+    a => a.strength > 0 && a.arrearsMonths >= 9,
+  )
   if (
     !majorCrisisTriggered &&
     rebelCmd &&
     rebelCmd.status === 'active' &&
     rebelCmd.loyalty <= 28 &&
-    qinjun.arrearsMonths >= 9 &&
+    centralUnpaid.length > 0 &&
     state.chillingEffect >= 52 &&
     state.turn >= 14
   ) {
@@ -101,15 +107,15 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
     vacateOfficeOfMinister(state, rebelCmd.id)
     state.rebelStrength = clamp(state.rebelStrength + 10, 0, 100)
     state.regions.central.control = clamp(state.regions.central.control - 10, 0, 100)
-    qinjun.strength = clamp(qinjun.strength - 14, 10, 100)
+    const losses = applyCombatLosses(centralUnpaid, 14)
     state.emperor.prestige = clamp(state.emperor.prestige - 7, 0, 100)
 
-    const msg = `【中军兵变】五省剿匪督师${rebelCmd.name}久遭欠饷且寒心于朝廷严苛，麾下兵变溃散、竟倒戈附贼！中原防线大震！`
+    const msg = `【中军兵变】五省剿匪督师${rebelCmd.name}久遭欠饷且寒心于朝廷严苛，麾下兵变溃散、竟倒戈附贼！中原防线大震！${losses}`
     events.push(msg)
     appendCourtMemory(state, {
       kind: 'broken_promise',
       involvedIds: [rebelCmd.id, rebelCmd.faction, 'pragmatists'],
-      summary: `五省剿匪督师${rebelCmd.name}因久欠秦军粮饷与朝野寒心，麾下兵变溃散倒戈，中原战局骤恶。`,
+      summary: `五省剿匪督师${rebelCmd.name}因久欠驻军粮饷与朝野寒心，麾下兵变溃散倒戈，中原战局骤恶。`,
       weight: 9,
     })
     majorCrisisTriggered = true
@@ -221,13 +227,16 @@ export function tickMinisterLifecycle(state: GameState, events: string[]): void 
   // 4a. Natural passing of elder late-Ming statesmen (can be delayed +8 quarters if high loyalty >= 85 & low chillingEffect <= 35)
   for (const elder of ELDER_RETIRE_WINDOWS) {
     const m = state.ministers[elder.id]
-    if (!m || m.status === 'dead' || m.status === 'executed') continue
+    if (!m || isTerminal(m.status)) continue
     const extendedTurn = m.loyalty >= 85 && state.chillingEffect <= 35 ? elder.turn + 8 : elder.turn
     if (state.turn >= extendedTurn) {
+      const lastStatus = m.status
       m.status = 'dead'
       m.office = null
       vacateOfficeOfMinister(state, m.id)
-      events.push(`【老臣凋零】${elder.note}`)
+      const note = lastStatus === 'imprisoned' ? `${m.name}病逝诏狱。`
+        : lastStatus !== 'active' ? `${m.name}在乡病逝。` : elder.note
+      events.push(`【老臣凋零】${note}`)
       break
     }
   }

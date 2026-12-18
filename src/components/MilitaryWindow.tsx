@@ -14,9 +14,13 @@ import {
   Wheat,
 } from 'lucide-react'
 import { useState } from 'react'
-import { BATTLE_TEMPLATES } from '../engine/battles'
+import { getMilitaryCosts } from '../engine/actions'
+import { getEligibleBattleTemplates } from '../engine/battles'
 import type { ArmyId, ArmyState, RebelNodeId, RegionId } from '../engine/types'
 import {
+  computeRegionGarrisonPower,
+  getMilitaryBlockReason,
+  getStationedArmies,
   REBEL_NODE_DESCRIPTIONS,
   REBEL_NODE_LABELS,
   REBEL_ROUTE_ORDER,
@@ -24,6 +28,9 @@ import {
 } from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
+
+const COSTS = getMilitaryCosts('small')
+const MIN_PARTIAL_PAYMENT = 10
 
 const ALL_REGIONS: readonly RegionId[] = [
   'liaodong',
@@ -61,18 +68,33 @@ export function MilitaryWindow() {
 
   const [redeployTargets, setRedeployTargets] = useState<Partial<Record<ArmyId, RegionId>>>({})
 
+  const treasury = Math.round(game.fiscal.taicang)
+  const cannotFund = game.actionPoints < 1 || treasury < MIN_PARTIAL_PAYMENT
+  const costLabel = (cost: number) =>
+    treasury >= MIN_PARTIAL_PAYMENT && treasury < cost ? `实拨${treasury}/${cost}万` : `${cost}万`
+  const fundingHint = (cost: number, purpose: string) => {
+    if (treasury < MIN_PARTIAL_PAYMENT) {
+      return `太仓仅余 ${treasury} 万两，至少需 ${MIN_PARTIAL_PAYMENT} 万两方可拨付`
+    }
+    const payment = treasury < cost
+      ? `应拨 ${cost} 万两，实拨 ${treasury} 万两，成效可能折减`
+      : `太仓支出 ${cost} 万两`
+    return `${purpose}（耗 1 政令点，${payment}）`
+  }
+
   const region = game.regions[selectedRegionId]
   const allArmies = (Object.keys(game.armies) as ArmyId[]).map((id) => game.armies[id])
-  const localArmies = allArmies.filter((a) => a.region === selectedRegionId)
+  const localArmies = getStationedArmies(game, selectedRegionId)
+  const departing = allArmies.filter((a) => a.region === selectedRegionId && a.inTransitTo)
+  const defenseBlock = getMilitaryBlockReason(game, { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'small' })
+  const attackBlock = getMilitaryBlockReason(game, { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'attack', tier: 'small' })
+  const blocked = selectedRegionId === 'liaodong' ? defenseBlock : selectedRegionId === 'central' ? attackBlock : null
   const inboundArmies = allArmies.filter((a) => a.inTransitTo === selectedRegionId)
   const canalHealth = game.grainCanalHealth ?? 70
   const zhangThreat = game.zhangXianzhongThreat ?? 12
   const extPowers = game.externalPowers ?? { koreaPidao: 42, zhengFleet: 26, macauGuns: 22 }
-  const resolvedBattles = new Set(game.resolvedBattleIds ?? [])
-  const availableBattle =
-    BATTLE_TEMPLATES.find(
-      (b) => !resolvedBattles.has(b.id) && b.theater === selectedRegionId && b.triggerCondition(game),
-    ) ?? BATTLE_TEMPLATES.find((b) => !resolvedBattles.has(b.id) && b.triggerCondition(game))
+  const [availableBattle] = getEligibleBattleTemplates(game, selectedRegionId)
+  const battleBlocked = availableBattle && !computeRegionGarrisonPower(game, availableBattle.theater)
   const campaign = game.rebelCampaign ?? {
     currentNode: 'shaanbei' as RebelNodeId,
     nodeProgress: 15,
@@ -131,12 +153,13 @@ export function MilitaryWindow() {
             <div>
               <div className="region-name">{region.name}</div>
               <div className="hud-subcaption">
-                驻军 {localArmies.length} 支 · 驰援在途 {inboundArmies.length} 支
+                驻军 {localArmies.length} 支 · 战力 {computeRegionGarrisonPower(game, selectedRegionId)} · 在途调入 {inboundArmies.length} 支 · 调出 {departing.length} 支
               </div>
             </div>
             <span className="seal-stamp seal-stamp-gold">秋赋基数 {region.taxBase} 万</span>
           </div>
 
+          {blocked && <div className="empty-garrison-note">{blocked}</div>}
           <div className="stat-bar-row">
             <div className="stat-bar-meta">
               <span>朝廷掌控度</span>
@@ -175,7 +198,8 @@ export function MilitaryWindow() {
               id="btn-region-relief"
               type="button"
               className="btn btn-sm"
-              disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
+              disabled={cannotFund}
+              title={fundingHint(COSTS.relief, '开仓放粮，缓解灾情')}
               onClick={() =>
                 executeImperialDecree(
                   `${region.shortName}放粮赈灾`,
@@ -187,7 +211,7 @@ export function MilitaryWindow() {
               }
             >
               <Wheat size={13} />
-              急赈 (1点·20万)
+              急赈 (1点·{costLabel(COSTS.relief)})
             </button>
 
             {selectedRegionId === 'liaodong' && (
@@ -196,7 +220,8 @@ export function MilitaryWindow() {
                   id="btn-region-defend-qing"
                   type="button"
                   className="btn btn-sm btn-gold"
-                  disabled={game.actionPoints < 1}
+                  disabled={game.actionPoints < 1 || Boolean(blocked)}
+                  title={blocked ?? undefined}
                   onClick={() =>
                     executeImperialDecree(
                       '巩固关宁防线',
@@ -214,8 +239,8 @@ export function MilitaryWindow() {
                   id="btn-region-fortify-liaodong"
                   type="button"
                   className="btn btn-sm"
-                  disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                  title="耗 1 政令点与太仓 18 万两修筑宁锦关防堡垒，辽东掌控 +10、后金压力 -5"
+                  disabled={cannotFund}
+                  title={fundingHint(COSTS.fortify, '修筑宁锦关防，辽东掌控最多 +10、后金压力最多 -5')}
                   onClick={() =>
                     executeImperialDecree(
                       '辽东筑垒固边',
@@ -227,7 +252,7 @@ export function MilitaryWindow() {
                   }
                 >
                   <Landmark size={13} />
-                  筑垒固边 (18万)
+                  筑垒固边 ({costLabel(COSTS.fortify)})
                 </button>
               </>
             )}
@@ -237,8 +262,8 @@ export function MilitaryWindow() {
                 id="btn-region-fortify-jingji"
                 type="button"
                 className="btn btn-sm btn-gold"
-                disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                title="耗 1 政令点与太仓 18 万两加固京师九门城防，京畿掌控 +10、京营士气 +6、缓京师贼锋"
+                disabled={cannotFund}
+                title={fundingHint(COSTS.fortify, '加固九门城防，京畿掌控最多 +10、驻军士气最多 +6，缓京师贼锋')}
                 onClick={() =>
                   executeImperialDecree(
                     '加固京师九门城防',
@@ -250,7 +275,7 @@ export function MilitaryWindow() {
                 }
               >
                 <Landmark size={13} />
-                加固九门城防 (18万)
+                加固九门城防 ({costLabel(COSTS.fortify)})
               </button>
             )}
 
@@ -260,7 +285,8 @@ export function MilitaryWindow() {
                   id="btn-region-attack-rebels"
                   type="button"
                   className="btn btn-sm btn-vermilion"
-                  disabled={game.actionPoints < 1}
+                  disabled={game.actionPoints < 1 || Boolean(blocked)}
+                  title={blocked ?? undefined}
                   onClick={() =>
                     executeImperialDecree(
                       '中原进剿流寇',
@@ -301,8 +327,8 @@ export function MilitaryWindow() {
                   id="btn-region-fortify-central"
                   type="button"
                   className="btn btn-sm btn-gold"
-                  disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                  title="耗 1 政令点与太仓 18 万两行中原坚壁清野，陕豫掌控 +10、流寇势头 -4"
+                  disabled={cannotFund}
+                  title={fundingHint(COSTS.fortify, '坚壁清野，陕豫掌控最多 +10、流寇势头最多 -4')}
                   onClick={() =>
                     executeImperialDecree(
                       '中原坚壁清野',
@@ -314,7 +340,7 @@ export function MilitaryWindow() {
                   }
                 >
                   <Landmark size={13} />
-                  坚壁清野 (18万)
+                  坚壁清野 ({costLabel(COSTS.fortify)})
                 </button>
               </>
             )}
@@ -324,8 +350,8 @@ export function MilitaryWindow() {
                 id="btn-region-fortify-nanjing"
                 type="button"
                 className="btn btn-sm btn-gold"
-                disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                title="耗 1 政令点与太仓 18 万两整备南京留都江防，南京掌控 +10、南迁筹备 +8%"
+                disabled={cannotFund}
+                title={fundingHint(COSTS.fortify, '整备留都江防，南京掌控最多 +10、南迁筹备最多 +8%')}
                 onClick={() =>
                   executeImperialDecree(
                     '整备留都江防',
@@ -337,7 +363,7 @@ export function MilitaryWindow() {
                 }
               >
                 <Landmark size={13} />
-                整备留都江防 (18万)
+                整备留都江防 ({costLabel(COSTS.fortify)})
               </button>
             )}
 
@@ -346,8 +372,8 @@ export function MilitaryWindow() {
                 id="btn-region-fortify-jiangnan"
                 type="button"
                 className="btn btn-sm btn-gold"
-                disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                title="耗 1 政令点与太仓 18 万两整饬江南乡勇并护卫漕道，江南掌控 +10、大运河漕运 +8"
+                disabled={cannotFund}
+                title={fundingHint(COSTS.fortify, '护卫漕道，江南掌控最多 +10、大运河漕运最多 +8')}
                 onClick={() =>
                   executeImperialDecree(
                     '江南护漕清乡',
@@ -359,7 +385,7 @@ export function MilitaryWindow() {
                 }
               >
                 <Waves size={13} />
-                护漕清乡 (18万)
+                护漕清乡 ({costLabel(COSTS.fortify)})
               </button>
             )}
           </div>
@@ -372,7 +398,7 @@ export function MilitaryWindow() {
             <span>余 {game.actionPoints} 政令点</span>
           </div>
 
-          {localArmies.map((army) => {
+          {[...localArmies, ...departing].map((army) => {
             const supply = getSupplyBadge(army.supplyStatus)
             const validTargets = ALL_REGIONS.filter(
               (rId) => rId !== army.region && rId !== army.inTransitTo,
@@ -400,8 +426,8 @@ export function MilitaryWindow() {
                   <div className="army-transit-banner">
                     <Navigation size={12} />
                     <span>
-                      调防在途 → <strong>{REGION_LABELS[army.inTransitTo]}</strong>（余{' '}
-                      {army.transitTurnsLeft ?? 1} 季抵达，原驻地暂失防力）
+                      {army.shortName}在途 → <strong>{REGION_LABELS[army.inTransitTo]}</strong>（余{' '}
+                      {army.transitTurnsLeft ?? 1} 季抵达，两地均不计入驻防）
                     </span>
                   </div>
                 )}
@@ -430,8 +456,8 @@ export function MilitaryWindow() {
                     id={`btn-fund-${army.id}`}
                     type="button"
                     className="btn btn-sm btn-vermilion"
-                    disabled={game.actionPoints < 1 || game.fiscal.taicang < 10}
-                    title="耗 1 政令点与太仓约 22 万两紧急补发欠饷，削减欠饷月数并提振士气与忠诚"
+                    disabled={cannotFund}
+                    title={fundingHint(COSTS.fund, '补发欠饷，提振士气与忠诚')}
                     onClick={() =>
                       executeImperialDecree(
                         `补发${army.shortName}军饷`,
@@ -443,32 +469,30 @@ export function MilitaryWindow() {
                     }
                   >
                     <Coins size={12} />
-                    紧急补饷 (22万)
+                    紧急补饷 ({costLabel(COSTS.fund)})
                   </button>
                   <button
                     id={`btn-drill-${army.id}`}
                     type="button"
                     className="btn btn-sm btn-gold"
-                    disabled={
-                      game.actionPoints < 1 || game.fiscal.taicang < 10 || army.strength >= 98
-                    }
+                    disabled={cannotFund || Boolean(army.inTransitTo) || army.strength >= 98}
                     title={
-                      army.strength >= 98
+                      army.inTransitTo ? '行军在途，抵达后方可整训' : army.strength >= 98
                         ? `${army.shortName}战力已达 ${army.strength}/100，兵员已满编`
-                        : '耗 1 政令点与太仓 18 万两整训募兵，恢复兵团战力与士气（西学≥45 增效）'
+                        : fundingHint(COSTS.drill, '整训募兵，恢复战力与士气（西学≥45 增效）')
                     }
                     onClick={() =>
                       executeImperialDecree(
                         `整训募兵${army.shortName}`,
                         1,
                         [{ type: 'DRILL_ARMY', army: army.id, tier: 'small' }],
-                        `帝敕兵部拨银十八万两整训扩募${army.name}，补足兵员军械。`,
+                        `帝敕兵部拨银${Math.min(treasury, COSTS.drill)}万两整训扩募${army.name}，补足兵员军械。`,
                         'military',
                       )
                     }
                   >
                     <UserPlus size={12} />
-                    {army.strength >= 98 ? '已满编' : '整训募兵 (18万)'}
+                    {army.inTransitTo ? '在途不可整训' : army.strength >= 98 ? '已满编' : `整训募兵 (${costLabel(COSTS.drill)})`}
                   </button>
                 </div>
 
@@ -509,11 +533,11 @@ export function MilitaryWindow() {
                       }
                     >
                       <Navigation size={12} />
-                      调防 (1点)
+                      {army.inTransitTo ? '改道' : '调防'} (1点)
                     </button>
                   </div>
                   <div className="army-redeploy-hint">
-                    跨区行军耗时 1 季，原驻地防空（慎防建奴或流寇趁虚而入）
+                    跨区行军耗时 1 季，在途不计入两地驻军，抵达后按新驻地补给
                   </div>
                 </div>
               </div>
@@ -552,7 +576,7 @@ export function MilitaryWindow() {
                     className="btn btn-sm"
                     onClick={() => selectRegion(a.region)}
                   >
-                    {a.shortName}（{REGION_LABELS[a.region]} · 战{a.strength}）
+                    {a.shortName}（{a.inTransitTo ? `在途 → ${REGION_LABELS[a.inTransitTo]}` : REGION_LABELS[a.region]} · 战{a.strength}）
                   </button>
                 ))}
               </div>
@@ -658,7 +682,7 @@ export function MilitaryWindow() {
             <div className="battle-alert-card">
               <div className="battle-alert-copy">
                 <strong>
-                  ⚔ 可发起决战（{REGION_LABELS[availableBattle.theater]}）：{availableBattle.title}
+                  ⚔ {battleBlocked ? '无驻军，须先增援' : '可发起决战'}（{REGION_LABELS[availableBattle.theater]}）：{availableBattle.title}
                 </strong>
                 <span>{availableBattle.subtitle}</span>
               </div>
@@ -666,7 +690,7 @@ export function MilitaryWindow() {
                 id="btn-launch-eligible-battle"
                 type="button"
                 className="btn btn-sm btn-vermilion"
-                disabled={game.actionPoints < 1}
+                disabled={game.actionPoints < 1 || battleBlocked}
                 onClick={() => triggerDecisiveBattle(availableBattle.id)}
               >
                 <Swords size={12} />

@@ -12,6 +12,7 @@ import type {
   RebelNodeId,
   RegionId,
   Season,
+  WhitelistedAction,
 } from './types'
 
 export const REBEL_ROUTE_ORDER = [
@@ -158,6 +159,63 @@ export function computeRegionGarrisonPower(state: GameState, regionId: RegionId)
   return Math.round(total)
 }
 
+export function operationRegion(action: Extract<WhitelistedAction, { type: 'MILITARY_OPERATION' }>) {
+  if (action.target === 'qing') return 'liaodong'
+  return action.stance === 'defend' && action.theater === 'jingji' ? 'jingji' : 'central'
+}
+
+export function getMilitaryBlockReason(state: GameState, action: WhitelistedAction): string | null {
+  if (action.type === 'MILITARY_OPERATION' && action.stance !== 'pacify') {
+    const region = operationRegion(action)
+    if (!computeRegionGarrisonPower(state, region)) {
+      return `${REGION_LABELS[region]}无可用驻军，无法${action.stance === 'attack' ? '进攻' : '固守'}。请先调兵抵达或整训当地军团。`
+    }
+  }
+  if (action.type === 'DRILL_ARMY' || action.type === 'FUND_ARMY' || action.type === 'REDEPLOY_ARMY') {
+    const army = state.armies[action.army]
+    if (!army) return '所指兵团不存在'
+    if (action.type === 'DRILL_ARMY' && army.inTransitTo) return `${army.shortName}行军在途，抵达后方可整训`
+    if (action.type === 'REDEPLOY_ARMY') {
+      if (army.inTransitTo === action.destination) return `${army.shortName}已在驰援途中，无需重复催调`
+      if (!army.inTransitTo && army.region === action.destination) return `${army.shortName}已驻防当地，无须移防`
+    }
+  }
+  return null
+}
+
+// Validate consecutive orders in dispatch order. A unit sent away in the
+// first clause cannot defend the vacated post in the second.
+export function militaryOrdersBlocked(state: GameState, actions: readonly WhitelistedAction[]) {
+  let live = state
+  for (const a of actions) {
+    const reason = getMilitaryBlockReason(live, a)
+    if (reason) return reason
+    if (a.type === 'REDEPLOY_ARMY') {
+      live = { ...live, armies: { ...live.armies, [a.army]: { ...live.armies[a.army], inTransitTo: a.destination } } }
+    }
+  }
+  return ''
+}
+
+// Allocate a single battle's total losses by strength, rounding cumulative shares
+// so an additional participating army never multiplies the casualty budget.
+export function applyCombatLosses(armies: ArmyState[], losses: number, moraleDelta = 0): string {
+  const total = armies.reduce((sum, army) => sum + army.strength, 0)
+  if (!total) return ''
+  let cumulative = 0
+  let allocated = 0
+  const report = armies.map((army) => {
+    cumulative += army.strength
+    const due = Math.round(Math.min(losses, total) * cumulative / total)
+    const loss = due - allocated
+    allocated = due
+    army.strength -= loss
+    army.morale = clamp(army.morale + moraleDelta, 0, 100)
+    return `${army.shortName}战力 -${loss}`
+  })
+  return `参战军团：${report.join('、')}`
+}
+
 /**
  * Computes structural Grand Canal logistics health (0-100) from Jiangnan, Nanjing, Central control,
  * regional disasters, rebel disruption along the canal corridor, and maritime grain relief.
@@ -201,26 +259,14 @@ export function redeployArmy(
   const effectSummaries: string[] = []
   const warnings: string[] = []
 
+  const reason = getMilitaryBlockReason(state, { type: 'REDEPLOY_ARMY', army: armyId, destination })
+  if (reason) return { effectSummaries, warnings: [reason] }
   const army = state.armies[armyId]
-  if (!army) {
-    warnings.push('所指兵团不存在，无法下达调防圣旨')
-    return { effectSummaries, warnings }
-  }
-
-  if (army.inTransitTo === destination) {
-    warnings.push(`${army.shortName}已在驰援${REGION_LABELS[destination]}途中，无需重复催调`)
-    return { effectSummaries, warnings }
-  }
-
-  if (!army.inTransitTo && army.region === destination) {
-    warnings.push(`${army.shortName}本就驻防${REGION_LABELS[destination]}，无须移防`)
-    return { effectSummaries, warnings }
-  }
-
   const origin = army.region
   const wasRedirected = Boolean(army.inTransitTo)
   army.inTransitTo = destination
   army.transitTurnsLeft = 1
+  if (army.supplyStatus !== 'cut') army.supplyStatus = 'strained'
   army.morale = clamp(army.morale - (wasRedirected ? 5 : 3), 0, 100)
   state.flags.army_redeployed = true
 
@@ -233,7 +279,7 @@ export function redeployArmy(
   // Check if origin theater is now dangerously exposed
   const remainingOriginPower = computeRegionGarrisonPower(state, origin)
   if (origin === 'liaodong' && remainingOriginPower < 25) {
-    warnings.push('辽东关宁主力调离在途，山海关外防务顿空，建奴随时可能大举压境！')
+    warnings.push(`辽东${army.id === 'guanning' ? '关宁' : army.shortName}主力调离在途，山海关外防务薄弱，建奴随时可能大举压境！`)
   } else if (origin === 'jingji' && remainingOriginPower < 25) {
     warnings.push('京畿守军抽调外援，京师近郊防务薄弱，须防贼寇或建奴乘虚直逼！')
   } else if (origin === 'central' && remainingOriginPower < 25) {
@@ -343,7 +389,9 @@ export function resolveWarfareAndLogistics(
     const army = state.armies[armyId]
     let status: 'supplied' | 'strained' | 'cut' = 'supplied'
 
-    if (army.region === 'jingji' || army.region === 'liaodong') {
+    if (army.inTransitTo) {
+      status = army.supplyStatus === 'cut' ? 'cut' : 'strained'
+    } else if (army.region === 'jingji' || army.region === 'liaodong') {
       if (state.grainCanalHealth < 25) {
         status = 'cut'
       } else if (state.grainCanalHealth < 45 || army.arrearsMonths >= 9) {
@@ -362,18 +410,14 @@ export function resolveWarfareAndLogistics(
       }
     }
 
-    if (army.inTransitTo && status === 'supplied') {
-      status = 'strained'
-    }
-
     army.supplyStatus = status
     if (status === 'cut') {
       army.morale = clamp(army.morale - 9, 0, 100)
-      army.strength = clamp(army.strength - 6, 5, 100)
+      army.strength = Math.max(0, army.strength - 6)
       events.push(`${army.name}漕粮断绝（断粮），士气战力暴跌！`)
     } else if (status === 'strained') {
       army.morale = clamp(army.morale - 4, 0, 100)
-      army.strength = clamp(army.strength - 2, 5, 100)
+      army.strength = Math.max(0, army.strength - 2)
     }
   }
 
@@ -531,14 +575,13 @@ export function resolveWarfareAndLogistics(
         : 0
   const rebelCmdId = state.offices.rebel_commander
   const rebelCmdBonus =
-    rebelCmdId && state.ministers[rebelCmdId]
+    centralPower === 0 ? 0 : rebelCmdId && state.ministers[rebelCmdId]
       ? (state.ministers[rebelCmdId].ability - 50) * 0.06
       : -2
 
-  const guanningInCentral =
-    state.armies.guanning.region === 'central' &&
-    !state.armies.guanning.inTransitTo &&
-    state.armies.guanning.strength >= 40
+  const guanningInCentral = getStationedArmies(state, 'central').some(
+    (army) => army.id === 'guanning' && army.strength >= 40,
+  )
 
   const centralGarrisonDrag = Number(clamp((centralPower - 36) * 0.09, -4.2, 6.5).toFixed(2))
   const foundryRebelBonus = state.flags.tiangong_foundry_built ? 0.8 : 0
@@ -658,7 +701,7 @@ export function resolveWarfareAndLogistics(
     if (guanningInCentral) {
       routeStep -= 14
     }
-    routeStep = clamp(routeStep, -30, 42)
+    routeStep = clamp(routeStep, centralPower ? -30 : 0, 42)
 
     campaign.nodeProgress += routeStep
 

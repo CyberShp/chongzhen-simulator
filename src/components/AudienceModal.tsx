@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import { computeAudienceBreakthroughs, INTERJECTION_TONE_META } from '../ai/courtOrchestrator'
+import { orderBlockReason } from '../engine/actions'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { AudienceBreakthroughDecree, InterjectionTone } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
@@ -69,6 +70,14 @@ export function AudienceModal() {
   const [finalDecree, setFinalDecree] = useState('')
   const feedRef = useRef<HTMLDivElement>(null)
 
+  useEffect(() => {
+    if (!activeAudience) {
+      setSpeech('')
+      setFinalDecree('')
+      setTone('normal')
+    }
+  }, [activeAudience])
+
   const pendingCount = activeAudience?.pendingQueue?.length ?? 0
 
   // Staggered live minister speech reveal so the player can read & interrupt mid-debate
@@ -94,7 +103,7 @@ export function AudienceModal() {
   const targetMinister = targetId ? game.ministers[targetId] : null
   const tension = activeAudience.courtTension ?? 42
   const stances = activeAudience.ministerStances ?? {}
-  const breakthroughs = computeAudienceBreakthroughs(game, activeAudience)
+  const breakthroughs = computeAudienceBreakthroughs(game, activeAudience).filter(b => !orderBlockReason(game, b.actions))
   const isMidDebate = pendingCount > 0
   const quickMoves = buildQuickMoves(targetMinister?.name)
 
@@ -119,8 +128,8 @@ export function AudienceModal() {
   const handleFinalDecree = async () => {
     if (!finalDecree.trim() || activeAudience.isThinking || activeAudience.concluded) return
     const text = finalDecree.trim()
-    setFinalDecree('')
     await concludeAudienceFreeform(text)
+    if (useGameStore.getState().activeAudience?.concluded) setFinalDecree('')
   }
 
   const tensionLabel =
@@ -526,9 +535,9 @@ export function AudienceModal() {
                         value={finalDecree}
                         onChange={(e) => setFinalDecree(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleFinalDecree()
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleFinalDecree()
                         }}
-                        placeholder="或亲口下达任意最终圣裁，结束本场廷议并立即落盘生效…"
+                        placeholder={activeAudience.sourceMemorialId ? "直接下旨，或输入「先密查」支内帑 8 万两，阅报后再断" : "亲口下达圣裁，结束本场廷议…"}
                         disabled={activeAudience.isThinking}
                       />
                       <button

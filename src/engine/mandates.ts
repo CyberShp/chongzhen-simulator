@@ -1,4 +1,5 @@
 import { clamp, formatImperialDate } from './dateUtils'
+import { canServe } from './personnel'
 import type { GameState, ImperialMandateId, MemoryRecord } from './types'
 
 export interface ImperialMandateDef {
@@ -15,26 +16,19 @@ export interface ImperialMandateDef {
 export const IMPERIAL_MANDATES: readonly ImperialMandateDef[] = [
   {
     id: 'canonical_crisis',
-    title: '正史危局 · 潜龙登极',
-    subtitle: '天启七年秋原版危局，无额外开局偏斜',
-    tagline: '十七岁信王孑然入宫，以本来面目直面阉党、辽东与小冰河死局。',
-    description:
-      '严格遵循天启七年秋的崇祯登基史实格局：太仓空虚、魏忠贤犹握厂卫、关宁与陕北暗潮涌动，一切破局路线皆由御极之后亲手抉择。',
-    bonuses: [
-      '保留标准均衡开局与全部十重结局自由路线',
-      '四派初始格局平稳，便于灵活择机立威或制衡',
-    ],
-    penalties: [
-      '无任何先发变法进度、私银或兵力扶持',
-      '前三年财政与双线压力原汁原味、步步惊心',
-    ],
-    recommendedFor: '首次体验或追求原汁原味正史破局',
+    title: '原局执政 · 不加修正',
+    subtitle: '按所选剧本与难度开局',
+    tagline: '沿用剧本原有的钱粮、军备与朝局。',
+    description: '不额外调整剧本的初始国势与人物属性。',
+    bonuses: ['保留剧本原有钱粮与朝局'],
+    penalties: ['无额外银两、兵力或变法进度'],
+    recommendedFor: '首次体验所选剧本',
   },
   {
     id: 'fiscal_reformer',
     title: '铁腕理财 · 变法救弊',
     subtitle: '潜邸密研《万历会计录》，誓破漏卮与士绅免税',
-    tagline: '携户部密账入主乾清宫，登基伊始即剑指商税清丈与宗禄沉疴。',
+    tagline: '携户部密账入主乾清宫，剑指商税清丈与宗禄沉疴。',
     description:
       '你尚在信王府时便密会理财实干之士，彻查江南隐田与宗藩禄米积弊。登基之初虽手握先发改革筹码与额外国库预备银，却也令东林缙绅与诸藩勋贵如临大敌。',
     bonuses: [
@@ -58,10 +52,10 @@ export const IMPERIAL_MANDATES: readonly ImperialMandateDef[] = [
     bonuses: [
       '西学火器进度 +22，关宁铁骑战力 +6',
       '「西学火器农政」率先开启（初始进度 40%），「东南开海征商」初始进度 25%',
-      '实干边军派势力 +12、满意度 +10，徐光启忠诚 +6',
+      '实干边军派势力 +12、满意度 +10，徐光启在世且未离朝时忠诚 +6',
     ],
     penalties: [
-      '太仓开局先拨炮局经费 -12 万两，威望 -4',
+      '太仓拨炮局经费至多 12 万两（保留 10 万两），威望 -4',
       '东林守旧派斥为奇技淫巧（满意度 -10），两项变法初始阻力各 +10',
     ],
     recommendedFor: '冲刺「西学东渐·火器维新」或「东宁天子」路线',
@@ -75,12 +69,12 @@ export const IMPERIAL_MANDATES: readonly ImperialMandateDef[] = [
       '你早借信王旧仆王承恩暗中结纳忠谨内侍、摸清京营吃空饷底细，并自潜邸筹措丰厚私蓄。威势虽盛、除珰如臂使指，然杀伐之气过重，朝堂上下未战先寒。',
     bonuses: [
       '内帑私银 +45 万两，天子威望 +10',
-      '阉党开局势力 -16，京师三大营战力 +8、忠诚 +10',
+      '阉党开局势力 -16，京师三大营战力 +8、忠诚 +10，王承恩在朝时忠诚满值',
       '「整顿京师三大营」率先开启（初始进度 30%）',
     ],
     penalties: [
       '帝王猜忌 +14、刚愎 +8，朝野寒心开局 +14',
-      '阉党满意度 -20，东林忧惧新君酷烈（满意度 -8）',
+      '阉党满意度 -20，东林满意度 -8，整顿京营阻力 +10',
     ],
     recommendedFor: '强硬反腐、整顿京营或冲刺「洪武再世」路线',
   },
@@ -98,7 +92,7 @@ export const IMPERIAL_MANDATES: readonly ImperialMandateDef[] = [
     ],
     penalties: [
       '北疆将士与清议疑心天子南顾：威望 -10、辽东掌控 -6',
-      '后金窥知端倪（后金压力 +6），东林满意度 -8',
+      '关外压力 +6，东林满意度 -8',
     ],
     recommendedFor: '稳守漕运生命线、或布局「偏安江左」「东宁天子」',
   },
@@ -114,6 +108,22 @@ export const IMPERIAL_MANDATES_BY_ID: Record<ImperialMandateId, ImperialMandateD
 
 export function getImperialMandate(id: ImperialMandateId): ImperialMandateDef {
   return IMPERIAL_MANDATES_BY_ID[id] ?? IMPERIAL_MANDATES[0]
+}
+
+export function mandateFunds(funds: Pick<GameState['fiscal'], 'taicang' | 'neitang'>, id: ImperialMandateId) {
+  const { taicang, neitang } = funds
+  switch (id) {
+    case 'canonical_crisis':
+      return { taicang, neitang }
+    case 'fiscal_reformer':
+      return { taicang: taicang + 30, neitang }
+    case 'western_enlightenment':
+      return { taicang: Math.max(10, taicang - 12), neitang }
+    case 'iron_eunuch_purge':
+      return { taicang, neitang: neitang + 45 }
+    case 'southern_contingency':
+      return { taicang: taicang + 15, neitang: neitang + 15 }
+  }
 }
 
 function addMandateNote(
@@ -140,6 +150,7 @@ function addMandateNote(
         turn: state.turn,
         dateLabel,
         ...memory,
+        involvedIds: memory.involvedIds.filter((id) => !state.ministers[id] || canServe(state.ministers[id], state.turn)),
       },
       ...state.courtMemories,
     ].slice(0, 60)
@@ -152,6 +163,7 @@ function addMandateNote(
  */
 export function applyMandateToState(state: GameState, mandateId: ImperialMandateId): GameState {
   state.mandate = mandateId
+  Object.assign(state.fiscal, mandateFunds(state.fiscal, mandateId))
 
   switch (mandateId) {
     case 'canonical_crisis': {
@@ -160,7 +172,6 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
     }
 
     case 'fiscal_reformer': {
-      state.fiscal.taicang = Math.round(state.fiscal.taicang + 30)
       state.grainCanalHealth = clamp(state.grainCanalHealth + 6, 0, 100)
       state.emperor.diligence = clamp(state.emperor.diligence + 6, 0, 100)
       state.emperor.stubbornness = clamp(state.emperor.stubbornness + 6, 0, 100)
@@ -181,11 +192,11 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
       state.flags.mandate_fiscal_reformer = true
       addMandateNote(
         state,
-        '【潜邸密志·铁腕理财】帝登基伊始即展潜邸密账，敕令筹议江南商税清丈与裁减宗禄，东林缙绅与勋贵宗室闻风色变。',
+        '【潜邸密志·铁腕理财】帝展潜邸密账，敕令筹议江南商税清丈与裁减宗禄，东林缙绅与勋贵宗室闻风色变。',
         {
           kind: 'reform_clash',
           involvedIds: ['donglin', 'nobles', 'bi_ziyan'],
-          summary: '新君潜邸便立志清丈江南商税、裁减宗室禄米，初登大宝已与江南士绅及勋贵埋下深隙。',
+          summary: '帝在潜邸便立志清丈江南商税、裁减宗室禄米，与江南士绅及勋贵埋下深隙。',
           weight: 6,
         },
       )
@@ -195,14 +206,13 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
     case 'western_enlightenment': {
       state.westernTech = clamp(state.westernTech + 22, 0, 100)
       state.armies.guanning.strength = clamp(state.armies.guanning.strength + 6, 0, 100)
-      state.fiscal.taicang = Math.max(10, Math.round(state.fiscal.taicang - 12))
       state.emperor.prestige = clamp(state.emperor.prestige - 4, 0, 100)
 
       state.factions.pragmatists.influence = clamp(state.factions.pragmatists.influence + 12, 0, 100)
       state.factions.pragmatists.satisfaction = clamp(state.factions.pragmatists.satisfaction + 10, 0, 100)
       state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 10, 0, 100)
 
-      if (state.ministers.xu_guangqi) {
+      if (canServe(state.ministers.xu_guangqi, state.turn)) {
         state.ministers.xu_guangqi.loyalty = clamp(state.ministers.xu_guangqi.loyalty + 6, 0, 100)
       }
 
@@ -217,11 +227,11 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
       state.flags.mandate_western_enlightenment = true
       addMandateNote(
         state,
-        '【潜邸密志·泰西实学】帝在藩邸素重徐光启火器农政之学，甫登大宝便拨银铸炮、议开海贸，守旧清流侧目非议。',
+        '【潜邸密志·泰西实学】帝在藩邸素重徐光启火器农政之学，今拨银铸炮、议开海贸，守旧清流侧目非议。',
         {
           kind: 'reform_clash',
           involvedIds: ['xu_guangqi', 'donglin', 'pragmatists'],
-          summary: '新君力推西学红夷火器与东南开海，实干派振奋而守旧士林暗斥其轻变祖制。',
+          summary: '帝力推西学红夷火器与东南开海，实干派振奋而守旧士林暗斥其轻变祖制。',
           weight: 6,
         },
       )
@@ -229,7 +239,6 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
     }
 
     case 'iron_eunuch_purge': {
-      state.fiscal.neitang = Math.round(state.fiscal.neitang + 45)
       state.emperor.prestige = clamp(state.emperor.prestige + 10, 0, 100)
       state.emperor.suspicion = clamp(state.emperor.suspicion + 14, 0, 100)
       state.emperor.stubbornness = clamp(state.emperor.stubbornness + 8, 0, 100)
@@ -241,7 +250,7 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
 
       state.armies.jingying.strength = clamp(state.armies.jingying.strength + 8, 0, 100)
       state.armies.jingying.loyalty = clamp(state.armies.jingying.loyalty + 10, 0, 100)
-      if (state.ministers.wang_chengen) {
+      if (canServe(state.ministers.wang_chengen, state.turn)) {
         state.ministers.wang_chengen.loyalty = 100
       }
 
@@ -256,7 +265,7 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
         {
           kind: 'factional_purge',
           involvedIds: ['eunuch', 'donglin', 'wang_chengen'],
-          summary: '新君甫登大宝便显露洪武酷烈气象，朝堂内外人人自危、寒气暗生。',
+          summary: '帝显露洪武酷烈气象，朝堂内外人人自危、寒气暗生。',
           weight: 7,
         },
       )
@@ -271,8 +280,6 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
 
       state.armies.militia.strength = clamp(state.armies.militia.strength + 18, 0, 100)
       state.armies.militia.morale = clamp(state.armies.militia.morale + 14, 0, 100)
-      state.fiscal.taicang = Math.round(state.fiscal.taicang + 15)
-      state.fiscal.neitang = Math.round(state.fiscal.neitang + 15)
 
       state.emperor.prestige = clamp(state.emperor.prestige - 10, 0, 100)
       state.regions.liaodong.control = clamp(state.regions.liaodong.control - 6, 0, 100)
@@ -286,11 +293,11 @@ export function applyMandateToState(state: GameState, mandateId: ImperialMandate
       state.flags.mandate_southern_contingency = true
       addMandateNote(
         state,
-        '【潜邸密志·金陵密计】帝预忧北疆与灾荒不可测，登基即暗固大运河漕运与南京留都卫所，北地清议颇有微词。',
+        '【潜邸密志·金陵密计】帝预忧北疆与灾荒不可测，暗固大运河漕运与南京留都卫所，北地清议颇有微词。',
         {
           kind: 'reform_clash',
           involvedIds: ['donglin', 'pragmatists'],
-          summary: '新君登基便密筹南京留都防务与东南海贸，朝野私议圣上似有南顾避险之心。',
+          summary: '帝密筹南京留都防务与东南海贸，朝野私议圣上似有南顾避险之心。',
           weight: 6,
         },
       )

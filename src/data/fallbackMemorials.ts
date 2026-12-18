@@ -1,11 +1,13 @@
+import { canServe, isTerminal } from '../engine/personnel'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import {
   buildChainMemorialOffline,
   getDueEventChains,
   pickEligibleChainTemplate,
+  servingMinister,
   spawnEventChain,
 } from '../engine/eventChains'
-import { buildGroundTruthSeed, type TruthGenerationSeed } from '../engine/truthFactory'
+import { buildGroundTruthSeed, describeArmy, type TruthGenerationSeed } from '../engine/truthFactory'
 import type { GameState, Memorial, MemorialChoice, MemorialEventChain } from '../engine/types'
 import { HISTORICAL_EVENTS } from './historicalEvents'
 import { PALACE_MEMORIALS } from './palaceEvents'
@@ -25,7 +27,7 @@ export function buildFallbackMemorialFromSeed(
   const { sender, category, urgency, groundTruth } = seed
   const region = groundTruth.region ? state.regions[groundTruth.region] : state.regions.central
   const army = groundTruth.army ? state.armies[groundTruth.army] : state.armies.guanning
-  const senderTitle = sender.office ? OFFICE_LABELS[sender.office] : '候缺重臣'
+  const senderTitle = sender.office ? OFFICE_LABELS[sender.office] : '汇呈'
   const involved = groundTruth.involvedMinisterId
     ? state.ministers[groundTruth.involvedMinisterId]
     : undefined
@@ -35,8 +37,67 @@ export function buildFallbackMemorialFromSeed(
   let auditReport = ''
   const choices: MemorialChoice[] = []
 
-  if (groundTruth.distortion === 'underreport_disaster') {
-    title = `${region.shortName}巡抚奏报岁收尚可、乞减免查账疏`
+  const reform = seed.reformId ? state.reforms[seed.reformId] : undefined
+  const armyReport = describeArmy(state, army.id)
+  if (seed.canalCrisis && groundTruth.distortion !== 'embezzle_request') {
+    const hidden = groundTruth.distortion === 'underreport_disaster'
+    title = hidden ? '河道报漕船通行无碍疏' : '大运河漕运受阻请护粮道疏'
+    content = hidden ? '沿河各埠回报，粮船往来如常。请免调兵护漕，以节转运之费。'
+      : `漕运仅余 ${state.grainCanalHealth}/100，南粮北上恐有迟误。请加固江南沿河城防，护送粮船。`
+    auditReport = `【河道复核】${groundTruth.summary}`
+    choices.push({
+      id: 'canal_fortify', label: '加固江南城防，护卫粮道', stampText: '着修江南河防，护漕为先',
+      description: '动用太仓银加固江南城防，改善漕运。', tone: 'rational',
+      actions: [{ type: 'FORTIFY_REGION', region: 'jiangnan', tier: 'small' }],
+      responseText: '江南沿河各城奉旨筹办防务。', chronicleText: '帝命修江南城防以护漕。',
+    }, {
+      id: 'canal_defer', label: '暂缓动工，责成有司复核', stampText: '先核沿河船册',
+      description: '暂不拨银，勤政提高，漕运维持原状。', tone: 'compromise',
+      actions: [{ type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 1 }],
+      responseText: '各埠船册送呈御览。', chronicleText: '帝命复核漕册，缓修河防。',
+    })
+    if (hidden) choices.push({
+      id: 'canal_audit', label: '【密查解锁】揭破瞒报，整顿护漕差役', stampText: '据实查验，严整漕务',
+      description: '改善漕运，但增加朝野寒心。', tone: 'audit_reveal', requiresAudited: true,
+      actions: [{ type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: 1, tier: 'small' },
+        { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' }],
+      responseText: '沿河各埠整顿差役，积船渐次放行。', chronicleText: '帝揭漕运瞒报，整饬漕务。',
+    })
+  } else if (reform && groundTruth.distortion === 'honest') {
+    title = `议「${reform.name}」受阻疏`
+    content = `${groundTruth.summary}请陛下裁定，仍依原议推行，抑或略作让步，以解众议？`
+    auditReport = `【核对部册】${groundTruth.summary}`
+    for (const stance of ['push', 'compromise', 'suspend'] as const) {
+      const [label, description] = {
+        push: ['拨银力推新法', '以太仓银加快推进，阻力可能上升。'],
+        compromise: ['拨银缓进，稍作让步', '动用太仓银缓慢推进，降低阻力。'],
+        suspend: ['暂缓新法', '暂不拨银，进度回退，阻力和威望下降，新法可能废止。'],
+      }[stance]
+      choices.push({
+        id: `reform_${stance}`, label, stampText: label, description,
+        tone: stance === 'push' ? 'rational' : 'compromise',
+        actions: [{ type: 'ADVANCE_REFORM', reform: reform.id, stance, tier: 'small' }],
+        responseText: `有司奉旨办理「${reform.name}」事宜。`, chronicleText: `帝议「${reform.name}」，命${label}。`,
+      })
+    }
+  } else if (category === 'factional' && groundTruth.distortion === 'honest') {
+    title = '请息门户之争疏'
+    content = `${groundTruth.summary}请谕诸臣以国事为重，勿因私怨相攻。`
+    auditReport = `【东厂复核】${groundTruth.summary}`
+    choices.push({
+      id: 'rivals_calm', label: '温言开解', stampText: '诸卿当和衷共济',
+      description: '减轻朝野寒心。', tone: 'compromise',
+      actions: [{ type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: -1, tier: 'small' }],
+      responseText: '诸臣听罢温谕，俯首称是。', chronicleText: '帝温谕群臣，戒门户相攻。',
+    }, {
+      id: 'rivals_warn', label: '严旨申饬', stampText: '再有相攻者严问',
+      description: '提升威望，增加朝野寒心。', tone: 'harsh',
+      actions: [{ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 2 },
+        { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' }],
+      responseText: '群臣伏地听训。', chronicleText: '帝严斥门户相攻。',
+    })
+  } else if (groundTruth.distortion === 'underreport_disaster') {
+    title = `奏报${region.shortName}岁收尚可、乞减免查账疏`
     content = `臣谨奏：近闻外廷流言称${region.name}旱蝗交加、饿殍满道，纯系好事言官危言耸听！臣巡视州县，田禾虽微受薄霜，然百姓尚能安居乐业，前拨赈银已尽数妥善散放，恳请陛下勿再劳师动众遣钦差复核，以省驿递烦费。（细看折角：文尾却顺带请求户部“酌留本省明年漕粮折色十万两以备修城”。）`
     auditReport = `【东厂暗访朱红密折】满纸谎言！${region.name}真实灾情已飙升至 ${region.disaster}/100，城外难民易子而食！地方官不但谎报岁丰，还将前番赈粮四成倒卖入私仓，所请“修城银”亦系借口填账！`
 
@@ -70,9 +131,9 @@ export function buildFallbackMemorialFromSeed(
       },
       {
         id: 'ud_audit_strike',
-        label: '【密查解锁】抄没贪官私仓赃银，就地充作赈粮并正典刑！',
-        stampText: '欺君瞒灾、发国难财！着就地抄家充赈！',
-        description: '不花太仓一分钱反倒抄出脏银，同时大力度赈灾并震慑贪吏！',
+        label: '【密查解锁】追赃入内帑，另发太仓银赈灾',
+        stampText: '赃银入内帑，户部另筹赈银！',
+        description: '内帑收赃银55万两，太仓另需67万两赈灾。提高威望，也会增加寒心。',
         tone: 'audit_reveal',
         requiresAudited: true,
         actions: [
@@ -82,13 +143,13 @@ export function buildFallbackMemorialFromSeed(
           { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'tiny' },
         ],
         responseText: '锦衣卫破开巡抚私仓，满窖雪白赈粮与赃银铁证如山！灾民齐呼圣明，贪官魂飞魄散！',
-        chronicleText: `帝凭厂卫密报揭破${region.shortName}瞒灾大案，籍贪官家产就地赈饥，天下称快。`,
+        chronicleText: `帝凭厂卫密报揭破${region.shortName}瞒灾大案，追赃入内帑、发太仓银赈饥，天下称快。`,
       },
     )
   } else if (groundTruth.distortion === 'inflate_victory') {
-    title = `${army.shortName}塘报：血战大捷斩首两千、恳请破格封赏疏`
-    content = `臣等叩贺天威！本季${army.name}将士用命，于阵前大破敌寇，共斩首级两千三百余颗，夺获器械无算！将士血战殊苦，然军中已欠饷 ${army.arrearsMonths} 月，恳请陛下火速拨银犒赏三军并晋升参战诸将官爵。（折内细节：所呈战报虽称大捷，却连阵亡敌将名号都含糊其辞，只催着拨赏银。）`
-    auditReport = `【东厂前线密报】纯系杀良冒功！所谓“两千首级”大半竟是割取无辜庄稼汉与妇孺头颅充数，前线非但未胜反损兵折将，只为骗取赏银逃避失职之罪！`
+    title = `${army.shortName}塘报：血战大捷斩首两千三百余、恳请破格封赏疏`
+    content = `臣等叩贺天威！本季${army.name}将士用命，于阵前大破敌寇，共斩首级两千三百余颗，夺获器械无算！${armyReport}恳请陛下火速拨银犒赏三军并晋升参战诸将官爵。（折内细节：所呈战报虽称大捷，却连阵亡敌将名号都含糊其辞，只催着拨赏银。）`
+    auditReport = `【东厂前线密报】纯系杀良冒功！所谓“两千三百余首级”大半竟是割取无辜庄稼汉与妇孺头颅充数，前线非但未胜反损兵折将，只为骗取赏银逃避失职之罪！`
 
     choices.push(
       {
@@ -107,8 +168,8 @@ export function buildFallbackMemorialFromSeed(
       },
       {
         id: 'iv_cautious',
-        label: '暂只补发常规欠饷，功赏待兵科核验首级后再议',
-        stampText: '欠饷姑补少许，首级着兵科复核再行叙功',
+        label: '暂只拨常例军饷，功赏待兵科核验首级后再议',
+        stampText: '军饷姑拨少许，首级着兵科复核再行叙功',
         description: '稳妥止损，既防哗变又不轻信虚报。',
         tone: 'rational',
         blockedByHighSuspicion: true,
@@ -116,30 +177,31 @@ export function buildFallbackMemorialFromSeed(
           { type: 'FUND_ARMY', army: army.id, tier: 'small' },
           { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 2 },
         ],
-        responseText: '军中虚报之徒暗叫不妙，只好老实拿了常规补饷不敢再闹。',
+        responseText: '军中虚报之徒暗叫不妙，只好老实拿了常例军饷不敢再闹。',
         chronicleText: `帝疑${army.shortName}捷报浮夸，令核验首级而后行赏。`,
       },
       {
         id: 'iv_impulsive_kill',
-        label: '【多疑震怒】朕最恨边将欺瞒！立斩报捷参将并重责督师！',
-        stampText: '安敢虚功欺君！立斩报捷之将，督师降级！',
-        description: '高猜忌触发的雷霆铁腕：威慑军纪但大幅推高朝野寒心。',
+        label: '【多疑震怒】严旨申饬，追问战报',
+        stampText: '安敢虚功欺君！着严查战报！',
+        description: '提高威望，也会加深猜忌与朝野寒心。',
         tone: 'impulsive',
         requiresHighSuspicion: true,
         actions: [
-          { type: 'DISCIPLINE_MINISTER', office: army.commanderOffice, measure: 'reprimand' },
+          ...(state.offices[army.commanderOffice]
+            ? [{ type: 'DISCIPLINE_MINISTER', office: army.commanderOffice, measure: 'reprimand' } as const] : []),
           { type: 'ADJUST_GLOBAL', stat: 'chillingEffect', sign: 1, tier: 'medium' },
           { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: 6 },
           { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 },
         ],
-        responseText: '圣旨如霜雪降临军营，参将伏诛，边军上下噤若寒蝉，无人再敢主动出战。',
-        chronicleText: `帝怒边军虚功，立斩报捷将佐，三军股栗。`,
+        responseText: '圣旨如霜雪降临军营，边军上下噤若寒蝉，无人再敢主动出战。',
+        chronicleText: `帝怒边军虚功，严旨申饬，三军股栗。`,
       },
       {
         id: 'iv_audit_purge',
-        label: '【密查解锁】凭东厂铁证斩杀冒功蠹将，追缴赃银直发底层士卒！',
-        stampText: '杀良冒功天理不容！斩首恶而直饷健儿！',
-        description: '肃清军纪、不花冤枉钱反补士卒欠饷，民心与威望暴涨！',
+        label: '【密查解锁】揭破冒功，太仓另拨军饷',
+        stampText: '虚功不赏，另发常饷！',
+        description: '太仓拨银22万两犒军，揭露冒功以提振民心与威望。',
         tone: 'audit_reveal',
         requiresAudited: true,
         actions: [
@@ -147,33 +209,35 @@ export function buildFallbackMemorialFromSeed(
           { type: 'FUND_ARMY', army: army.id, tier: 'small' },
           { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 7 },
         ],
-        responseText: '杀良冒功之徒当众伏法，底层的苦哈哈大头兵亲手领到足额军饷，欢呼雷动！',
-        chronicleText: `帝密查揭破${army.shortName}杀良冒功案，诛首恶而实饷卒伍，军心大振。`,
+        responseText: '军前张榜公布查验结果，士卒另领常饷。',
+        chronicleText: `帝密查揭破${army.shortName}杀良冒功案，另发军饷，军心大振。`,
       },
     )
   } else if (groundTruth.distortion === 'embezzle_request') {
-    title = `${senderTitle}${sender.name}紧急请拨修边/转运专款疏`
-    content = `臣${sender.name}谨奏：近来军务繁剧、驿路河堤多处损毁，若不急拨专款五十万两修缮转运，恐误辽东与中原大计！臣夙夜忧叹，唯求陛下敕户部火速放款，毋使臣巧妇难为无米之炊。（公文附账却语焉不详，连工料单价皆比市价高出三倍。）`
-    auditReport = `【东厂密账核查】工料报价虚高三倍有余！实际修缮仅需十五万两，其余近四成早被${sender.name}及其门生胥吏暗中议定分肥，名为“冰敬炭敬”！`
+    const purpose = reform ? `「${reform.name}」推行` : seed.canalCrisis ? '大运河护漕'
+      : category === 'military' ? `${army.name}军需转运` : '户部转运'
+    title = `请拨${purpose}经费疏`
+    content = `${category === 'military' ? armyReport : ''}臣${sender.name}谨奏：${purpose}所需人夫车马，合计请拨银55万两。事急，乞先拨款，容后补呈细账。`
+    auditReport = `【东厂核价】${groundTruth.summary}照市价核算，只需33万两。`
 
     choices.push(
       {
         id: 'em_approve',
         label: '急事从权，准户部全额照拨专款',
         stampText: '既关大计，着户部如数速拨',
-        description: '讨好上奏官及其派系，但太仓平白大出血。',
+        description: '太仓支出55万两，提高上奏者所属派系的满意度，款项未核实用途。',
         tone: 'compromise',
         actions: [
           { type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'medium' },
           { type: 'FACTION_SHIFT', faction: sender.faction, stat: 'satisfaction', sign: 1, tier: 'small' },
         ],
         responseText: `${sender.name}眉开眼笑接旨退下，当夜府中便摆起庆功花酒。`,
-        chronicleText: `${sender.name}请巨额专款，帝匆匆准行，银多入私囊。`,
+        chronicleText: `${sender.name}请巨额专款，帝匆匆准行，部分入私囊。`,
       },
       {
         id: 'em_cut_half',
-        label: '朕看账目颇有水分，仅核准三成并令逐笔造册！',
-        stampText: '太仓艰窘，姑准三成，工竣逐笔报销！',
+        label: '朕看账目颇有水分，仅核准12万两并令逐笔造册！',
+        stampText: '姑准12万两，工竣逐笔报销！',
         description: '省下大半银两、展示勤政精明，略令该派系扫兴。',
         tone: 'rational',
         actions: [
@@ -181,28 +245,28 @@ export function buildFallbackMemorialFromSeed(
           { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 3 },
           { type: 'FACTION_SHIFT', faction: sender.faction, stat: 'satisfaction', sign: -1, tier: 'tiny' },
         ],
-        responseText: `${sender.name}暗暗叫苦，油水被圣上挤干，只得老老实实拿这三成银子去办事。`,
+        responseText: `${sender.name}暗暗叫苦，油水被圣上挤干，只得老老实实拿这笔银子去办事。`,
         chronicleText: `帝细核${sender.name}请款虚浮，大加核减，稍杜中饱。`,
       },
       {
         id: 'em_audit_confiscate',
-        label: '【密查解锁】当庭抖出虚报账本，抄没其私蓄充实内帑！',
+        label: '【密查解锁】据账拿问，查抄家产',
         stampText: '国难当头犹敢大肆贪墨！着拿问抄没家产！',
-        description: '直接把贪官当提款机充实内帑，威震贪吏，但会增加寒心度与该派系怨恨。',
+        description: '将上奏者下狱，首次查抄所得归内帑。复抄无银可得，且会增加寒心。',
         tone: 'audit_reveal',
         requiresAudited: true,
         actions: [
           { type: 'DISCIPLINE_MINISTER', ministerId: sender.id, measure: 'confiscate' },
           { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 6 },
         ],
-        responseText: `你甩出东厂核价密账，${sender.name}当场瘫软在地！锦衣卫入府抄出满箱雪花银，群臣面面相觑。`,
-        chronicleText: `帝借厂卫破${sender.name}浮冒贪墨案，籍其家产入内帑，中外震悚。`,
+        responseText: `你甩出东厂核价密账，${sender.name}当场瘫软在地！锦衣卫奉命入府查抄，群臣面面相觑。`,
+        chronicleText: `帝借厂卫破${sender.name}浮冒贪墨案，命查抄其家产，中外震悚。`,
       },
     )
   } else if (groundTruth.distortion === 'partisan_slander' && involved) {
-    title = `${sender.name}痛劾${involved.name}结党误国、尸位素餐疏`
-    content = `臣${sender.name}冒死直谏！朝廷之所以日蹙国百里，全在${involved.name}辈阴怀异志、把持要津、暗中结党徇私！臣风闻其近来多与政敌密会，且所办差使毫无建树。伏乞陛下干纲独断，立罢${involved.name}官职下诏狱勘问，以肃朝纲！`
-    auditReport = `【东厂密查实情】纯属党争泼脏水！${sender.name}与${involved.name}素有派系宿怨，所劾“密会徇私”并无实据；${involved.name}近来实则恪尽职守、能力(${involved.ability})与廉洁(${involved.integrity})皆有可取之处。`
+    title = `${reform ? `「${reform.name}」受阻，` : ''}${sender.name}痛劾${involved.name}结党误国、尸位素餐疏`
+    content = `臣${sender.name}冒死直谏！${reform ? `「${reform.name}」推行受阻，皆因${involved.name}从中作梗。` : ''}朝廷之所以日蹙国百里，全在${involved.name}辈阴怀异志、把持要津、暗中结党徇私！臣风闻其近来多与政敌密会，且所办差使毫无建树。伏乞陛下干纲独断，立罢${involved.name}官职下诏狱勘问，以肃朝纲！`
+    auditReport = `【东厂密查实情】纯属党争泼脏水！所劾“密会徇私”并无实据。${groundTruth.summary}`
 
     choices.push(
       {
@@ -253,24 +317,24 @@ export function buildFallbackMemorialFromSeed(
   } else {
     // HONEST memorial based on category
     if (category === 'military') {
-      title = `${army.shortName}急报欠饷 ${army.arrearsMonths} 月、军心浮动请饷疏`
-      content = `臣${sender.name}焦急上奏：${army.name}驻防要冲，然已连欠军饷 ${army.arrearsMonths} 个月！士卒冬无棉衣、灶无宿粮，营中已闻怨言噪哗。若不急拨军饷安抚，恐非敌兵破我，乃我军先溃！伏乞陛下速筹银两解燃眉之急！`
-      auditReport = `【东厂边关核实】所奏句句属实！${army.name}确已断粮数日，底层士卒典当弓刀换米，并无虚冒，亟待拨银救火！`
+      title = army.arrearsMonths ? `${army.shortName}欠饷 ${army.arrearsMonths} 月请饷疏` : `${army.shortName}军情及犒军事宜疏`
+      content = `${armyReport}伏请陛下酌拨银两，以振士气。`
+      auditReport = `【军册核实】${armyReport}所报无误。`
       choices.push(
         {
           id: 'hon_fund_taicang',
           label: '由太仓急拨军饷稳住军心',
-          stampText: '着户部即刻拨发欠饷，勿误军机！',
-          description: '消耗太仓银两，显著减少该军欠饷并提振士气忠诚。',
+          stampText: '着户部即刻拨发军饷，勿误军机！',
+          description: '消耗太仓银两，提振士气与忠诚，有积欠时抵扣欠饷。',
           tone: 'rational',
           actions: [{ type: 'FUND_ARMY', army: army.id, tier: 'medium' }],
-          responseText: '满载银鞘的饷车驶入大营，士卒欢呼震天，军心顿时稳如泰山！',
-          chronicleText: `帝急发太仓银补${army.shortName}欠饷，边兵欢呼效命。`,
+          responseText: '满载银鞘的饷车送达军前，士卒欢呼震天，军心顿时稳如泰山！',
+          chronicleText: `帝急发太仓银发${army.shortName}军饷，边兵欢呼效命。`,
         },
         {
           id: 'hon_fund_neitang',
-          label: '太仓吃紧，朕发内帑私银贴补军前！',
-          stampText: '太仓空虚，着发朕内帑银犒劳三军！',
+          label: '朕发内帑私银贴补军前！',
+          stampText: '着发朕内帑银犒劳三军！',
           description: '动用皇帝私库贴补太仓并补军饷，极大幅度提升威望与忠诚！',
           tone: 'rational',
           actions: [
@@ -283,16 +347,16 @@ export function buildFallbackMemorialFromSeed(
         },
         {
           id: 'hon_delay',
-          label: '实在无银可拨，仅降旨画饼安抚“来秋必补”',
-          stampText: '国库奇绌，着众将士暂忍饥寒，秋赋即补',
-          description: '省钱但严重伤害士气与忠诚，兵变风险升高。',
+          label: '暂不拨饷，仅降旨安抚',
+          stampText: '着众将士勉力效命',
+          description: '暂省银两，威望与民心下降。',
           tone: 'compromise',
           actions: [
             { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -4 },
             { type: 'ADJUST_GLOBAL', stat: 'peopleMorale', sign: -1, tier: 'tiny' },
           ],
-          responseText: '营中听罢“来秋必补”四字一片死寂，老兵冷笑吐了口唾沫：“去年也是这么说的。”',
-          chronicleText: `${army.shortName}告急无银可发，帝空言慰谕之，士卒益怨。`,
+          responseText: '营中只收到一道慰谕，并无银两送来。',
+          chronicleText: `${army.shortName}请饷未准，帝空言慰谕之，士卒益怨。`,
         },
       )
     } else if (category === 'disaster') {
@@ -302,9 +366,9 @@ export function buildFallbackMemorialFromSeed(
       choices.push(
         {
           id: 'hon_dis_relief',
-          label: '火速发银赈灾并蠲免当地本季田赋',
+          label: '火速发银赈灾',
           stampText: '救民如救火！着即发赈银活我赤子！',
-          description: '消耗太仓银两，大幅压低灾情、提升民心并遏制流寇壮大。',
+          description: '消耗太仓银两，大幅压低灾情、提升民心。',
           tone: 'rational',
           actions: [
             { type: 'RELIEF_DISASTER', region: region.id, tier: 'large' },
@@ -338,9 +402,9 @@ export function buildFallbackMemorialFromSeed(
         },
       )
     } else {
-      title = `${senderTitle}${sender.name}陈太仓度支奇绌、请议开源节流疏`
-      content = `臣${sender.name}谨陈管见：目下太仓仅存银 ${Math.round(state.fiscal.taicang)} 万两，而诸边军饷与行政用度动辄百余万，入不敷出之势日甚一日！臣敢呈三策：或加征辽剿练饷应急，或向富商勋贵募捐，或忍痛裁减宫廷冗费、整顿贪腐。伏乞圣明裁断！`
-      auditReport = `【户部实账对照】太仓确然见底，且官场贪腐漏银率高达 ${Math.round(state.fiscal.corruptionRate * 100)}%，所呈危机并无夸大。`
+      title = '陈太仓存银、请议筹饷疏'
+      content = `太仓现存银 ${state.fiscal.taicang} 万两。为备诸边军饷，请议劝捐${state.fiscal.sanxiangLevel < 3 ? '、加派' : ''}或以内帑补助。`
+      auditReport = `【户部实账】${groundTruth.summary}贪腐漏银率为 ${Math.round(state.fiscal.corruptionRate * 100)}%。`
       choices.push(
         {
           id: 'hon_fis_donate',
@@ -357,16 +421,16 @@ export function buildFallbackMemorialFromSeed(
           responseText: '你撤去御案珍馐改食青菜豆腐，百官面子上挂不住，只得咬牙凑出一笔捐银送进太仓。',
           chronicleText: '帝躬行节俭减膳，谕百官勋贵捐助，太仓稍济。',
         },
-        {
+        ...(state.fiscal.sanxiangLevel < 3 ? [{
           id: 'hon_fis_sanxiang',
-          label: '无奈之举：再升一级三饷加派以保边关不断粮！',
+          label: '无奈之举：再升一级三饷加派以筹边饷！',
           stampText: '事急从权，着加派三饷以济边急',
           description: '每季稳定增收，但民心大挫、流寇滋生加剧！',
           tone: 'harsh',
           actions: [{ type: 'ADJUST_SANXIANG', delta: 1 }],
           responseText: '加饷文书发往各省，户部暂时松了口气，而州县催科衙役的鞭声已响彻大江南北。',
-          chronicleText: '户部告匮，帝不得已再增三饷加派，海内骚然。',
-        },
+          chronicleText: '帝再增三饷加派，海内骚然。',
+        } satisfies MemorialChoice] : []),
         {
           id: 'hon_fis_neitang',
           label: '朕发内帑私蓄补贴太仓，不忍再加派于百姓！',
@@ -405,6 +469,21 @@ export function buildFallbackMemorialFromSeed(
   }
 }
 
+// These scripted investigations are conducted by palace staff. An absent
+// attendant cannot personally sign a new report, order or court record.
+function assignPalaceInvestigator(state: GameState, m: Memorial): void {
+  if (canServe(state.ministers.wang_chengen, state.turn) ||
+      !m.auditReport.includes('王承恩') || m.senderId === 'wang_chengen') return
+  const byStaff = (text: string) => text.replaceAll('王承恩', '随侍内臣')
+  m.auditReport = byStaff(m.auditReport)
+  for (const c of m.choices) {
+    c.label = byStaff(c.label)
+    c.stampText = byStaff(c.stampText)
+    c.responseText = byStaff(c.responseText)
+    c.chronicleText = byStaff(c.chronicleText)
+  }
+}
+
 function pickNextSideMemorial(
   state: GameState,
   alreadyTriggered: ReadonlySet<string>,
@@ -423,6 +502,13 @@ function pickNextSideMemorial(
     if (!def.condition(state)) continue
 
     const built = def.build(state)
+    if (!canServe(state.ministers[built.senderId], state.turn)) continue
+    const target = built.groundTruth.involvedMinisterId
+    if (built.groundTruth.distortion === 'partisan_slander' && target) {
+      // A collective petition may identify its sponsor, not an accused official.
+      if (target === built.senderId) delete built.groundTruth.involvedMinisterId
+      else if (!canServe(state.ministers[target], state.turn)) continue
+    }
     let score = def.priority ?? 55
 
     // Favor variety within the same quarter so two memorials don't feel redundant
@@ -468,7 +554,12 @@ export function assembleTurnMemorials(state: GameState): {
     if (evt.maxTurn !== undefined && state.turn > evt.maxTurn) continue
     if (evt.condition && !evt.condition(state)) continue
 
-    memorials.push(evt.build(state))
+    const report = evt.build(state)
+    const signer = state.ministers[report.senderId]
+    if (signer && report.senderName.includes(signer.name) &&
+        (isTerminal(signer.status) || signer.status === 'imprisoned')) continue
+    assignPalaceInvestigator(state, report)
+    memorials.push(report)
     newlyTriggeredEventIds.push(evt.id)
     break
   }
@@ -476,18 +567,36 @@ export function assembleTurnMemorials(state: GameState): {
   // 2. Consume pre-generated AI memorials if queued (may already include AI-written chain sequels)
   let consumedPregeneratedCount = 0
   const targetCount = memorials.length > 0 ? 2 : 3
+  const due = getDueEventChains(state, state.turn)
   for (const pre of state.pregeneratedMemorials) {
-    if (memorials.length >= targetCount) break
-    memorials.push({ ...pre, turn: state.turn })
-    if (pre.chainMeta?.chainId) {
-      coveredChainIds.add(pre.chainMeta.chainId)
+    // The store removes a prefix. Discard invalid and duplicate entries even after the desk fills.
+    const meta = pre.chainMeta
+    const chain = meta && due.find(c => c.id === meta.chainId)
+    const signer = servingMinister(state, pre.senderId)
+    const target = pre.groundTruth.involvedMinisterId
+    const invalidTarget = target === pre.senderId
+      ? pre.groundTruth.distortion === 'partisan_slander'
+      : target && !servingMinister(state, target)
+    const staleChain = meta && (
+      !chain || coveredChainIds.has(meta.chainId) ||
+      chain.currentStage !== meta.stage || chain.maxStages !== meta.maxStages ||
+      (meta.branchTag && meta.branchTag !== chain.branchTag) ||
+      chain.leadMinisterId !== pre.senderId ||
+      (target && target !== pre.senderId && target !== chain.antagonistMinisterId)
+    )
+    if (!signer || invalidTarget || staleChain || pre.resolved || memorials.some(m => m.id === pre.id)) {
+      consumedPregeneratedCount++
+      continue
     }
+    if (memorials.length >= targetCount) break
     consumedPregeneratedCount++
+    memorials.push({ ...pre, turn: state.turn, senderTitle: signer.office ? OFFICE_LABELS[signer.office] : pre.senderTitle })
+    if (meta) coveredChainIds.add(meta.chainId)
   }
 
   // 3. Emit at most 1 due active Event Chain sequel not yet covered by AI queue
   if (memorials.length < targetCount) {
-    const dueChains = getDueEventChains(state, state.turn).filter((c) => !coveredChainIds.has(c.id))
+    const dueChains = due.filter((c) => !coveredChainIds.has(c.id))
     if (dueChains.length > 0) {
       const chain = dueChains[0]
       memorials.push(buildChainMemorialOffline(state, chain))
@@ -513,6 +622,7 @@ export function assembleTurnMemorials(state: GameState): {
   while (memorials.length < targetCount) {
     const picked = pickNextSideMemorial(state, triggeredSideSet, memorials)
     if (!picked) break
+    assignPalaceInvestigator(state, picked.built)
     memorials.push(picked.built)
     newlyTriggeredSideMemorialIds.push(picked.def.id)
     triggeredSideSet.add(picked.def.id)

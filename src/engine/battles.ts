@@ -1,5 +1,6 @@
 import { appendCourtMemory, cloneGameState } from './actions'
 import { clamp, formatImperialDate } from './dateUtils'
+import { canServe } from './personnel'
 import type {
   ActiveBattle,
   BattleId,
@@ -10,6 +11,7 @@ import type {
   RegionId,
 } from './types'
 import {
+  applyCombatLosses,
   computeRegionGarrisonPower,
   getStationedArmies,
   pushBackRebelCampaign,
@@ -50,14 +52,14 @@ export const BATTLE_TEMPLATES: readonly BattleTemplate[] = [
   {
     id: 'ningjin_defense',
     title: '宁锦防线大保卫战',
-    subtitle: '凭坚城用大炮 · 关宁铁骑迎击八旗铁骑',
+    subtitle: '凭坚城用大炮 · 辽东守军迎击八旗铁骑',
     theater: 'liaodong',
     enemyType: 'qing',
     enemyName: '后金八旗主力',
     baseEnemyStrength: 68,
     briefing:
       '关外女真铁骑大举南下直扑宁远、锦州坚城！城头红夷大炮蓄势待发，然边饷吃紧，此战将决定山海关外十年安危。',
-    stakes: '胜则重挫后金锋芒（清压大降、辽东掌控回升）；败则关宁损兵折将、建奴叩关！',
+    stakes: '胜则重挫后金锋芒（清压大降、辽东掌控回升）；败则守军损兵折将、建奴叩关！',
     preferredCommanders: ['yuan_chonghuan', 'sun_chengzong', 'zu_dashou', 'wu_sangui'],
     triggerCondition: (s) => s.turn >= 5 && s.qingPressure >= 60,
   },
@@ -71,20 +73,20 @@ export const BATTLE_TEMPLATES: readonly BattleTemplate[] = [
     baseEnemyStrength: 86,
     briefing:
       '皇太极亲率满蒙汉八旗精锐合围锦州、松山！九边主力云集辽西走廊，粮道脆弱，此战堪称大明关外生死赌局。',
-    stakes: '大捷可一战扭转辽东僵局（清压暴跌 22）；大败则关宁主力元气大伤、北疆危如累卵！',
+    stakes: '大捷可一战扭转辽东僵局（清压暴跌 22）；大败则辽东主力元气大伤、北疆危如累卵！',
     preferredCommanders: ['hong_chengchou', 'wu_sangui', 'lu_xiangsheng', 'sun_chengzong', 'zu_dashou'],
     triggerCondition: (s) => s.turn >= 26 && s.qingPressure >= 68,
   },
   {
     id: 'tongguan_ambush',
     title: '潼关南原伏击会战',
-    subtitle: '秦军决胜关中门户 · 剿灭闯贼精锐',
+    subtitle: '官军决胜关中门户 · 剿灭闯贼精锐',
     theater: 'central',
     enemyType: 'rebels',
     enemyName: '李自成闯营精锐',
     baseEnemyStrength: 66,
     briefing:
-      '李自成、罗汝才合股流窜陕豫交界，秦军主力扼守潼关险隘！若能以逸待劳一战围歼，可将流寇打回陕北山沟。',
+      '李自成、罗汝才合股流窜陕豫交界，中原驻军扼守潼关险隘！若能以逸待劳一战围歼，可将流寇打回陕北山沟。',
     stakes: '胜则流寇元气大伤、防线后退；败则中原州县糜烂、贼锋直扑洛阳！',
     preferredCommanders: ['sun_chuanting', 'lu_xiangsheng', 'hong_chengchou', 'yang_sichang'],
     triggerCondition: (s) => s.turn >= 12 && s.rebelStrength >= 52,
@@ -102,7 +104,8 @@ export const BATTLE_TEMPLATES: readonly BattleTemplate[] = [
     stakes: '胜则保住洛阳并收复防线、威望大振；败则福藩遭劫、流寇势头暴涨！',
     preferredCommanders: ['sun_chuanting', 'lu_xiangsheng', 'yang_sichang', 'hong_chengchou'],
     triggerCondition: (s) =>
-      s.rebelCampaign.currentNode === 'luoyang' || (s.turn >= 28 && s.rebelStrength >= 66),
+      !s.rebelCampaign.nodesFallen.includes('luoyang') &&
+      (s.rebelCampaign.currentNode === 'luoyang' || (s.turn >= 28 && s.rebelStrength >= 66)),
   },
   {
     id: 'beijing_siege',
@@ -113,7 +116,7 @@ export const BATTLE_TEMPLATES: readonly BattleTemplate[] = [
     enemyName: '大顺百万攻城大军',
     baseEnemyStrength: 90,
     briefing:
-      '烽火已照亮广宁门与德胜门城楼！大顺军列阵京城之下，京营、勤王边军与城头红夷炮已无退路，唯有一战定乾坤！',
+      '烽火已照亮广宁门与德胜门城楼！大顺军列阵京城之下，京畿守军与城头红夷炮已无退路，唯有一战定乾坤！',
     stakes: '胜则击退大顺合围、京师转危为安；败则城防崩裂、社稷危在旦夕！',
     preferredCommanders: ['wu_sangui', 'sun_chuanting', 'li_guozhen', 'lu_xiangsheng', 'yuan_chonghuan'],
     triggerCondition: (s) =>
@@ -156,8 +159,6 @@ interface BattleCombatCalculation {
   commander: Minister | undefined
   commanderName: string
   directGarrison: number
-  fallbackReserve: number
-  baseForce: number
   cmdBonus: number
   firearmsBonus: number
   koreaBonus: number
@@ -183,19 +184,14 @@ function computeBattleCombatPower(
     eunuchSupervised: boolean
   },
 ): BattleCombatCalculation {
-  const commander: Minister | undefined = options.commanderId
+  const candidate = options.commanderId && battle.candidateCommanderIds.includes(options.commanderId)
     ? state.ministers[options.commanderId]
     : undefined
+  const commander = canServe(candidate, state.turn) ? candidate : undefined
   const commanderName = commander ? commander.name : '御前临时督阵诸将'
 
-  // 1. Compute Ming combat power in theater (plus adjacent reserve bonus if capital defense)
+  // 1. Compute Ming combat power in theater
   const directGarrison = computeRegionGarrisonPower(state, battle.theater)
-  const fallbackReserve =
-    battle.theater === 'jingji'
-      ? Math.round(computeRegionGarrisonPower(state, 'liaodong') * 0.22)
-      : Math.round(computeRegionGarrisonPower(state, 'jingji') * 0.18)
-  const baseForce = Math.max(24, directGarrison + fallbackReserve)
-
   const cmdAbility = commander ? commander.ability : 55
   const cmdLoyalty = commander ? commander.loyalty : 60
   const cmdBonus = Math.round((cmdAbility - 50) * 0.45 + (cmdLoyalty - 50) * 0.15)
@@ -245,9 +241,9 @@ function computeBattleCombatPower(
   }
   const historicalModLabel = histTags.length > 0 ? histTags.join(' · ') : null
 
-  const mingPower = clamp(
+  const mingPower = directGarrison === 0 ? 0 : clamp(
     Math.round(
-      baseForce +
+      directGarrison +
         cmdBonus +
         firearmsBonus +
         koreaBonus +
@@ -278,8 +274,6 @@ function computeBattleCombatPower(
     commander,
     commanderName,
     directGarrison,
-    fallbackReserve,
-    baseForce,
     cmdBonus,
     firearmsBonus,
     koreaBonus,
@@ -307,30 +301,14 @@ export function previewDecisiveBattle(
 ): BattlePowerPreview {
   const calc = computeBattleCombatPower(state, battle, options)
 
+  const stationedInTheater = getStationedArmies(state, battle.theater).filter((army) => army.strength > 0)
   const items: BattlePowerBreakdownItem[] = [
     {
-      label: '本区驻军战力',
+      label: `本区驻军战力（${stationedInTheater.map((army) => army.shortName).join('、') || '无'}）`,
       value: calc.directGarrison,
       tone: calc.directGarrison > 0 ? 'positive' : 'negative',
     },
   ]
-
-  if (calc.fallbackReserve > 0) {
-    items.push({
-      label: '邻区援军增援',
-      value: calc.fallbackReserve,
-      tone: 'positive',
-    })
-  }
-
-  const baseFloorBonus = calc.baseForce - (calc.directGarrison + calc.fallbackReserve)
-  if (baseFloorBonus > 0) {
-    items.push({
-      label: '城防乡勇保底',
-      value: baseFloorBonus,
-      tone: 'neutral',
-    })
-  }
 
   items.push({
     label: `主将统御（${calc.commanderName}）`,
@@ -391,11 +369,10 @@ export function previewDecisiveBattle(
 
   const warnings: string[] = []
   const canalHealth = state.grainCanalHealth ?? 70
-  const stationedInTheater = getStationedArmies(state, battle.theater)
 
   if (calc.directGarrison === 0) {
     warnings.push(
-      `${REGION_LABELS[battle.theater]}当前无主力兵团驻防（或正在调防途中），仅靠乡勇与邻区援军勉力应战！`,
+      `${REGION_LABELS[battle.theater]}当前无主力兵团驻防（或正在调防途中），暂不能发起决战。`,
     )
   } else if (calc.directGarrison < 25) {
     warnings.push(
@@ -445,11 +422,7 @@ function collectCandidateCommanders(state: GameState, tpl: BattleTemplate): stri
   const pushIfAlive = (id: string | null | undefined) => {
     if (!id || candidates.includes(id)) return
     const m = state.ministers[id]
-    if (
-      m &&
-      m.availableFromTurn <= state.turn &&
-      (m.status === 'active' || m.status === 'idle')
-    ) {
+    if (canServe(m, state.turn)) {
       candidates.push(id)
     }
   }
@@ -471,9 +444,7 @@ function collectCandidateCommanders(state: GameState, tpl: BattleTemplate): stri
     const others = Object.values(state.ministers)
       .filter(
         (m) =>
-          m.availableFromTurn <= state.turn &&
-          (m.status === 'active' || m.status === 'idle') &&
-          !candidates.includes(m.id),
+          canServe(m, state.turn) && !candidates.includes(m.id),
       )
       .sort((a, b) => b.ability - a.ability)
     for (const m of others.slice(0, 3)) {
@@ -513,20 +484,23 @@ export function buildActiveBattle(state: GameState, battleId: BattleId): ActiveB
   }
 }
 
-/**
- * Checks whether an unresolved iconic decisive battle should trigger at quarter transition.
- */
-export function checkEligibleDecisiveBattle(state: GameState): ActiveBattle | null {
-  if (state.ending || state.activeBattle) return null
+// Keep empty theaters visible in the military window so the player can reinforce them.
+export function getEligibleBattleTemplates(state: GameState, preferredRegion?: RegionId): BattleTemplate[] {
+  if (state.ending || state.activeBattle) return []
   const resolved = new Set(state.resolvedBattleIds ?? [])
-
-  for (const tpl of BATTLE_TEMPLATES) {
-    if (resolved.has(tpl.id)) continue
-    if (tpl.triggerCondition(state)) {
-      return buildActiveBattle(state, tpl.id)
-    }
+  const eligible = BATTLE_TEMPLATES.filter((tpl) => !resolved.has(tpl.id) && tpl.triggerCondition(state))
+  const defendCapital = state.rebelCampaign.currentNode === 'beijing_gate' &&
+    computeRegionGarrisonPower(state, 'jingji') > 0
+  const priority = (tpl: BattleTemplate) => {
+    if (tpl.id === 'beijing_siege' && defendCapital) return 2
+    return tpl.theater === preferredRegion ? 1 : 0
   }
-  return null
+  return eligible.sort((a, b) => priority(b) - priority(a))
+}
+
+export function checkEligibleDecisiveBattle(state: GameState): ActiveBattle | null {
+  const battle = getEligibleBattleTemplates(state).find((tpl) => computeRegionGarrisonPower(state, tpl.theater) > 0)
+  return battle ? buildActiveBattle(state, battle.id) : null
 }
 
 /**
@@ -543,6 +517,9 @@ export function resolveDecisiveBattle(
     eunuchSupervised: boolean
   },
 ): { state: GameState; outcome: BattleOutcome } {
+  if (!computeRegionGarrisonPower(baseState, battle.theater)) {
+    throw new Error(`${REGION_LABELS[battle.theater]}无可用驻军，无法决战`)
+  }
   const state = cloneGameState(baseState)
   const {
     commander,
@@ -580,11 +557,11 @@ export function resolveDecisiveBattle(
     if (commander) {
       commander.loyalty = clamp(commander.loyalty + 5, 0, 100)
     }
-    effectSummaries.push(`专任主帅：${commanderName}忠诚 +5，猜忌 +3`)
+    effectSummaries.push(commander ? `专任主帅：${commanderName}忠诚 +5，猜忌 +3` : '诸将临时督阵，猜忌 +3')
   }
 
   // Apply theater consequences by outcome tier
-  const theaterArmies = Object.values(state.armies).filter((a) => a.region === battle.theater)
+  const theaterArmies = getStationedArmies(state, battle.theater).filter((army) => army.strength > 0)
   const lossScale = options.tactic === 'fortify' ? 0.6 : options.tactic === 'blitz' ? 1.35 : 1.0
 
   if (victoryTier === 'decisive_victory') {
@@ -617,10 +594,7 @@ export function resolveDecisiveBattle(
           : '大捷！流寇声势 -20、贼锋大幅受挫、威望 +10（贼首遁山待变）',
       )
     }
-    for (const a of theaterArmies) {
-      a.morale = clamp(a.morale + 10, 0, 100)
-      a.strength = clamp(a.strength - Math.round(3 * lossScale), 10, 100)
-    }
+    effectSummaries.push(applyCombatLosses(theaterArmies, Math.round(3 * lossScale), 10))
     appendCourtMemory(state, {
       kind: 'heroic_save',
       involvedIds: [commander?.id ?? 'pragmatists', 'pragmatists'],
@@ -639,10 +613,7 @@ export function resolveDecisiveBattle(
       const pushed = pushBackRebelCampaign(state, 24)
       effectSummaries.push(pushed ?? '小胜！流寇声势 -12、战区掌控 +5、威望 +5')
     }
-    for (const a of theaterArmies) {
-      a.morale = clamp(a.morale + 4, 0, 100)
-      a.strength = clamp(a.strength - Math.round(6 * lossScale), 10, 100)
-    }
+    effectSummaries.push(applyCombatLosses(theaterArmies, Math.round(6 * lossScale), 4))
   } else if (victoryTier === 'stalemate') {
     phases.push(`【鏖战相持】两军互有攻守，明军守住要冲未失寸土，然军械粮草损耗甚巨。`)
     state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - 10))
@@ -653,9 +624,7 @@ export function resolveDecisiveBattle(
       state.rebelStrength = clamp(state.rebelStrength - 4, 0, 100)
       effectSummaries.push('相持：稳住阵脚（寇势 -4），耗太仓军费 10 万两')
     }
-    for (const a of theaterArmies) {
-      a.strength = clamp(a.strength - Math.round(7 * lossScale), 10, 100)
-    }
+    effectSummaries.push(applyCombatLosses(theaterArmies, Math.round(7 * lossScale), 0))
   } else {
     phases.push(
       `【战局失利】明军阵脚动摇、后援不继，遭${battle.enemyName}趁势反扑，防线告急！`,
@@ -670,10 +639,7 @@ export function resolveDecisiveBattle(
       state.rebelStrength = clamp(state.rebelStrength + 10, 0, 100)
       effectSummaries.push('败绩！流寇声势 +10、战区掌控 -10、威望 -8')
     }
-    for (const a of theaterArmies) {
-      a.morale = clamp(a.morale - 10, 0, 100)
-      a.strength = clamp(a.strength - Math.round(12 * lossScale), 8, 100)
-    }
+    effectSummaries.push(applyCombatLosses(theaterArmies, Math.round(12 * lossScale), -10))
     appendCourtMemory(state, {
       kind: 'broken_promise',
       involvedIds: [commander?.id ?? 'pragmatists', 'donglin'],

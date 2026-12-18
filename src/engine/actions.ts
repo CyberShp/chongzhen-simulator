@@ -1,3 +1,5 @@
+import { applyMinisterFate, isTerminal } from './personnel'
+import { activeProtest, commissionMembers, dismissInvalidSessions, petitionForAlly } from './courtPolitics'
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
 import { advanceReform, applyLegacyPolicyToggleToReform, resolveReformCrisis } from './reforms'
 import type {
@@ -10,7 +12,11 @@ import type {
   WhitelistedAction,
 } from './types'
 import {
+  applyCombatLosses,
   computeRegionGarrisonPower,
+  getMilitaryBlockReason,
+  getStationedArmies,
+  operationRegion,
   pushBackRebelCampaign,
   redeployArmy,
 } from './warfare'
@@ -20,6 +26,17 @@ const SILVER_TIERS: Record<ActionTier, number> = {
   small: 28,
   medium: 55,
   large: 95,
+}
+
+export const SOUTHERN_PREP_COST = 20
+
+export function getMilitaryCosts(tier: ActionTier) {
+  return {
+    relief: Math.round(SILVER_TIERS[tier] * 0.7),
+    fund: Math.round(SILVER_TIERS[tier] * 0.8),
+    fortify: { tiny: 10, small: 18, medium: 30, large: 48 }[tier],
+    drill: { tiny: 10, small: 18, medium: 28, large: 42 }[tier],
+  }
 }
 
 const STAT_TIERS: Record<ActionTier, number> = {
@@ -81,11 +98,13 @@ export function getActiveRivalConflicts(
     }
   }
 
+  const commission = commissionMembers(state)
   const pairs: Array<{ a: Minister; b: Minister }> = []
   for (let i = 0; i < officeMinisters.length; i += 1) {
     const a = officeMinisters[i]
     for (let j = i + 1; j < officeMinisters.length; j += 1) {
       const b = officeMinisters[j]
+      if (commission?.includes(a) && commission.includes(b)) continue
       if (a.rivals?.includes(b.id) || b.rivals?.includes(a.id)) {
         pairs.push({ a, b })
       }
@@ -112,12 +131,13 @@ export function getActiveAllySynergies(
     }
   }
 
+  const commission = commissionMembers(state)
   const pairs: Array<{ a: Minister; b: Minister }> = []
   for (let i = 0; i < officeMinisters.length; i += 1) {
     const a = officeMinisters[i]
     for (let j = i + 1; j < officeMinisters.length; j += 1) {
       const b = officeMinisters[j]
-      if (a.allies?.includes(b.id) || b.allies?.includes(a.id)) {
+      if ((commission?.includes(a) && commission.includes(b)) || a.allies?.includes(b.id) || b.allies?.includes(a.id)) {
         pairs.push({ a, b })
       }
     }
@@ -188,6 +208,7 @@ export function computeExecutionEfficiency(state: GameState): number {
   const allyPairs = getActiveAllySynergies(state)
   eff += Math.min(0.09, allyPairs.length * 0.03)
 
+  if (activeProtest(state)) eff -= 0.06
   return Number(clamp(eff, 0.45, 1.05).toFixed(2))
 }
 
@@ -204,10 +225,44 @@ function recordSaboteurTick(state: GameState): void {
   }
 }
 
+// Check in dispatch order. Only simulate a prefix when the next order can depend
+// on it. This reuses actual receipts (leakage, confiscation, transfers and partial pay).
+export function orderBlockReason(state: GameState, actions: readonly WhitelistedAction[]): string {
+  let live = state
+  let dirty = false
+  for (const [i, a] of actions.entries()) {
+    if (a.type === 'EMPEROR_TRAIT' || a.type === 'ADJUST_GLOBAL' || a.type === 'FACTION_SHIFT' ||
+        a.type === 'RECORD_GRUDGE' || a.type === 'ADJUST_EXTERNAL_POWER' || a.type === 'ADJUST_ZHANG_THREAT') continue
+    if (dirty) live = executeActions(state, actions.slice(0, i)).state
+    dirty = true
+    const blocked = getMilitaryBlockReason(live, a)
+    if (blocked) return blocked
+    if (a.type === 'DISCIPLINE_MINISTER' || a.type === 'APPOINT_MINISTER') {
+      const id = a.ministerId || (a.office && live.offices[a.office])
+      const m = id && live.ministers[id]
+      if (!m) return '所指官职空缺，无法办理。'
+      if (isTerminal(m.status)) return m.name + ({ dead: '已故', executed: '已处决', defected: '已叛逃' })[m.status] + '，无法办理。'
+    }
+    if (a.type === 'LAUNCH_SECRET_AUDIT' && a.costNeitang !== false && live.fiscal.neitang < 8) return '内帑不足 8 万两，未遣东厂。'
+    if ((a.type === 'TRANSFER_NEITANG_TO_TAICANG' ||
+          (a.type === 'ALLOCATE_SILVER' && a.direction === 'spend' && a.treasury === 'neitang')) &&
+        live.fiscal.neitang < 1) return '内帑无银，请先筹款或改拟。'
+    if (live.fiscal.taicang < 1 &&
+        (a.type === 'FUND_ARMY' || a.type === 'RELIEF_DISASTER' ||
+          a.type === 'FORTIFY_REGION' || a.type === 'DRILL_ARMY' ||
+          (a.type === 'ADVANCE_REFORM' && a.stance !== 'suspend' && live.reforms[a.reform].status !== 'enacted') ||
+          (a.type === 'POLICY_TOGGLE' && a.policy === 'southern_prep' && a.value) ||
+          (a.type === 'ALLOCATE_SILVER' && a.direction === 'spend' && a.treasury === 'taicang'))) {
+      return '太仓无银，未发中旨。请先筹款，或改拟从内帑拨银。'
+    }
+  }
+  return ''
+}
+
 export function executeActions(
   baseState: GameState,
   actions: WhitelistedAction[],
-  options?: { maxActions?: number },
+  options?: { maxActions?: number; provenByAudit?: boolean },
 ): ExecutionReport {
   const state = cloneGameState(baseState)
   const effectSummaries: string[] = []
@@ -230,7 +285,26 @@ export function executeActions(
     }
   }
 
+  // Read the live balance for every order, including later orders in the same memorial.
+  const payTaicang = (cost: number, purpose: string): number => {
+    const paid = Math.min(cost, Math.max(0, Math.round(state.fiscal.taicang)))
+    if (paid === 0) {
+      warnings.push(`太仓无银，${purpose}未能执行（需 ${cost} 万两）`)
+      return 0
+    }
+    state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+    if (paid < cost) {
+      warnings.push(`太仓不足，${purpose}应拨 ${cost} 万两，实拨 ${paid} 万两`)
+    }
+    return paid
+  }
+
   for (const action of safeActions) {
+    const blocked = getMilitaryBlockReason(state, action)
+    if (blocked) {
+      warnings.push(blocked)
+      continue
+    }
     switch (action.type) {
       case 'ALLOCATE_SILVER': {
         const amount = SILVER_TIERS[action.tier]
@@ -351,11 +425,13 @@ export function executeActions(
           }
         } else if (action.policy === 'southern_prep') {
           if (action.value) {
-            const prepCost = 20
-            const paid = Math.min(prepCost, Math.round(state.fiscal.taicang))
-            state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
-            const prepGain = paid >= prepCost ? 12 : paid >= 10 ? 7 : 4
-            state.southernPrep = clamp(state.southernPrep + prepGain, 0, 100)
+            const paid = payTaicang(SOUTHERN_PREP_COST, '南京留都整备')
+            if (!paid) break
+            const prepGain = Math.min(
+              100 - state.southernPrep,
+              paid >= SOUTHERN_PREP_COST ? 12 : paid >= 10 ? 7 : 4,
+            )
+            state.southernPrep += prepGain
             state.regions.nanjing.control = clamp(state.regions.nanjing.control + 5, 0, 100)
             state.regions.jingji.control = clamp(state.regions.jingji.control - 3, 0, 100)
             state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 8, 0, 100)
@@ -363,9 +439,6 @@ export function executeActions(
             effectSummaries.push(
               `拨银 ${paid} 万两暗筹南京留都行宫与漕船（南迁筹备 +${prepGain}%，京师流言顿起）`,
             )
-            if (paid < prepCost) {
-              warnings.push('太仓不足 20 万两，南京留都整备进度减缓')
-            }
           } else {
             state.southernPrep = clamp(state.southernPrep - 10, 0, 100)
             effectSummaries.push('严斥南迁之议，明示君王死社稷')
@@ -397,11 +470,11 @@ export function executeActions(
 
       case 'RELIEF_DISASTER': {
         const region = state.regions[action.region]
-        const cost = Math.round(SILVER_TIERS[action.tier] * 0.7)
+        const cost = getMilitaryCosts(action.tier).relief
+        const paid = payTaicang(cost, `${region.shortName}赈灾`)
+        if (!paid) break
         const reliefPower = STAT_TIERS[action.tier] + 4
-        const paid = Math.min(cost, Math.round(state.fiscal.taicang))
-        const ratio = cost > 0 ? paid / cost : 1
-        state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+        const ratio = paid / cost
         const effFactor = hasSabotage ? initialEfficiency : 1
         const effPower = Math.max(
           3,
@@ -415,6 +488,7 @@ export function executeActions(
         if (hasSabotage) {
           warnSabotageOnce(`${region.shortName}赈灾钱粮遭地方胥吏层层敷衍，实效大打折扣！`)
         }
+        const disasterBefore = region.disaster
         region.disaster = clamp(region.disaster - effPower, 0, 100)
         region.control = clamp(region.control + Math.round(effPower * 0.45), 0, 100)
         state.peopleMorale = clamp(state.peopleMorale + Math.round(effPower * 0.5), 0, 100)
@@ -422,20 +496,17 @@ export function executeActions(
           state.rebelStrength = clamp(state.rebelStrength - Math.round(effPower * 0.4), 0, 100)
         }
         effectSummaries.push(
-          `${region.shortName}放粮赈灾（拨银 ${paid} 万两），灾情缓解 ${effPower} 点`,
+          `${region.shortName}放粮赈灾（拨银 ${paid} 万两），灾情缓解 ${disasterBefore - region.disaster} 点`,
         )
-        if (paid < cost) {
-          warnings.push(`太仓银两不足，${region.shortName}赈灾银未能足额拨付`)
-        }
         break
       }
 
       case 'FUND_ARMY': {
         const army = state.armies[action.army]
-        const cost = Math.round(SILVER_TIERS[action.tier] * 0.8)
-        const paid = Math.min(cost, Math.round(state.fiscal.taicang))
-        state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
-        const ratio = cost > 0 ? paid / cost : 1
+        const cost = getMilitaryCosts(action.tier).fund
+        const paid = payTaicang(cost, `${army.shortName}补饷`)
+        if (!paid) break
+        const ratio = paid / cost
         const effFactor = hasSabotage ? Math.max(0.65, initialEfficiency) : 1
         if (hasSabotage) {
           warnSabotageOnce(`户兵二部互相推诿，拨往${army.shortName}之军饷未能如数及时抵营！`)
@@ -444,6 +515,7 @@ export function executeActions(
           1,
           Math.round(ARMY_ARREARS_RELIEF[action.tier] * Math.max(0.3, ratio) * effFactor),
         )
+        const arrearsBefore = army.arrearsMonths
         army.arrearsMonths = clamp(army.arrearsMonths - arrearsCut, 0, 18)
         army.morale = clamp(
           army.morale + Math.round(STAT_TIERS[action.tier] * Math.max(0.4, ratio) * effFactor),
@@ -460,17 +532,19 @@ export function executeActions(
           0,
           100,
         )
-        effectSummaries.push(`拨付${army.shortName}军饷 ${paid} 万两，欠饷减 ${arrearsCut} 月，军心振奋`)
-        if (paid < cost) {
-          warnings.push(`太仓拮据，${army.shortName}仅获部分补饷`)
-        }
+        effectSummaries.push(
+          `${army.shortName}获饷 ${paid} 万两，欠饷减 ${arrearsBefore - army.arrearsMonths} 月，尚欠 ${army.arrearsMonths} 月`,
+        )
         break
       }
 
       case 'MILITARY_OPERATION': {
         const power = STAT_TIERS[action.tier]
+        const region = operationRegion(action)
+        const armies = getStationedArmies(state, region).filter((army) => army.strength > 0)
+        const strength = armies.reduce((sum, army) => sum + army.strength, 0)
+        const arrears = armies.reduce((sum, army) => sum + army.strength * army.arrearsMonths, 0) / Math.max(1, strength)
         if (action.target === 'qing') {
-          const army = state.armies.guanning
           const liaodongGarrison = computeRegionGarrisonPower(state, 'liaodong')
           const commanderId = state.offices.liaodong_commander
           const cmdAbility =
@@ -478,21 +552,20 @@ export function executeActions(
           const techBonus = Math.round(state.westernTech * 0.12)
           const effective = Math.round((liaodongGarrison * 0.55 + cmdAbility * 0.45 + techBonus) / 10)
           if (action.stance === 'attack') {
-            if (liaodongGarrison >= 25 && effective >= 7 && army.arrearsMonths <= 4) {
+            if (liaodongGarrison >= 25 && effective >= 7 && arrears <= 4) {
               state.qingPressure = clamp(state.qingPressure - (power + 4), 0, 100)
               state.regions.liaodong.control = clamp(state.regions.liaodong.control + power, 0, 100)
-              army.strength = clamp(army.strength - 6, 10, 100)
+              effectSummaries.push(applyCombatLosses(armies, 6, 0))
               state.emperor.prestige = clamp(state.emperor.prestige + 6, 0, 100)
-              effectSummaries.push(`关宁军出塞决战奏捷，后金威势挫损 ${power + 4} 点`)
+              effectSummaries.push(`辽东驻军出塞决战奏捷，后金威势挫损 ${power + 4} 点`)
             } else {
               state.qingPressure = clamp(state.qingPressure + 8, 0, 100)
-              army.strength = clamp(army.strength - 14, 10, 100)
-              army.morale = clamp(army.morale - 12, 0, 100)
+              effectSummaries.push(applyCombatLosses(armies, 14, -12))
               state.emperor.suspicion = clamp(state.emperor.suspicion + 7, 0, 100)
               effectSummaries.push(
                 liaodongGarrison < 25
                   ? '辽东主力不在关外，仓促出击反遭建奴大败！'
-                  : '辽东轻进失利，关宁折损惨重，建奴气焰更炽',
+                  : '辽东轻进失利，驻军折损惨重，建奴气焰更炽',
               )
             }
           } else if (action.stance === 'defend') {
@@ -502,8 +575,8 @@ export function executeActions(
               100,
             )
             state.qingPressure = clamp(state.qingPressure - Math.round(power * 0.55), 0, 100)
-            army.morale = clamp(army.morale + 4, 0, 100)
-            effectSummaries.push('敕令关宁凭坚城大炮稳守，辽东防线趋稳')
+            for (const army of armies) army.morale = clamp(army.morale + 4, 0, 100)
+            effectSummaries.push('敕令辽东驻军凭坚城大炮稳守，辽东防线趋稳')
           } else {
             state.peaceProgress = clamp(state.peaceProgress + power, 0, 100)
             state.qingPressure = clamp(state.qingPressure - Math.round(power * 0.6), 0, 100)
@@ -512,13 +585,12 @@ export function executeActions(
           }
         } else {
           // Rebels in central China (considers actual stationed garrison including redeployed Guanning!)
-          const army = state.armies.qinjun
           const centralGarrison = computeRegionGarrisonPower(state, 'central')
           const commanderId = state.offices.rebel_commander
           const cmdAbility =
             commanderId && state.ministers[commanderId] ? state.ministers[commanderId].ability : 45
           if (action.stance === 'attack') {
-            const winScore = centralGarrison * 0.52 + cmdAbility * 0.5 - army.arrearsMonths * 3
+            const winScore = centralGarrison * 0.52 + cmdAbility * 0.5 - arrears * 3
             if (winScore >= 50) {
               state.rebelStrength = clamp(state.rebelStrength - (power + 5), 0, 100)
               state.regions.central.rebelPresence = clamp(
@@ -531,27 +603,26 @@ export function executeActions(
                 0,
                 100,
               )
-              army.strength = clamp(army.strength - 5, 10, 100)
+              effectSummaries.push(applyCombatLosses(armies, 5, 0))
               const liberatedMsg = pushBackRebelCampaign(state, Math.round(power * 1.5))
               effectSummaries.push(
                 liberatedMsg ?? `官军合围剿贼大捷，中原流寇声势骤减 ${power + 5} 点`,
               )
             } else {
               state.rebelStrength = clamp(state.rebelStrength + 7, 0, 100)
-              army.strength = clamp(army.strength - 11, 10, 100)
-              army.morale = clamp(army.morale - 10, 0, 100)
+              effectSummaries.push(applyCombatLosses(armies, 11, -10))
               state.emperor.suspicion = clamp(state.emperor.suspicion + 6, 0, 100)
               effectSummaries.push('中原催战冒进反遭流寇伏击，官军受挫')
             }
           } else if (action.stance === 'defend') {
-            state.regions.central.control = clamp(
-              state.regions.central.control + Math.round(power * 0.6),
+            state.regions[region].control = clamp(
+              state.regions[region].control + Math.round(power * 0.6),
               0,
               100,
             )
             state.rebelStrength = clamp(state.rebelStrength - Math.round(power * 0.45), 0, 100)
             pushBackRebelCampaign(state, Math.round(power * 0.8))
-            effectSummaries.push('中原坚壁清野、稳步进剿，流寇难越雷池')
+            effectSummaries.push(region === 'jingji' ? '京畿驻军分守九门，京师城防加固' : '中原坚壁清野、稳步进剿，流寇难越雷池')
           } else {
             // Pacify / 招抚
             if (state.regions.central.disaster < 55) {
@@ -571,8 +642,9 @@ export function executeActions(
 
       case 'FACTION_SHIFT': {
         const faction = state.factions[action.faction]
-        const delta = STAT_TIERS[action.tier] * action.sign
-        faction[action.stat] = clamp(faction[action.stat] + delta, 0, 100)
+        const before = faction[action.stat]
+        faction[action.stat] = clamp(before + STAT_TIERS[action.tier] * action.sign, 0, 100)
+        const delta = faction[action.stat] - before
         const statName = action.stat === 'influence' ? '势力' : '满意度'
         effectSummaries.push(`${faction.shortName}${statName} ${delta > 0 ? '+' : ''}${delta}`)
         break
@@ -588,6 +660,11 @@ export function executeActions(
           warnings.push('所指臣工不在任上，无从处分')
           break
         }
+        if (isTerminal(minister.status)) {
+          const reason = { dead: '已故', executed: '已处决', defected: '已叛逃' }[minister.status]
+          warnings.push(`${minister.name}${reason}，无法再行赏罚`)
+          break
+        }
         const faction = state.factions[minister.faction]
         const wasImprisoned = minister.status === 'imprisoned'
         const priorOfficeLabel = minister.office
@@ -597,6 +674,17 @@ export function executeActions(
             : faction.shortName
         const evidenceKey = `saboteur_exposed_${minister.id}`
         const hasEvidence = Boolean(state.flags[evidenceKey])
+
+        if (!hasEvidence && !options?.provenByAudit &&
+            ['dismiss', 'imprison', 'confiscate', 'execute'].includes(action.measure)) {
+          const petition = petitionForAlly(state, minister)
+          if (petition) {
+            effectSummaries.push(petition)
+            appendCourtMemory(state, {
+              kind: 'factional_purge', involvedIds: [minister.id, state.protest!.ministerId], summary: petition,
+            })
+          }
+        }
 
         if (action.measure === 'praise') {
           minister.loyalty = clamp(minister.loyalty + 14, 0, 100)
@@ -765,23 +853,22 @@ export function executeActions(
 
       case 'APPOINT_MINISTER': {
         const minister = state.ministers[action.ministerId]
-        if (
-          !minister ||
-          minister.status === 'executed' ||
-          minister.status === 'dead' ||
-          minister.status === 'defected'
-        ) {
+        if (!minister || isTerminal(minister.status)) {
           warnings.push('所拟人选已不可起复')
+          break
+        }
+        if (minister.status === 'active' && state.offices[action.office] === minister.id) {
+          warnings.push(minister.name + '已在此任，无须重授。')
           break
         }
         const wasRescued = minister.status === 'imprisoned' || minister.status === 'dismissed'
         const prevId = state.offices[action.office]
-        if (prevId && prevId !== minister.id && state.ministers[prevId]) {
+        if (prevId && prevId !== minister.id && state.ministers[prevId]?.status === 'active') {
           state.ministers[prevId].office = null
           state.ministers[prevId].status = 'idle'
           state.chillingEffect = clamp(state.chillingEffect + 5, 0, 100)
         }
-        if (minister.office && minister.office !== action.office) {
+        if (minister.office && minister.office !== action.office && state.offices[minister.office] === minister.id) {
           state.offices[minister.office] = null
         }
         minister.office = action.office
@@ -828,9 +915,11 @@ export function executeActions(
 
       case 'LAUNCH_SECRET_AUDIT': {
         const cost = action.costNeitang === false ? 0 : 8
-        if (cost > 0 && state.fiscal.neitang >= cost) {
-          state.fiscal.neitang = Math.round(state.fiscal.neitang - cost)
+        if (cost > state.fiscal.neitang) {
+          warnings.push('内帑不足 8 万两，未遣东厂。')
+          break
         }
+        state.fiscal.neitang = Math.round(state.fiscal.neitang - cost)
         state.emperor.suspicion = clamp(state.emperor.suspicion + 5, 0, 100)
         state.factions.donglin.satisfaction = clamp(state.factions.donglin.satisfaction - 6, 0, 100)
         const weiStillActive = state.ministers.wei_zhongxian?.status === 'active'
@@ -852,7 +941,7 @@ export function executeActions(
       }
 
       case 'ADJUST_GLOBAL': {
-        const delta = STAT_TIERS[action.tier] * action.sign
+        const before = state[action.stat]
         const labels: Record<typeof action.stat, string> = {
           peopleMorale: '天下民心',
           chillingEffect: '朝野寒心',
@@ -863,14 +952,15 @@ export function executeActions(
           peaceProgress: '秘密议和进度',
           grainCanalHealth: '江南漕运命脉',
         }
-        state[action.stat] = clamp(state[action.stat] + delta, 0, 100)
+        state[action.stat] = clamp(before + STAT_TIERS[action.tier] * action.sign, 0, 100)
+        const delta = state[action.stat] - before
         effectSummaries.push(`${labels[action.stat]} ${delta > 0 ? '+' : ''}${delta}`)
         break
       }
 
       case 'EMPEROR_TRAIT': {
         // Strict anti-cheat clamp [-10, +10]
-        const clampedDelta = clamp(Math.round(action.delta), -10, 10)
+        const before = state.emperor[action.trait]
         const labels: Record<typeof action.trait, string> = {
           diligence: '勤政',
           suspicion: '猜忌',
@@ -878,7 +968,8 @@ export function executeActions(
           prestige: '威望',
           health: '龙体',
         }
-        state.emperor[action.trait] = clamp(state.emperor[action.trait] + clampedDelta, 0, 100)
+        state.emperor[action.trait] = clamp(before + clamp(Math.round(action.delta), -10, 10), 0, 100)
+        const clampedDelta = state.emperor[action.trait] - before
         if (clampedDelta !== 0) {
           effectSummaries.push(`${labels[action.trait]} ${clampedDelta > 0 ? '+' : ''}${clampedDelta}`)
         }
@@ -897,6 +988,10 @@ export function executeActions(
 
       case 'SET_FLAG': {
         state.flags[action.flag] = action.value
+        if (action.value) {
+          const note = applyMinisterFate(state, action.flag)
+          if (note) effectSummaries.push(note)
+        }
         break
       }
 
@@ -946,41 +1041,46 @@ export function executeActions(
 
       case 'FORTIFY_REGION': {
         const region = state.regions[action.region]
-        const costMap: Record<ActionTier, number> = { tiny: 10, small: 18, medium: 30, large: 48 }
         const gainMap: Record<ActionTier, number> = { tiny: 6, small: 10, medium: 15, large: 20 }
-        const cost = costMap[action.tier]
-        const paid = Math.min(cost, Math.round(state.fiscal.taicang))
-        const ratio = cost > 0 ? Math.max(0.35, paid / cost) : 1
-        state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+        const cost = getMilitaryCosts(action.tier).fortify
+        const paid = payTaicang(cost, `${region.shortName}城防工程`)
+        if (!paid) break
+        const ratio = Math.max(0.35, paid / cost)
         const effFactor = hasSabotage ? Math.max(0.65, initialEfficiency) : 1
-        const ctrlGain = Math.max(3, Math.round(gainMap[action.tier] * ratio * effFactor))
-        region.control = clamp(region.control + ctrlGain, 0, 100)
+        const ctrlGain = Math.min(
+          100 - region.control,
+          Math.max(3, Math.round(gainMap[action.tier] * ratio * effFactor)),
+        )
+        region.control += ctrlGain
 
         let extraNote = ''
         if (action.region === 'jingji') {
-          state.armies.jingying.morale = clamp(state.armies.jingying.morale + 6, 0, 100)
-          if (state.rebelCampaign?.currentNode === 'beijing_gate') {
+          const defenders = getStationedArmies(state, 'jingji').filter((army) => army.strength > 0)
+          for (const army of defenders) army.morale = clamp(army.morale + 6, 0, 100)
+          if (defenders.length && state.rebelCampaign?.currentNode === 'beijing_gate') {
             pushBackRebelCampaign(state, 14)
           }
-          extraNote = '，京营守备士气 +6、九门城防加固'
+          extraNote = defenders.length ? '，京畿驻军士气提升、九门城防加固' : '，九门城防加固'
         } else if (action.region === 'nanjing') {
-          state.southernPrep = clamp(state.southernPrep + 8, 0, 100)
-          extraNote = '，留都南迁筹备 +8%'
+          const gain = Math.min(8, 100 - state.southernPrep)
+          state.southernPrep += gain
+          extraNote = `，留都南迁筹备 +${gain}%`
         } else if (action.region === 'jiangnan') {
-          state.grainCanalHealth = clamp((state.grainCanalHealth ?? 70) + 8, 0, 100)
-          extraNote = '，大运河漕运 +8'
+          const canal = state.grainCanalHealth ?? 70
+          const gain = Math.min(8, 100 - canal)
+          state.grainCanalHealth = canal + gain
+          extraNote = `，大运河漕运 +${gain}`
         } else if (action.region === 'liaodong') {
-          state.qingPressure = clamp(state.qingPressure - 5, 0, 100)
-          extraNote = '，后金压迫 -5'
+          const loss = Math.min(5, state.qingPressure)
+          state.qingPressure -= loss
+          extraNote = `，后金压迫 -${loss}`
         } else if (action.region === 'central') {
+          const loss = Math.min(4, state.rebelStrength)
           region.rebelPresence = clamp(region.rebelPresence - 8, 0, 100)
-          state.rebelStrength = clamp(state.rebelStrength - 4, 0, 100)
-          extraNote = '，中原贼势 -4'
+          state.rebelStrength -= loss
+          extraNote = `，中原贼势 -${loss}`
         }
 
-        if (paid < cost) {
-          warnings.push(`太仓不足 ${cost} 万两，${region.shortName}城防工程未能足额拨付`)
-        }
         effectSummaries.push(
           `${region.shortName}修筑防务（拨银 ${paid} 万两）：掌控 +${ctrlGain}${extraNote}`,
         )
@@ -989,12 +1089,11 @@ export function executeActions(
 
       case 'DRILL_ARMY': {
         const army = state.armies[action.army]
-        const costMap: Record<ActionTier, number> = { tiny: 10, small: 18, medium: 28, large: 42 }
         const strMap: Record<ActionTier, number> = { tiny: 6, small: 11, medium: 16, large: 22 }
-        const cost = costMap[action.tier]
-        const paid = Math.min(cost, Math.round(state.fiscal.taicang))
-        const ratio = cost > 0 ? Math.max(0.35, paid / cost) : 1
-        state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+        const cost = getMilitaryCosts(action.tier).drill
+        const paid = payTaicang(cost, `${army.shortName}整训募兵`)
+        if (!paid) break
+        const ratio = Math.max(0.35, paid / cost)
         const effFactor = hasSabotage ? Math.max(0.7, initialEfficiency) : 1
         const techBonus = state.westernTech >= 45 ? 1.15 : 1.0
         const overhaulBonus =
@@ -1004,13 +1103,12 @@ export function executeActions(
           Math.round(strMap[action.tier] * ratio * effFactor * techBonus * overhaulBonus),
         )
         const moraleGain = Math.max(3, Math.round(strGain * 0.7))
+        const strengthBefore = army.strength
+        const moraleBefore = army.morale
         army.strength = clamp(army.strength + strGain, 0, 100)
         army.morale = clamp(army.morale + moraleGain, 0, 100)
-        if (paid < cost) {
-          warnings.push(`太仓银不足，${army.shortName}整训募兵军械略显拮据`)
-        }
         effectSummaries.push(
-          `整训扩募${army.shortName}（拨银 ${paid} 万两）：战力 +${strGain}（达 ${army.strength}）、士气 +${moraleGain}`,
+          `整训扩募${army.shortName}（拨银 ${paid} 万两）：战力 +${army.strength - strengthBefore}（达 ${army.strength}）、士气 +${army.morale - moraleBefore}`,
         )
         break
       }
@@ -1018,6 +1116,7 @@ export function executeActions(
   }
 
   state.fiscal.corruptionRate = computeCorruptionRate(state)
+  dismissInvalidSessions(state)
   state.executionEfficiency = computeExecutionEfficiency(state)
 
   // Add a compact chronicle entry if warnings occurred

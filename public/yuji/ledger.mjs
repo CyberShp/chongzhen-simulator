@@ -8,6 +8,7 @@ const ledNames = { reward: '恩赏', wage: '营饷', food: '军粮', loan: '邻�
 const ledMonths = ['七月旧欠', '八月旧欠', '天启七年九月', '十月', '十一月', '十二月', '正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '崇祯元年九月']
 const ledSeasons = [0, 0.4 / 3, 0.25, 0.15, 0.2, 0.4]
 const ledPay = 4.5
+const ledTruceGrain = 1 // 营粮每日耗 0.1 万石，余十日方能平息
 const ledUnit = kind => ['reward', 'wage'].includes(kind) ? '万两' : '万石'
 const ledSum = (items, value) => ledGrain(items.reduce((v, x) => v + value(x), 0))
 
@@ -30,8 +31,21 @@ export function newMoney() {
   }
 }
 
-function ledLog(m, text, day = m.day) {
-  m.journal.push({ day, text })
+function ledLog(m, text, day = m.day, event) {
+  m.journal.push(event ? { day, text, event } : { day, text })
+}
+
+// 复用收发簿的日期，不根据军报文字猜测何时再变。旧档重放时一并生成。
+export function riotTimeline(m) {
+  return m.journal.filter(row => row.event === 'riot' || row.event === 'settled')
+    .map(({ day, event }, i) => `第${day}日${event === 'settled' ? '平息' : i ? '再变' : '初变'}`)
+    .join(' → ')
+}
+
+export function riotProgress(m) {
+  const paid = ledCash(m.wagesPaid - m.riotPaid)
+  const grain = Math.floor(m.campGrain * 10)
+  return `${m.negotiate ? '已准交涉' : '尚未准许交涉'}，本次哗变后实领${paid}万两（须满${ledPay}万两），营粮可支${grain}日（须余${ledTruceGrain * 10}日）。三项同时满足，营中才放人。`
 }
 
 function ledChoice(id, label, desc, disabled) {
@@ -472,16 +486,16 @@ function ledObserve(m) {
     m.riot = m.riotEver = true
     m.riotPaid = m.wagesPaid
     const reason = `第${m.day}日欠饷${ledNum(m.arrears)}个月，${famine ? '连续断粮' + m.hungry + '日' : '具名请饷被驳回'}，${m.petitions}次请饷后有人串联，二十日内无可核的一月饷`
-    if (!m.riotCause) m.riotCause = reason
-    ledLog(m, reason + '，聚众哗变。')
+    m.riotCause = reason
+    ledLog(m, reason + '，聚众哗变。', m.day, 'riot')
   }
-  if (m.riot && m.negotiate && m.wagesPaid - m.riotPaid >= ledPay && m.campGrain >= 1) {
+  if (m.riot && m.negotiate && m.wagesPaid - m.riotPaid >= ledPay && m.campGrain >= ledTruceGrain) {
     m.riot = false
     m.rebuffed = false
     m.petitions = 0
     m.organizer = false
     m.negotiate = false
-    ledLog(m, '营中见到一月实饷，余粮可支十日以上，交涉放人。')
+    ledLog(m, '营中见到一月实饷，余粮可支十日以上，交涉放人。', m.day, 'settled')
   }
 }
 
@@ -554,6 +568,10 @@ function ledPaper(m, kind) {
   return `支${issued}，候车${ledNum(issued - shipped)}，在途${ledNum(shipped - delivered)}，到营待领${ledNum(delivered - received)}，实领${received}（回京领状${confirmed}）`
 }
 
+export function rewardSummary(m) {
+  return `登极恩赏（万两）· ${m.rewardStatus}。许${m.rewardPromised}，尚未拨${m.rewardPromised - m.rewardIssued}。${ledPaper(m, 'reward')}。`
+}
+
 export function ledgerReport(s, fx = {}) {
   const m = s.money
   const { days } = ledOffer(s, fx)
@@ -565,7 +583,7 @@ export function ledgerReport(s, fx = {}) {
   const oldest = m.rolls.find(r => r.due > r.paid)
   const food = Math.floor(m.campGrain * 10)
   const distance = days + 36 + (fx.guard || fx.cao ? 0 : 4)
-  const advice = m.riot ? '准许交涉后，须乱后实领至少一月饷、营余十日粮才能放人。'
+  const advice = m.riot ? ''
     : m.organizer ? '有人串联。断粮十日，或欠满四月又驳回请饷，若无可信补发就会聚哗。'
     : m.arrears >= 3 ? '请饷两度不决，军中便有人出头。' : '尚无串联。'
   return [
@@ -574,7 +592,8 @@ export function ledgerReport(s, fx = {}) {
     { title: '登极恩赏 · ' + m.rewardStatus, text: `许${m.rewardPromised}，尚未拨${m.rewardPromised - m.rewardIssued}。${ledPaper(m, 'reward')}。${!m.special.works ? '工部停修仓，光禄寺与顺天府旧用暂缓。' : '三处未动支。'}` },
     { title: '宁远饷册 · 万两', text: `${ledPaper(m, 'wage')}。月饷4.5，尚欠${m.wagesDue}，折${ledNum(m.arrears)}个月。${oldest ? '最早一笔在' + oldest.month + '，未销' + ledCash(oldest.due - oldest.paid) + '。' : '旧欠已清。'}${held.length ? '请遣人赴营对册，旧票未核。' : ''}` },
     { title: '押运 · ' + (m.day ? '已过' + m.day + '日' : '即位日'), text: `拟票约${days}日，粮车36日${!fx.guard && !fx.cao ? '，另候接应4日' : ''}，回报另8日。每旬官道通常10运位，一位可走5万两或1万石。${[...queue, ...next, ...last].join('。')}` },
-    { title: m.riot ? '宁远聚哗' : '宁远守粮', text: `余${m.campGrain}万石，可支${food}日。连缺${m.hungry}日，欠邻镇${m.borrowed}万石。${food < distance ? '新开京车恐不及，先查旧车或近仓。' : ''}${advice}${m.riotCause ? '初变记载：' + m.riotCause + '。' : ''}` },
+    { title: m.riot ? '宁远聚哗' : '宁远守粮', text: `余${m.campGrain}万石，可支${food}日。连缺${m.hungry}日，欠邻镇${m.borrowed}万石。${food < distance ? '新开京车恐不及，先查旧车或近仓。' : ''}${advice}` },
+    ...(m.riotEver ? [{ title: '宁远兵变始末', text: riotTimeline(m) + '。' + m.riotCause + '。' }] : []),
     { title: '陕北样县 · 万石', text: `在乡${m.residents}口，已离乡${m.displaced}口。家粮${ledNum(m.village)}，月需${ledNum(m.residents / 20000)}，县仓${m.store}。留种${m.seed}，已播${m.sown}。${m.day >= 336 ? '秋收' + ledNum(m.harvest) + '，入仓' + m.taxGrain + '。' : '荒年减收三成半，渠通可减轻三分之一旱损。'}` },
   ]
 }

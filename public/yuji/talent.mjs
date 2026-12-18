@@ -178,12 +178,24 @@ export function talentList(s) {
   return talPeople.map(p => {
     const rec = s.talent[p.id]
     const commander = p.id === 'yuan' && s.front?.commander === 'yuan'
+    const passedOver = p.id === 'yuan' && !commander &&
+      (s.turn > 4 || s.decisions?.some(d => d.id === 'command'))
+    const card = {
+      id: p.id, name: p.name, history: p.history, sourceName: '《明史》卷' + p.volume,
+      source: 'https://zh.wikisource.org/zh-hans/明史/卷' + p.volume,
+    }
+    if (passedOver) {
+      const here = rec.phase === 'here'
+      return {
+        ...card, stage: here ? '抵京未任' : '会推已毕', role: '前辽东巡抚',
+        detail: (here ? '袁已抵京。' : '') + '夏议已定，' + (s.front.commander === 'sun' ? '孙承宗' : '王之臣') + '领辽事，袁无调兵权。',
+        actions: [],
+      }
+    }
     const options = commander ? [] : talOptions(s, p, rec)
     return {
-      id: p.id, name: p.name,
+      ...card,
       role: commander ? '已奉督师差遣' : talGrade(rec) === 2 ? p.post : talGrade(rec) === 1 ? p.trial : p.role,
-      history: p.history, sourceName: '《明史》卷' + p.volume,
-      source: 'https://zh.wikisource.org/zh-hans/明史/卷' + p.volume,
       stage: commander ? '已受命' : talStages[rec.phase],
       detail: commander ? '已奉命，辖区、给饷与节制权依边务所议。' : talDetail(s, p, rec),
       actions: options.map(({ id, label, desc, disabled }) => ({ id, label, desc, disabled })),

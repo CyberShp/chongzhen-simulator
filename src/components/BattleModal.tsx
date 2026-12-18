@@ -12,7 +12,7 @@ import { useState } from 'react'
 import { previewDecisiveBattle, TACTIC_METADATA } from '../engine/battles'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { BattleTactic } from '../engine/types'
-import { REGION_LABELS } from '../engine/warfare'
+import { computeRegionGarrisonPower, REGION_LABELS } from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
 import { MinisterPortrait } from './MinisterPortrait'
 
@@ -36,7 +36,8 @@ export function BattleModal() {
       ? selectedCommanderId
       : battle.defaultCommanderId
 
-  const preview = !battle.resolved
+  const empty = !battle.resolved && !computeRegionGarrisonPower(game, battle.theater)
+  const preview = !battle.resolved && !empty
     ? previewDecisiveBattle(game, battle, {
         commanderId: effectiveCommanderId,
         tactic,
@@ -80,7 +81,7 @@ export function BattleModal() {
               {battle.enemyStrength}）
             </div>
           </div>
-          {battle.resolved && (
+          {(battle.resolved || empty) && (
             <button
               id="btn-close-battle-modal"
               type="button"
@@ -308,12 +309,13 @@ export function BattleModal() {
           {!battle.resolved ? (
             <>
               <span style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
-                决战结果将实时回写双线压力、城防掌控与军团战力
+                {empty ? '战区无可用驻军，请关闭后调兵增援。' : '决战结果将实时回写双线压力、城防掌控与军团战力'}
               </span>
               <button
                 id="btn-battle-launch"
                 type="button"
                 className="btn btn-vermilion"
+                disabled={empty}
                 onClick={handleLaunch}
               >
                 <Swords size={15} />

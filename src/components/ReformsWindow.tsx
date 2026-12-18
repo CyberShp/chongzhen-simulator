@@ -1,11 +1,14 @@
 import { AlertTriangle, Coins, Landmark, Scale, ScrollText } from 'lucide-react'
 import { useState } from 'react'
+import { SOUTHERN_PREP_COST } from '../engine/actions'
 import { formatImperialDate } from '../engine/dateUtils'
 import {
   countEnactedReforms,
   evaluateReformSponsor,
   getEnactedReformLedger,
   REFORM_IDS,
+  previewReformFunding,
+  REFORM_INTERESTS,
 } from '../engine/reforms'
 import { estimateQuarterlyFinance } from '../engine/turnResolver'
 import type { ActionTier, ReformState } from '../engine/types'
@@ -19,11 +22,7 @@ interface ReformTierOption {
   label: string
   shortLabel: string
   pushSilver: number
-  pushProgress: number
-  pushResistance: number
   compromiseSilver: number
-  compromiseProgress: number
-  compromiseResistDrop: number
   intensityDesc: string
 }
 
@@ -33,11 +32,7 @@ const REFORM_TIER_OPTIONS: readonly ReformTierOption[] = [
     label: '小步',
     shortLabel: '小步·8万',
     pushSilver: 8,
-    pushProgress: 16,
-    pushResistance: 14,
     compromiseSilver: 4,
-    compromiseProgress: 7,
-    compromiseResistDrop: 16,
     intensityDesc: '稳健试行、阻力较轻',
   },
   {
@@ -45,11 +40,7 @@ const REFORM_TIER_OPTIONS: readonly ReformTierOption[] = [
     label: '常规',
     shortLabel: '常规·14万',
     pushSilver: 14,
-    pushProgress: 24,
-    pushResistance: 22,
     compromiseSilver: 8,
-    compromiseProgress: 11,
-    compromiseResistDrop: 25,
     intensityDesc: '中道力行、稳中求进',
   },
   {
@@ -57,11 +48,7 @@ const REFORM_TIER_OPTIONS: readonly ReformTierOption[] = [
     label: '倾力',
     shortLabel: '倾力·22万',
     pushSilver: 22,
-    pushProgress: 34,
-    pushResistance: 30,
     compromiseSilver: 12,
-    compromiseProgress: 15,
-    compromiseResistDrop: 35,
     intensityDesc: '重金强推、进度飞跃但阻力剧增',
   },
 ] as const
@@ -90,7 +77,6 @@ export function ReformsWindow() {
   const forecast = estimateQuarterlyFinance(game)
   const enactedCount = countEnactedReforms(game)
   const canalHealth = game.grainCanalHealth ?? 70
-  const efficiency = Math.min(1.05, Math.max(0.45, game.executionEfficiency ?? 0.85))
   const activeTier =
     REFORM_TIER_OPTIONS.find((opt) => opt.tier === selectedTier) ?? REFORM_TIER_OPTIONS[1]
   const activeCrisisCount = REFORM_IDS.filter(
@@ -222,13 +208,16 @@ export function ReformsWindow() {
             <div className="policy-item">
               <div className="policy-item-info">
                 <strong>暗筹南京留都后路</strong>
-                <span>筹备 {game.southernPrep}%（≥70 可南迁）</span>
+                <span>筹备 {game.southernPrep}%（≥70 可南迁）· 需太仓 {SOUTHERN_PREP_COST} 万两</span>
+                {game.fiscal.taicang < SOUTHERN_PREP_COST && (
+                  <span>{game.fiscal.taicang <= 0 ? '太仓无银，暂缓整备' : `仅可拨 ${Math.round(game.fiscal.taicang)} 万两，筹备减缓`}</span>
+                )}
               </div>
               <button
                 id="btn-policy-southern"
                 type="button"
                 className="btn btn-sm"
-                disabled={game.actionPoints < 1 || game.southernPrep >= 100}
+                disabled={game.actionPoints < 1 || game.southernPrep >= 100 || game.fiscal.taicang <= 0}
                 onClick={() =>
                   executeImperialDecree(
                     '暗筹南京留都',
@@ -346,7 +335,7 @@ export function ReformsWindow() {
                     type="button"
                     className={`reform-tier-btn ${isSelected ? 'active' : ''}`}
                     aria-pressed={isSelected}
-                    title={`${opt.label}推进（${opt.intensityDesc}）：强推约 ${opt.pushSilver} 万（基准进 +${opt.pushProgress}% / 阻 +${opt.pushResistance}），缓进妥协约 ${opt.compromiseSilver} 万（基准降阻 -${opt.compromiseResistDrop}）`}
+                    title={`${opt.label}推进（${opt.intensityDesc}）：强推约 ${opt.pushSilver} 万，缓进妥协约 ${opt.compromiseSilver} 万`}
                     onClick={() => setSelectedTier(opt.tier)}
                   >
                     {opt.shortLabel}
@@ -369,29 +358,11 @@ export function ReformsWindow() {
               const sponsor = evaluateReformSponsor(game, reform.id)
               const enactedLedger = isEnacted ? getEnactedReformLedger(game, reform.id) : null
 
-              const taicang = Math.round(game.fiscal.taicang)
               const neitang = Math.round(game.fiscal.neitang)
               const canAffordAuditEscort = game.fiscal.neitang >= 8
-              const pushFundingRatio =
-                activeTier.pushSilver > 0
-                  ? Math.max(0.45, Math.min(activeTier.pushSilver, taicang) / activeTier.pushSilver)
-                  : 1
-              const estPushProgress = Math.max(
-                6,
-                Math.round(
-                  activeTier.pushProgress * pushFundingRatio * efficiency * sponsor.speedMultiplier,
-                ),
-              )
-              const estPushResistance = Math.max(
-                0,
-                activeTier.pushResistance +
-                  ((opposingFaction?.influence ?? 0) >= 60 ? 6 : 0) +
-                  sponsor.resistanceDelta,
-              )
-              const estCompromiseProgress = Math.max(
-                4,
-                Math.round(activeTier.compromiseProgress * efficiency * sponsor.speedMultiplier),
-              )
+              const push = previewReformFunding(game, reform.id, 'push', selectedTier)
+              const compromise = previewReformFunding(game, reform.id, 'compromise', selectedTier)
+              const concede = previewReformFunding(game, reform.id, 'concede')
               const consolidateDisabled = game.actionPoints < 1 || reform.resistance <= 5
 
               return (
@@ -591,8 +562,8 @@ export function ReformsWindow() {
                               id={`btn-reform-crisis-concede-${reform.id}`}
                               type="button"
                               className="btn btn-sm reform-crisis-btn"
-                              disabled={game.actionPoints < 1}
-                              title={`让利疏通（1 政令点）：拨太仓 10 万两安抚${opposingName}（满意 +8），大幅降阻 -26、进 +5%${taicang < 10 ? '（当前太仓不足 10 万，成效将按比例折减）' : ''}`}
+                              disabled={game.actionPoints < 1 || !concede.paid}
+                              title={concede.summary}
                               onClick={() =>
                                 executeImperialDecree(
                                   `让利疏通「${reform.shortName}」`,
@@ -604,14 +575,14 @@ export function ReformsWindow() {
                                       mode: 'concede',
                                     },
                                   ],
-                                  `帝拨太仓银十万两让利安抚${opposingName}，化解「${reform.name}」受阻风波。`,
+                                  `帝拨太仓银${concede.paid}万两让利安抚${opposingName}，以解「${reform.name}」受阻风波。`,
                                   'reform',
                                 )
                               }
                             >
                               <span className="reform-crisis-btn-label">让利疏通 (1点)</span>
                               <span className="reform-crisis-btn-meta">
-                                太仓10万 阻-26 · 进+5% 安抚反对派
+                                实拨 {concede.paid} 万 · 应拨 {concede.cost} 万
                               </span>
                             </button>
 
@@ -652,13 +623,19 @@ export function ReformsWindow() {
                         </div>
                       )}
 
+                      <div className="reform-desc">
+                        <div>利害 · {REFORM_INTERESTS[reform.id].loss}。反对派满意低于 35 时强推阻力加重。</div>
+                        <div>强推 · {push.summary}</div>
+                        <div>妥协 · {compromise.summary}</div>
+                        {pendingCrisis && <div>让利 · {concede.summary}</div>}
+                      </div>
                       <div className="reform-actions">
                         <button
                           id={`btn-reform-push-${reform.id}`}
                           type="button"
                           className="btn btn-sm btn-vermilion"
-                          disabled={game.actionPoints < 1}
-                          title={`强推硬闯（${activeTier.label}·${activeTier.intensityDesc}，1 政令点）：耗太仓约 ${activeTier.pushSilver} 万两，预估进 +${estPushProgress}%、阻 +${estPushResistance}${taicang < activeTier.pushSilver ? '（当前太仓银不足，推进成效将折减）' : ''}`}
+                          disabled={game.actionPoints < 1 || !push.paid}
+                          title={push.summary}
                           onClick={() =>
                             executeImperialDecree(
                               `${activeTier.label}强推「${reform.shortName}」`,
@@ -676,15 +653,15 @@ export function ReformsWindow() {
                             )
                           }
                         >
-                          强推·{activeTier.label} {activeTier.pushSilver}万 (1点)
+                          强推·{activeTier.label} {push.paid}万 (1点)
                         </button>
 
                         <button
                           id={`btn-reform-compromise-${reform.id}`}
                           type="button"
                           className="btn btn-sm"
-                          disabled={game.actionPoints < 1}
-                          title={`缓进妥协（${activeTier.label}，1 政令点）：耗太仓约 ${activeTier.compromiseSilver} 万两，预估降阻 -${activeTier.compromiseResistDrop}、缓进 +${estCompromiseProgress}%${selectedTier !== 'small' ? '（威望 -2）' : ''}${pendingCrisis ? '，并一并化解受阻危机' : ''}`}
+                          disabled={game.actionPoints < 1 || !compromise.paid}
+                          title={compromise.summary}
                           onClick={() =>
                             executeImperialDecree(
                               `${activeTier.label}妥协疏通「${reform.shortName}」`,
@@ -702,7 +679,7 @@ export function ReformsWindow() {
                             )
                           }
                         >
-                          缓进妥协 {activeTier.compromiseSilver}万 (1点)
+                          缓进妥协 {compromise.paid}万 (1点)
                         </button>
 
                         <button

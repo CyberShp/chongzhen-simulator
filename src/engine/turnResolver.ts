@@ -6,6 +6,7 @@ import {
   getActiveAllySynergies,
   getActiveRivalConflicts,
 } from './actions'
+import { settleCourtPolitics } from './courtPolitics'
 import { checkEligibleDecisiveBattle } from './battles'
 import { clamp, formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { evaluateEndings } from './endings'
@@ -25,7 +26,7 @@ import type {
   RegionId,
   TurnSnapshot,
 } from './types'
-import { REBEL_NODE_LABELS, resolveWarfareAndLogistics } from './warfare'
+import { getStationedArmies, REBEL_NODE_LABELS, resolveWarfareAndLogistics } from './warfare'
 
 export function buildTurnSnapshot(state: GameState): TurnSnapshot {
   return {
@@ -184,10 +185,7 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
   }
 
   // 3. 九边军谣 (Rebel city campaign / Supply cut / Arrears)
-  const maxArrears = Math.max(
-    state.armies.guanning.arrearsMonths,
-    state.armies.qinjun.arrearsMonths,
-  )
+  const maxArrears = Math.max(...Object.values(state.armies).map((army) => army.arrearsMonths))
   const cutArmy = Object.values(state.armies).find((a) => a.supplyStatus === 'cut')
   if (state.rebelCampaign?.currentNode === 'beijing_gate') {
     items.push({
@@ -405,11 +403,13 @@ export function resolveQuarter(baseState: GameState): GameState {
     const supplyRisk = army.supplyStatus === 'cut' ? 2 : 0
     if (army.arrearsMonths >= 7 || army.supplyStatus === 'cut') {
       army.loyalty = clamp(army.loyalty - (5 * winterRisk + supplyRisk * 2), 0, 100)
-      army.strength = clamp(army.strength - (4 * winterRisk + supplyRisk), 5, 100)
+      army.strength = Math.max(0, army.strength - (4 * winterRisk + supplyRisk))
       if (army.arrearsMonths >= 10 || army.loyalty <= 25) {
         state.peopleMorale = clamp(state.peopleMorale - 6, 0, 100)
         state.emperor.prestige = clamp(state.emperor.prestige - 5, 0, 100)
-        if (aId === 'guanning') {
+        if (army.inTransitTo) {
+          events.push(`${army.name}行军途中粮饷不继，部分士卒逃散！`)
+        } else if (army.region === 'liaodong') {
           state.qingPressure = clamp(state.qingPressure + 8, 0, 100)
           events.push(`${army.name}欠饷已达 ${army.arrearsMonths} 月，前锋哗变降清，辽东告急！`)
         } else {
@@ -433,7 +433,9 @@ export function resolveQuarter(baseState: GameState): GameState {
     if (state.westernTech < passiveCap) {
       state.westernTech = Math.min(passiveCap, state.westernTech + techGain)
     }
-    state.armies.guanning.strength = clamp(state.armies.guanning.strength + 2, 0, 100)
+    for (const army of getStationedArmies(state, 'liaodong')) {
+      army.strength = clamp(army.strength + 2, 0, 100)
+    }
   }
 
   // 7. Secret peace leak check (state-seeded so players cannot simply toggle off before multiples of 5)
@@ -494,6 +496,7 @@ export function resolveQuarter(baseState: GameState): GameState {
 
   // 8b. V3.0 Living minister lifecycle (defections, resignations, saboteurs, elder statesmen)
   tickMinisterLifecycle(state, events)
+  settleCourtPolitics(state, events)
 
   // Recompute derived rates after settlement mutations
   state.fiscal.corruptionRate = computeCorruptionRate(state)
@@ -521,7 +524,7 @@ export function resolveQuarter(baseState: GameState): GameState {
         ? 'reform'
         : ev.includes('太仓') || ev.includes('漕运')
           ? 'fiscal'
-          : ev.includes('同党坐大') ||
+          : ev.includes('抗疏') || ev.includes('会核') || ev.includes('同党坐大') ||
               ev.includes('才俊候补') ||
               ev.includes('挂印') ||
               ev.includes('老臣') ||

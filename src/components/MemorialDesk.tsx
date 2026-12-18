@@ -16,11 +16,13 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
+import type { RescriptReview } from '../ai/rescriptReview'
 import { soundEngine } from '../audio/soundEngine'
-import { evaluateCabinetDraft, getAuditVerdict } from '../engine/cabinetDraft'
+import { choiceBlockReason, deskChoices, evaluateCabinetDraft, getAuditVerdict } from '../engine/cabinetDraft'
 import { summarizeChoiceDirectionTags } from '../engine/telemetry'
 import type { FactionId, MemorialChoice, RemonstranceResolutionMode } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
+import { JointReview } from './JointReview'
 import { GameWindow } from './GameWindow'
 import { MinisterPortrait } from './MinisterPortrait'
 
@@ -46,12 +48,16 @@ export function MemorialDesk() {
   const requestResolveMemorialChoice = useGameStore((s) => s.requestResolveMemorialChoice)
   const resolveRemonstrance = useGameStore((s) => s.resolveRemonstrance)
   const cancelRemonstrance = useGameStore((s) => s.cancelRemonstrance)
+  const prepareCustomRescript = useGameStore((s) => s.prepareCustomRescript)
   const submitCustomRescript = useGameStore((s) => s.submitCustomRescript)
   const openMemorialAudience = useGameStore((s) => s.openMemorialAudience)
   const isRescriptPending = useGameStore((s) => s.isRescriptPending)
   const isPregeneratingMemorial = useGameStore((s) => s.isPregeneratingMemorial)
 
   const [rescriptInput, setRescriptInput] = useState('')
+  const reviewFooter = useRef<HTMLDivElement>(null)
+  const [review, setReview] = useState<RescriptReview | null>(null)
+  const runId = useGameStore((s) => s.runId)
   const [freshStampedId, setFreshStampedId] = useState<string | null>(null)
   const autoAdvanceTimerRef = useRef<number | null>(null)
   const remonstrancePanelRef = useRef<HTMLDivElement | null>(null)
@@ -69,6 +75,18 @@ export function MemorialDesk() {
 
   const activeMemorial =
     game.memorials.find((m) => m.id === selectedMemorialId) ?? game.memorials[0] ?? null
+
+  const draft = review && review.target === activeMemorial && review.runId === runId &&
+    review.text === rescriptInput.trim() ? review : null
+
+  useEffect(() => {
+    setReview(null)
+    setRescriptInput('')
+  }, [activeMemorial?.id, runId])
+
+  useEffect(() => {
+    if (draft) reviewFooter.current?.scrollIntoView({ block: 'nearest' })
+  }, [draft])
 
   const activeRemonstrance =
     activeMemorial && pendingRemonstrance && pendingRemonstrance.memorialId === activeMemorial.id
@@ -134,13 +152,22 @@ export function MemorialDesk() {
     if (!activeMemorial || !rescriptInput.trim() || isRescriptPending) return
     const text = rescriptInput.trim()
     const targetId = activeMemorial.id
-    setRescriptInput('')
-    await submitCustomRescript(targetId, text)
-    const nowResolved = useGameStore
-      .getState()
-      .game.memorials.find((m) => m.id === targetId)?.resolved
-    if (nowResolved) {
+    if (!draft) {
+      const prepared = await prepareCustomRescript(targetId, text)
+      if (prepared && useGameStore.getState().selectedMemorialId === targetId) setReview(prepared)
+      return
+    }
+    await submitCustomRescript(targetId, text, draft)
+    setReview(null)
+    const latest = useGameStore.getState()
+    if (latest.runId !== runId || latest.selectedMemorialId !== targetId) return
+    const updated = latest.game.memorials.find((m) => m.id === targetId)
+    if (updated?.resolved) {
+      setRescriptInput('')
       scheduleNextUnresolved(targetId)
+    } else if (draft.auditOnly && updated?.audited) {
+      setRescriptInput('')
+      requestAnimationFrame(() => document.querySelector('.audit-report-box')?.scrollIntoView({ block: 'center' }))
     }
   }
 
@@ -222,7 +249,8 @@ export function MemorialDesk() {
         {activeMemorial ? (() => {
           const draftAdvice = evaluateCabinetDraft(game, activeMemorial)
           const auditVerdict = activeMemorial.audited ? getAuditVerdict(activeMemorial) : null
-          const visibleChoices = activeMemorial.choices.filter((c) => {
+          const visibleChoices = deskChoices(game, activeMemorial).filter((c) => {
+            if (c.id.endsWith('_liaodong_empty') && choiceBlockReason(game, activeMemorial, c)) return false
             if (c.requiresAudited && !activeMemorial.audited) return false
             if (c.requiresHighSuspicion && game.emperor.suspicion < 62) return false
             return true
@@ -238,12 +266,14 @@ export function MemorialDesk() {
             <div className="memorial-sheet-inner">
               <div className="memorial-head">
                 <div className="memorial-head-with-portrait">
-                  <MinisterPortrait
-                    ministerId={activeMemorial.senderId}
-                    name={activeMemorial.senderName}
-                    size="md"
-                    status={senderMinister?.status}
-                  />
+                  {senderMinister && activeMemorial.senderName.includes(senderMinister.name) && (
+                    <MinisterPortrait
+                      ministerId={activeMemorial.senderId}
+                      name={activeMemorial.senderName}
+                      size="md"
+                      status={senderMinister.status}
+                    />
+                  )}
                   <div>
                     <div className="memorial-eyebrow">
                       {activeMemorial.chainMeta
@@ -352,6 +382,8 @@ export function MemorialDesk() {
                   )}
                 </div>
               )}
+
+              <JointReview key={activeMemorial.id} memorial={activeMemorial} />
 
               {/* East Depot Crimson Secret Audit Dossier */}
               {activeMemorial.audited && auditVerdict && (
@@ -547,8 +579,7 @@ export function MemorialDesk() {
                   </div>
                   <div className="choices-list">
                     {visibleChoices.map((choice) => {
-                      const lockedBySuspicion =
-                        Boolean(choice.blockedByHighSuspicion) && game.emperor.suspicion >= 75
+                      const blocked = choiceBlockReason(game, activeMemorial, choice)
                       const isSecretaryPick = draftAdvice.recommendedChoiceId === choice.id
                       const isPendingChoice = activeRemonstrance?.choice.id === choice.id
                       const risksRemonstrance =
@@ -559,7 +590,7 @@ export function MemorialDesk() {
                           key={choice.id}
                           id={`choice-${choice.id}`}
                           type="button"
-                          disabled={lockedBySuspicion || isRescriptPending || Boolean(activeRemonstrance)}
+                          disabled={Boolean(blocked) || isRescriptPending || Boolean(activeRemonstrance)}
                           className={`choice-btn tone-${choice.tone} ${isSecretaryPick ? 'cabinet-recommended' : ''} ${
                             choice.requiresAudited ? 'audit-unlocked' : ''
                           } ${isPendingChoice ? 'remonstrance-pending' : ''}`}
@@ -567,7 +598,7 @@ export function MemorialDesk() {
                         >
                           <div className="choice-top-row">
                             <span className="choice-label">
-                              {lockedBySuspicion && <Lock size={13} style={{ marginRight: 5 }} />}
+                              {blocked && <Lock size={13} style={{ marginRight: 5 }} />}
                               {choice.label}
                             </span>
                             <div className="choice-badges-right">
@@ -596,11 +627,9 @@ export function MemorialDesk() {
                             </div>
                           </div>
                           <span className="choice-desc">
-                            {lockedBySuspicion
-                              ? '【圣心多疑锁定】当前猜忌值 ≥ 75，你已难以相信此般宽容之策。'
-                              : choice.description}
+                            {blocked || choice.description}
                           </span>
-                          {!lockedBySuspicion && (() => {
+                          {!blocked && (() => {
                             const dirTags = summarizeChoiceDirectionTags(choice.actions)
                             if (dirTags.length === 0) return null
                             return (
@@ -623,18 +652,18 @@ export function MemorialDesk() {
                     <div className="custom-rescript-header">
                       <span className="custom-rescript-title">
                         <Feather size={15} />
-                        御笔亲批 · 中旨直发（越过票拟封驳）
+                        御笔亲批 · 司礼监拟旨
                       </span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                         <span
                           className="seal-stamp"
                           style={{ fontSize: '0.69rem' }}
-                          title="中旨直发可越过内阁票拟与六科封驳，但每次消耗 1 点政令，并令刚愎 +3、寒心 +4、东林满意 -4"
+                          title={draft?.auditOnly ? "只查不结，原折留待裁决" : "中旨直发越过票拟与封驳，耗 1 点政令，刚愎 +3、寒心 +4、东林满意 -4"}
                         >
-                          耗 1 政令 · 刚愎▲ 寒心▲
+                          {draft?.auditOnly ? '密查 · 内帑 8 万两' : '中旨直发 · 1 政令点'}
                         </span>
                         <span className="seal-stamp seal-stamp-muted" style={{ fontSize: '0.69rem' }}>
-                          {aiRescriptOn ? 'AI 司礼监实时转译' : '本地规则解析 · 配 AI 更自由'}
+                          {(draft ? draft.result.usedAI : aiRescriptOn) ? 'AI 转译' : '本地拟办'}
                         </span>
                       </div>
                     </div>
@@ -644,31 +673,46 @@ export function MemorialDesk() {
                       className="rescript-textarea"
                       maxLength={180}
                       value={rescriptInput}
-                      onChange={(e) => setRescriptInput(e.target.value)}
-                      placeholder="提朱笔亲批任意中旨……例如：「准减半拨饷，另着锦衣卫暗查辽饷去向；再谕户部催逼江南富绅捐输！」（最多 180 字，严禁凭空生银或现代外挂）"
-                      disabled={isRescriptPending || game.actionPoints < 1}
+                      onChange={(e) => { setReview(null); setRescriptInput(e.target.value) }}
+                      placeholder="写下旨意，先看司礼监如何拟办。可写「先密查」，或照录本折签条上的朱批。"
+                      disabled={isRescriptPending}
                     />
 
-                    <div className="rescript-footer">
-                      <div className="rescript-hints">
+                    {draft && (
+                      <div className="rescript-review" role="status" aria-live="polite">
+                        <strong>司礼监复诵 · 尚未落印</strong>
+                        {draft.result.errorNote && <p>未能接通司礼监，以下按本地规则拟办。</p>}
+                        <ul>{draft.instructions.map((line, i) => <li key={i}>{line}</li>)}</ul>
+                        <p>{draft.auditOnly
+                          ? '只呈密报，原折留待裁决。不耗政令点，猜忌 +5，东林满意 -6。'
+                          : '落印后即结案。越过票拟，耗 1 政令点，刚愎 +3，寒心 +4，东林满意 -4。'}</p>
+                      </div>
+                    )}
+                    <div className="rescript-footer" ref={reviewFooter}>
+                      {draft ? (
+                        <button type="button" className="rescript-hint-chip" onClick={() => {
+                          setReview(null)
+                          document.getElementById('input-custom-rescript')?.focus()
+                        }}>改拟</button>
+                      ) : <div className="rescript-hints">
                         {RESCRIPT_INSPIRATIONS.map((hint, idx) => (
                           <button
                             key={idx}
                             type="button"
                             className="rescript-hint-chip"
                             onClick={() => setRescriptInput(hint)}
-                            disabled={isRescriptPending || game.actionPoints < 1}
+                            disabled={isRescriptPending}
                           >
                             示例：{hint.slice(0, 14)}…
                           </button>
                         ))}
-                      </div>
+                      </div>}
 
                       <button
                         id="btn-submit-rescript"
                         type="button"
                         className="btn btn-vermilion"
-                        disabled={!rescriptInput.trim() || isRescriptPending || game.actionPoints < 1}
+                        disabled={!rescriptInput.trim() || isRescriptPending}
                         onClick={handleCustomSubmit}
                       >
                         {isRescriptPending ? (
@@ -676,15 +720,10 @@ export function MemorialDesk() {
                             <Loader2 size={15} className="spin" />
                             司礼监誊录中…
                           </>
-                        ) : game.actionPoints < 1 ? (
-                          <>
-                            <Lock size={14} />
-                            政令点不足（需 1 点）
-                          </>
                         ) : (
                           <>
                             <Sparkles size={15} />
-                            中旨落批（-1 政令）
+                            {!draft ? '请司礼监拟旨' : draft.auditOnly ? '遣东厂密查' : '确认落印'}
                           </>
                         )}
                       </button>

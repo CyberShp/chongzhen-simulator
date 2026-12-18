@@ -16,6 +16,7 @@ import { getActiveAllySynergies, getActiveRivalConflicts } from '../engine/actio
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import type { FactionId, OfficeId } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
+import { JointReview } from './JointReview'
 import { GameWindow } from './GameWindow'
 import { MinisterPortrait } from './MinisterPortrait'
 
@@ -34,9 +35,6 @@ export function CourtWindow() {
   const allySynergies = getActiveAllySynergies(game)
   const allyBonusPct = Math.min(9, allySynergies.length * 3)
   const efficiencyPct = Math.round((game.executionEfficiency ?? 0.85) * 100)
-  const activeOfficeMinisterIds = new Set(
-    officeIds.map((o) => game.offices[o]).filter((id): id is string => Boolean(id)),
-  )
   const activeOfficeList = officeIds
     .map((o) => game.offices[o])
     .filter((id): id is string => Boolean(id && game.ministers[id]))
@@ -77,7 +75,7 @@ export function CourtWindow() {
     <GameWindow
       id="court"
       title="六部朝堂 · 派系与官署"
-      subtitle={`政令通达 ${efficiencyPct}% · 候选名臣 ${candidates.length} 位 · 同党 ${allySynergies.length} / 政敌 ${rivalConflicts.length}${imprisonedMinisters.length > 0 ? ` · 诏狱 ${imprisonedMinisters.length} 人` : ''}`}
+      subtitle={`政令通达 ${efficiencyPct}% · 候选名臣 ${candidates.length} 位 · 协同 ${allySynergies.length} / 政敌 ${rivalConflicts.length}${imprisonedMinisters.length > 0 ? ` · 诏狱 ${imprisonedMinisters.length} 人` : ''}`}
       icon={<Landmark size={16} />}
       badge={
         efficiencyPct < 72 ? (
@@ -115,13 +113,13 @@ export function CourtWindow() {
                 </span>
               </div>
             ) : (
-              <div className="rival-conflict-ok">六部督师同舟共济，无政敌同朝掣肘</div>
+              <div className="rival-conflict-ok">无政敌掣肘，会办者暂息纷争</div>
             )}
             {allySynergies.length > 0 && (
               <div className="ally-synergy-alert">
                 <Handshake size={12} style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span>
-                  <strong>同朝同党协同（+{allyBonusPct}%）：</strong>
+                  <strong>同党与会办协同（+{allyBonusPct}%）：</strong>
                   {allySynergies.map((pair) => `${pair.a.name} ✦ ${pair.b.name}`).join('；')}
                   {allySynergies.length >= 2 && (
                     <span className="ally-synergy-warn">
@@ -179,6 +177,8 @@ export function CourtWindow() {
           </div>
         </div>
 
+        <JointReview />
+
         {/* Four Factions Horizontal Strip */}
         <section className="hud-card">
           <div className="section-subhead">
@@ -227,8 +227,8 @@ export function CourtWindow() {
               const allyItems = (minister?.allies ?? [])
                 .map((id) => game.ministers[id])
                 .filter((m): m is NonNullable<typeof m> => Boolean(m))
-              const hasActiveClash = rivalItems.some((r) => activeOfficeMinisterIds.has(r.id))
-              const hasActiveSynergy = allyItems.some((a) => activeOfficeMinisterIds.has(a.id))
+              const hasActiveClash = rivalConflicts.some(({a, b}) => a === minister || b === minister)
+              const hasActiveSynergy = allySynergies.some(({a, b}) => a === minister || b === minister)
               const hasEvidence = Boolean(minister && game.flags[`saboteur_exposed_${minister.id}`])
 
               const sortedCandidates = [...candidates].sort((a, b) => {
@@ -318,7 +318,7 @@ export function CourtWindow() {
                         <span className="office-clash-tag">⚔ 与同朝政敌内耗中</span>
                       )}
                       {!isOpen && hasActiveSynergy && (
-                        <span className="office-synergy-tag">✦ 同党同朝协同</span>
+                        <span className="office-synergy-tag">✦ 同朝协同</span>
                       )}
                     </div>
                   )}
@@ -336,7 +336,7 @@ export function CourtWindow() {
                                   <span className="codex-rel-label rival">政敌</span>
                                   <div className="office-rel-tags">
                                     {rivalItems.map((r) => {
-                                      const inOffice = activeOfficeMinisterIds.has(r.id)
+                                      const inOffice = rivalConflicts.some(({a, b}) => (a === minister && b === r) || (b === minister && a === r))
                                       return (
                                         <span
                                           key={r.id}
@@ -356,7 +356,7 @@ export function CourtWindow() {
                                   <span className="codex-rel-label ally">同党</span>
                                   <div className="office-rel-tags">
                                     {allyItems.map((a) => {
-                                      const inOffice = activeOfficeMinisterIds.has(a.id)
+                                      const inOffice = allySynergies.some(pair => (pair.a === minister && pair.b === a) || (pair.b === minister && pair.a === a))
                                       return (
                                         <span
                                           key={a.id}

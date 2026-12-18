@@ -1,9 +1,7 @@
 import { clamp, OFFICE_LABELS } from '../engine/dateUtils'
 import type {
-  ActionTier,
   ActiveAudience,
   AIConfig,
-  ArmyId,
   AudienceBreakthroughDecree,
   AudienceMessage,
   FactionId,
@@ -12,11 +10,20 @@ import type {
   MemoryRecord,
   Minister,
   MinisterDebateStance,
-  ReformId,
   ReformState,
-  RegionId,
   WhitelistedAction,
 } from '../engine/types'
+import {
+  affirmativeClauses,
+  ambiguousDiscipline,
+  conflictingOrders,
+  decreeKey,
+  detectReformCommands,
+  disciplinaryMeasure,
+  militaryAndRelief,
+  requestsAudit,
+  requestsDeferral,
+} from './decreeIntent'
 import { callChatCompletion, extractJsonObject, isAIConfigured } from './client'
 import {
   analyzeParticipantRelationships,
@@ -204,9 +211,6 @@ function evolveMinisterStance(
 }
 
 export type AudienceDecreeValidity = 'valid' | 'overreach_fiscal' | 'absurd_magic'
-
-const AUDIENCE_MAGIC_CHEAT_PATTERN =
-  /(一亿|十亿|千万两|无限银|无限钱|凭空变|核弹|原子弹|机关枪|加特林|坦克|飞机|导弹|航母|火箭炮|手枪|步枪|ak47|天雷劈死|原地暴毙|皇太极死|李自成死|作弊|开挂|外挂|修改器)/i
 
 const AUDIENCE_FISCAL_SPEND_PATTERN =
   /(大额拨银|大举拨银|大肆拨银|拨银|拨款|拨饷|发饷|补饷|加饷|发银|赏银|赐银|重赏|厚赏|大赏|犒赏|赏赐|大举赈|赈济|赈灾|大兴土木|拨付|拨给|数十万两|百万两|五十万两|十万两)/
@@ -809,14 +813,15 @@ function buildOfflineAudienceDecree(
   finalDecreeText: string,
 ): {
   validity: AudienceDecreeValidity
+  needsRevision?: string
   outcomeSummary: string
   actions: WhitelistedAction[]
   chronicleNote: string
   usedAI: boolean
 } {
-  const txt = finalDecreeText.trim()
+  const original = finalDecreeText.trim()
 
-  if (AUDIENCE_MAGIC_CHEAT_PATTERN.test(txt)) {
+  if (SHARED_MAGIC_CHEAT_PATTERN.test(original)) {
     return {
       validity: 'absurd_magic',
       outcomeSummary:
@@ -830,10 +835,32 @@ function buildOfflineAudienceDecree(
     }
   }
 
+  const revise = (needsRevision: string) => ({
+    validity: 'valid' as const, needsRevision, outcomeSummary: '', actions: [], chronicleNote: '', usedAI: false,
+  })
+  const presets = audience.fallbackDecrees.filter((d) => decreeKey(original) === decreeKey(d.label))
+  if (presets.length > 1) return revise('同名圣裁有数道，请直接点选其一。')
+  const preset = presets[0]
+  if (preset) {
+    return {
+      validity: 'valid', outcomeSummary: preset.outcomeText, actions: preset.actions,
+      chronicleNote: `乾清宫廷议「${audience.topic.slice(0, 14)}」，帝裁「${preset.label}」。`, usedAI: false,
+    }
+  }
+  if (conflictingOrders(original)) return revise('旨意有歧义，请明确一项处置后再发。')
+  if (requestsDeferral(original)) return revise('此议暂留，尚未落旨。可继续问话或暂离暖阁。')
+  const txt = affirmativeClauses(original)
+  if (!txt) return revise('此议未行。请写明要办的事，或改选上方圣裁。')
+
+  if (requestsAudit(txt)) return revise('请先单独密查本折，待呈报后再行裁决。')
+  const source = state.memorials.find(m => m.id === audience.sourceMemorialId)
+  const order = militaryAndRelief(txt, source?.groundTruth)
+  if (!order) return revise('请分旨写清所调、所饷的一军或受赈的一地。')
+  const { redeploy, fund, relieve } = order
   const totalTreasury = state.fiscal.taicang + state.fiscal.neitang
   const isFiscalOverreach =
     totalTreasury < 25 &&
-    AUDIENCE_FISCAL_SPEND_PATTERN.test(txt) &&
+    (!!fund || !!relieve || AUDIENCE_FISCAL_SPEND_PATTERN.test(txt)) &&
     !AUDIENCE_FISCAL_COLLECT_OR_CUT_PATTERN.test(txt)
 
   const relationships = analyzeParticipantRelationships(state, audience.participantIds)
@@ -845,9 +872,14 @@ function buildOfflineAudienceDecree(
   const reactionNotes: string[] = []
 
   // Detect named attending minister discipline
+  const named = Object.values(state.ministers).filter((m) => txt.includes(m.name))
+  const measure = disciplinaryMeasure(txt)
   const namedMinister = participants.find((m) => txt.includes(m.name))
+  if (measure && (!namedMinister || ambiguousDiscipline(original, named.length))) {
+    return revise('请明示要处分的一名在场臣工，待查的罪名可先回御案密查。')
+  }
   if (namedMinister) {
-    if (/(斩|杀|凌迟|处死|正法)/.test(txt)) {
+    if (measure === 'execute') {
       parsedActions.push({
         type: 'DISCIPLINE_MINISTER',
         ministerId: namedMinister.id,
@@ -860,21 +892,21 @@ function buildOfflineAudienceDecree(
           rivalName ? `${rivalName}垂眸掩住嘴角一丝冷笑，` : ''
         }其余诸臣无不股栗变色。`,
       )
-    } else if (/(下狱|拿问|锦衣卫|诏狱)/.test(txt)) {
+    } else if (measure === 'imprison') {
       parsedActions.push({
         type: 'DISCIPLINE_MINISTER',
         ministerId: namedMinister.id,
         measure: 'imprison',
       })
       reactionNotes.push(`圣旨一下，${namedMinister.name}脸色惨白被押赴诏狱，同党皆不敢仰视。`)
-    } else if (/(罢官|革职|免职|滚回家)/.test(txt)) {
+    } else if (measure === 'dismiss') {
       parsedActions.push({
         type: 'DISCIPLINE_MINISTER',
         ministerId: namedMinister.id,
         measure: 'dismiss',
       })
       reactionNotes.push(`${namedMinister.name}叩首谢恩摘帽退班，殿中政敌暗松一口气。`)
-    } else if (/(抄家|籍没)/.test(txt)) {
+    } else if (measure === 'confiscate') {
       parsedActions.push({
         type: 'DISCIPLINE_MINISTER',
         ministerId: namedMinister.id,
@@ -905,45 +937,12 @@ function buildOfflineAudienceDecree(
     reactionNotes.push('此谕一出，殿下诸臣眼神骤冷，各自暗记这笔君臣旧账。')
   }
 
-  // Detect cross-region redeployment
-  if (/(调|回援|驰援|移防|南下|北上|入卫|勤王)/.test(txt)) {
-    let dest: RegionId | null = null
-    if (/(辽东|山海关|宁远|关外)/.test(txt)) dest = 'liaodong'
-    else if (/(京畿|京师|北京|勤王|入卫)/.test(txt)) dest = 'jingji'
-    else if (/(中原|河南|陕西|洛阳|西安|剿贼|剿寇)/.test(txt)) dest = 'central'
-    else if (/(南京|金陵|留都)/.test(txt)) dest = 'nanjing'
-    else if (/(江南|苏杭|东南)/.test(txt)) dest = 'jiangnan'
-
-    let army: ArmyId | null = null
-    if (/(关宁|辽东军|吴三桂)/.test(txt)) army = 'guanning'
-    else if (/(秦军|陕军|孙传庭)/.test(txt)) army = 'qinjun'
-    else if (/(京营|三大营)/.test(txt)) army = 'jingying'
-    else if (/(乡勇|团练)/.test(txt)) army = 'militia'
-
-    if (dest && army) {
-      parsedActions.push({ type: 'REDEPLOY_ARMY', army, destination: dest })
-      reactionNotes.push(
-        `兵部领金牌火速发令，着${ARMY_LABELS[army]}拔营移师${REGION_LABELS[dest]}（行军需时一季），阁臣私语原驻地防务恐现空虚。`,
-      )
-    }
+  if (redeploy) {
+    parsedActions.push({ type: 'REDEPLOY_ARMY', ...redeploy })
+    reactionNotes.push(`兵部领令，着${ARMY_LABELS[redeploy.army]}移师${REGION_LABELS[redeploy.destination]}（行军需时一季）。`)
   }
 
-  // Detect reform stance
-  const reformMatch: Array<[RegExp, ReformId]> = [
-    [/(开海|海禁|海贸|番银)/, 'maritime_trade'],
-    [/(商税|清丈|江南税)/, 'commercial_tax'],
-    [/(火器|西学|红夷|大炮|农政)/, 'western_firearms'],
-    [/(宗禄|宗室|亲王禄|裁禄)/, 'clan_stipend_cut'],
-    [/(京营|三大营|空饷)/, 'jingying_overhaul'],
-  ]
-  for (const [re, reformId] of reformMatch) {
-    if (!re.test(txt)) continue
-    const stance: 'push' | 'compromise' | 'suspend' = /(停办|暂缓|作罢|停止|撤回)/.test(txt)
-      ? 'suspend'
-      : /(妥协|安抚|缓推|折中)/.test(txt)
-        ? 'compromise'
-        : 'push'
-    const tier: ActionTier = /(强推|严办|铁腕|彻底)/.test(txt) ? 'large' : 'medium'
+  for (const { reform: reformId, stance, tier } of detectReformCommands(txt, Boolean(redeploy || fund))) {
     parsedActions.push({ type: 'ADVANCE_REFORM', reform: reformId, stance, tier })
     reactionNotes.push(
       stance === 'suspend'
@@ -952,7 +951,6 @@ function buildOfflineAudienceDecree(
           ? `「${REFORM_LABELS[reformId]}」改以折中安抚缓推，殿中剑拔弩张之势略缓。`
           : `陛下当庭拍板力推「${REFORM_LABELS[reformId]}」，既得利益诸臣脸色齐变！`,
     )
-    break
   }
 
   // Detect neitang / grain canal
@@ -960,9 +958,20 @@ function buildOfflineAudienceDecree(
     parsedActions.push({ type: 'TRANSFER_NEITANG_TO_TAICANG', tier: 'medium' })
     reactionNotes.push('陛下亲发内帑救急，户部与实干诸臣无不叩首感泣。')
   }
-  if (/(漕运|运河|疏浚|护漕|粮船)/.test(txt)) {
-    parsedActions.push({ type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: 1, tier: 'medium' })
+  if (/(漕运|运河|疏浚|护漕|粮船|河道)/.test(txt)) {
+    const tier = /全力|大举|火速|严护/.test(txt) ? 'large' : 'medium'
+    parsedActions.push({ type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'small', reason: '疏浚护漕' })
+    parsedActions.push({ type: 'ADJUST_GLOBAL', stat: 'grainCanalHealth', sign: 1, tier })
     reactionNotes.push('漕运总督火速领旨疏浚运道、增兵护卫粮船。')
+  }
+
+  if (relieve) {
+    parsedActions.push({ type: 'RELIEF_DISASTER', region: relieve, tier: 'medium' })
+    reactionNotes.push(`户部领旨赈济${REGION_LABELS[relieve]}。`)
+  }
+  if (fund) {
+    parsedActions.push({ type: 'FUND_ARMY', army: fund, tier: 'medium' })
+    reactionNotes.push(`户部领旨给${ARMY_LABELS[fund]}发饷。`)
   }
 
   if (isFiscalOverreach && parsedActions.length === 0) {
@@ -999,30 +1008,7 @@ function buildOfflineAudienceDecree(
     }
   }
 
-  // Fallback to best-matching preset decree with relationship/memory flavor
-  const matchedPreset =
-    audience.fallbackDecrees.find((d) => {
-      const keywords = d.label.slice(0, 8)
-      return txt.includes(keywords.slice(0, 2)) || txt.includes(keywords.slice(2, 4))
-    }) ?? audience.fallbackDecrees[0]
-
-  const baseOutcome =
-    matchedPreset?.outcomeText ??
-    `众臣听罢陛下「${txt.slice(0, 24)}」之圣裁，齐声山呼领旨退班。`
-  const memoryPostscript =
-    rivalPairs.length > 0
-      ? `（出殿后，${rivalPairs[0].a.name}与${rivalPairs[0].b.name}各自冷哼一声，拂袖分道而去。）`
-      : topMemory && state.chillingEffect >= 50
-        ? `（诸臣犹记${topMemory.dateLabel}「${clipText(topMemory.summary, 20)}」之旧账，退班之时无不神色凝重。）`
-        : ''
-
-  return {
-    validity: 'valid',
-    outcomeSummary: `${baseOutcome}${memoryPostscript}`,
-    actions: matchedPreset?.actions ?? [{ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 3 }],
-    chronicleNote: `乾清宫廷议「${audience.topic.slice(0, 14)}」，帝亲断施行。`,
-    usedAI: false,
-  }
+  return revise('司礼监未能辨明旨意。请改拟，或直接点选上方圣裁。')
 }
 
 function buildOfflineDebateRoundResult(
@@ -1454,12 +1440,14 @@ export async function concludeAudienceByDecree(
   finalDecreeText: string,
 ): Promise<{
   validity: AudienceDecreeValidity
+  needsRevision?: string
   outcomeSummary: string
   actions: WhitelistedAction[]
   chronicleNote: string
   usedAI: boolean
 }> {
-  if (!isAIConfigured(config) || !config.layers.audience) {
+  if (!isAIConfigured(config) || !config.layers.audience || requestsDeferral(finalDecreeText) ||
+      audience.fallbackDecrees.some((d) => decreeKey(d.label) === decreeKey(finalDecreeText))) {
     return buildOfflineAudienceDecree(state, audience, finalDecreeText)
   }
 

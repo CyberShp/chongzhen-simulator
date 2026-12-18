@@ -1,14 +1,26 @@
+import { choiceBlockReason, deskChoices } from '../engine/cabinetDraft'
 import type {
   ActionTier,
   AIConfig,
-  ArmyId,
   GameState,
   Memorial,
-  ReformId,
-  RegionId,
+  MemorialChoice,
   WhitelistedAction,
 } from '../engine/types'
 import { callChatCompletion, extractJsonObject, isAIConfigured } from './client'
+import {
+  affirmativeClauses,
+  ambiguousDiscipline,
+  conflictingOrders,
+  decreeKey,
+  detectReformCommands,
+  disciplinaryMeasure,
+  isAuditOnly,
+  militaryAndRelief,
+  requestsAudit,
+  requestsDeferral,
+  wantsApproval,
+} from './decreeIntent'
 import { formatMemoriesForPrompt, selectRelevantMemories } from './memory'
 import {
   ACTION_CATALOG_PROMPT,
@@ -25,75 +37,29 @@ import {
 
 export interface RescriptJudgeResult {
   judgment: RescriptJudgment
+  // Resolved from this memorial only, never from generated JSON.
+  matchedChoice?: MemorialChoice
   usedAI: boolean
   errorNote?: string
 }
 
 const MAGIC_CHEAT_PATTERN = SHARED_MAGIC_CHEAT_PATTERN
 
-function detectRedeployCommand(
-  txt: string,
-  memorial: Memorial,
-): { army: ArmyId; destination: RegionId } | null {
-  const hasMoveVerb =
-    /(调|回援|驰援|进驻|移防|南下|北上|入卫|赴援|抽调|增援|开拔|移师|勤王|西进|东援)/.test(txt)
-  if (!hasMoveVerb) return null
-
-  let destination: RegionId | null = null
-  if (/(辽东|山海关|宁远|关外|锦州)/.test(txt)) destination = 'liaodong'
-  else if (/(京畿|京师|北京|勤王|入卫|京城)/.test(txt)) destination = 'jingji'
-  else if (/(中原|河南|陕西|洛阳|西安|陕豫|剿贼|剿寇)/.test(txt)) destination = 'central'
-  else if (/(南京|金陵|留都|南直隶)/.test(txt)) destination = 'nanjing'
-  else if (/(江南|苏杭|苏州|松江|东南)/.test(txt)) destination = 'jiangnan'
-
-  if (!destination) return null
-
-  let army: ArmyId | null = null
-  if (/(关宁|辽东军|宁远军|吴三桂|山海兵)/.test(txt)) army = 'guanning'
-  else if (/(秦军|陕军|潼关|孙传庭|剿匪军)/.test(txt)) army = 'qinjun'
-  else if (/(京营|三大营|禁军|御林)/.test(txt)) army = 'jingying'
-  else if (/(乡勇|团练|义勇|民壮)/.test(txt)) army = 'militia'
-  else if (/(大军|兵马|边军|官军|精锐|部众)/.test(txt)) {
-    army = memorial.groundTruth.army ?? 'guanning'
+function matchTicket(state: GameState, memorial: Memorial, text: string) {
+  const eligible = (c: MemorialChoice) => !choiceBlockReason(state, memorial, c)
+  const key = decreeKey(text)
+  const matches = deskChoices(state, memorial).filter((c) => decreeKey(c.stampText) === key || decreeKey(c.label) === key)
+  if (!matches.length) return wantsApproval(text) ? memorial.choices.find(eligible) ?? null : undefined
+  if (key === '准' && matches.length === 1 && matches[0].blockedByHighSuspicion &&
+      state.emperor.suspicion >= 75 && !matches[0].requiresAudited) {
+    const alternatives = memorial.choices.filter(eligible)
+    return alternatives.length === 1 ? alternatives[0] : null
   }
-
-  if (!army) return null
-  return { army, destination }
+  return matches.length === 1 && eligible(matches[0]) ? matches[0] : null
 }
 
-function detectReformCommands(
-  txt: string,
-  isRedeploy: boolean,
-): Array<{ reform: ReformId; stance: 'push' | 'compromise' | 'suspend'; tier: ActionTier }> {
-  const matched: ReformId[] = []
-  if (/(开海|海禁|海贸|番银|市舶)/.test(txt)) matched.push('maritime_trade')
-  if (/(商税|清丈|田赋清丈|工商税|江南税)/.test(txt)) matched.push('commercial_tax')
-  if (/(火器|西学|红夷|大炮|农政|天工|洋炮|佛郎机)/.test(txt)) matched.push('western_firearms')
-  if (/(宗禄|宗室|亲王禄|藩王|裁禄|减禄)/.test(txt)) matched.push('clan_stipend_cut')
-  if (
-    /(京营|三大营|空饷)/.test(txt) &&
-    (!isRedeploy || /(整顿|清查|空饷|裁汰|改制|核查|变法|革新|裁撤)/.test(txt))
-  ) {
-    matched.push('jingying_overhaul')
-  }
-
-  if (matched.length === 0) return []
-
-  let stance: 'push' | 'compromise' | 'suspend' = 'push'
-  if (/(停办|暂缓|停止|作罢|撤回|缓行|暂停|叫停|废止|罢停)/.test(txt)) {
-    stance = 'suspend'
-  } else if (/(妥协|安抚|折中|循序|体恤|让步|减阻|缓推|宽限|柔和)/.test(txt)) {
-    stance = 'compromise'
-  }
-
-  let tier: ActionTier = 'medium'
-  if (/(强推|严办|彻底|大举|全力|雷霆|死令|严令|不惜代价|铁腕)/.test(txt)) {
-    tier = 'large'
-  } else if (/(小试|试行|微调|略行|先试)/.test(txt)) {
-    tier = 'small'
-  }
-
-  return matched.slice(0, 2).map((reform) => ({ reform, stance, tier }))
+function revise(reason: string): RescriptJudgment {
+  return { validity: 'valid', stampSummary: '请改拟', actions: [], ministerResponse: reason, chronicleNote: '' }
 }
 
 /**
@@ -105,10 +71,10 @@ export function fallbackJudgeRescript(
   memorial: Memorial,
   rescriptText: string,
 ): RescriptJudgment {
-  const txt = rescriptText.trim()
+  const original = rescriptText.trim()
 
   // Anti-cheat absurd / anachronistic detection even offline!
-  if (MAGIC_CHEAT_PATTERN.test(txt)) {
+  if (MAGIC_CHEAT_PATTERN.test(original)) {
     return {
       validity: 'absurd_magic',
       stampSummary: '圣意难测·众臣惊愕',
@@ -118,32 +84,54 @@ export function fallbackJudgeRescript(
       ],
       ministerResponse:
         '司礼监与户部尚书捧着朱批面面相觑，半晌方战战兢兢叩首泣奏：“陛下此语惊世骇俗，非臣下凡胎肉眼所能办到……太仓空空如也，纵有圣旨亦难凭空变出神兵利器与亿万雪花银，伏乞陛下保重龙体、明示可行方略！”',
-      chronicleNote: `帝朱批「${txt.slice(0, 18)}」，言辞奇谲，群臣惶惑莫能奉行。`,
+      chronicleNote: `帝朱批「${original.slice(0, 18)}」，言辞奇谲，群臣惶惑莫能奉行。`,
     }
   }
 
+  const ticket = matchTicket(state, memorial, original)
+  if (ticket === null) return revise('这道签条尚不可用，请先核对本折可选的批法。')
+  if (ticket) {
+    return {
+      validity: 'valid', stampSummary: ticket.stampText, ministerResponse: ticket.responseText,
+      chronicleNote: ticket.chronicleText,
+      actions: sanitizePlayerDecreeActions('valid', ticket.actions.flatMap((action) => {
+        const parsed = PlayerDecreeActionSchema.safeParse(action)
+        return parsed.success ? [parsed.data] : []
+      })),
+    }
+  }
+  if (conflictingOrders(original)) return revise('旨意有歧义，请明确一项处置后再发。')
+  if (requestsDeferral(original)) return revise('此折暂留御案，未发中旨。')
+  const affirmative = affirmativeClauses(original)
+  if (!affirmative) return revise('未发中旨。请明示要办的差事，或直接点选签条。')
+  // An audit's subject is not a second order. “核查京营空饷” must not start a reform.
+  const clauses = affirmative.split('，')
+  const audit = clauses.some(requestsAudit)
+  if (audit && !isAuditOnly(original)) return revise('请先单批密查，待呈报后再行裁决。')
+  const txt = clauses.filter((clause) => !requestsAudit(clause)).join('，')
+
   const actions: WhitelistedAction[] = []
   const responseParts: string[] = []
-  const targetMinisterId = memorial.groundTruth.involvedMinisterId ?? memorial.senderId
+  const named = Object.values(state.ministers).filter((m) => txt.includes(m.name))
+  const targetMinisterId = named[0]?.id ?? memorial.groundTruth.involvedMinisterId ?? memorial.senderId
 
-  // 1. Minister discipline & intelligence
-  if (/(杀|斩|凌迟|处死|正法)/.test(txt)) {
-    actions.push({
-      type: 'DISCIPLINE_MINISTER',
-      ministerId: targetMinisterId,
-      measure: 'execute',
-    })
-    responseParts.push('锦衣卫轰然领旨，殿外一片死寂，百官无不股栗变色。')
-  } else if (/(抄家|籍没|吐银|掏银|捐输)/.test(txt)) {
-    actions.push({
-      type: 'DISCIPLINE_MINISTER',
-      ministerId: targetMinisterId,
-      measure: 'confiscate',
-    })
-    responseParts.push('钦差奉旨入府核查私产，抄出若干银两归入库房，朝野震动。')
-  } else if (/(下狱|拿问|锦衣卫|密查|东厂|暗访)/.test(txt)) {
+  // An investigation, an arrest and an execution are different instructions.
+  // When the target is unclear, never punish the sender by default.
+  const measure = disciplinaryMeasure(txt)
+  if (measure) {
+    if (audit || ambiguousDiscipline(original, named.length)) {
+      return revise('请写明要处分的一名臣子。若须先查明案情，可单批「密查」。')
+    }
+    const minister = named[0]
+    if (['dead', 'executed', 'defected'].includes(minister.status) || minister.availableFromTurn > state.turn) {
+      return revise(`${minister.name}此时无法受处分，请核对臣籍。`)
+    }
+    actions.push({ type: 'DISCIPLINE_MINISTER', ministerId: minister.id, measure })
+    const verb = { execute: '处决', confiscate: '抄没家产并收监', imprison: '收押', dismiss: '革职' }[measure]
+    responseParts.push(`奉旨将${minister.name}${verb}。`)
+  } else if (audit) {
     actions.push({ type: 'LAUNCH_SECRET_AUDIT', targetDesc: memorial.title.slice(0, 14) })
-    responseParts.push('东厂与锦衣卫领命星夜暗访核实，满朝文官神色各异。')
+    responseParts.push('东厂与锦衣卫奉旨核查，本折密报呈御前。')
   }
 
   // 2. Grudge / scapegoat / broken promise recording
@@ -174,7 +162,9 @@ export function fallbackJudgeRescript(
   }
 
   // 3. Cross-region troop redeployment (REDEPLOY_ARMY)
-  const redeploy = detectRedeployCommand(txt, memorial)
+  const order = militaryAndRelief(txt, memorial.groundTruth)
+  if (!order) return revise('请分旨写清所调、所饷的一军或受赈的一地。')
+  const { redeploy, fund, relieve } = order
   if (redeploy) {
     const currentRegion = state.armies[redeploy.army]?.region
     actions.push({
@@ -190,7 +180,7 @@ export function fallbackJudgeRescript(
   }
 
   // 4. Multi-stage reforms (ADVANCE_REFORM)
-  const reformCmds = detectReformCommands(txt, Boolean(redeploy))
+  const reformCmds = detectReformCommands(txt, Boolean(redeploy || fund))
   for (const cmd of reformCmds) {
     actions.push({
       type: 'ADVANCE_REFORM',
@@ -241,21 +231,21 @@ export function fallbackJudgeRescript(
     actions.push({ type: 'TRANSFER_NEITANG_TO_TAICANG', tier: 'medium' })
     responseParts.push('户部闻圣上自发内帑救急，无不叩首感泣。')
   }
-  if (/(赈灾|放粮|救灾|施粥)/.test(txt)) {
+  if (relieve) {
     actions.push({
       type: 'RELIEF_DISASTER',
-      region: memorial.groundTruth.region ?? 'central',
+      region: relieve,
       tier: 'medium',
     })
-    responseParts.push('赈粮旨意星夜发往灾区，黎民稍见生机。')
+    responseParts.push(`赈粮旨意星夜发往${REGION_LABELS[relieve]}，黎民稍见生机。`)
   }
-  if (/(发饷|补饷|军饷|犒军)/.test(txt)) {
+  if (fund) {
     actions.push({
       type: 'FUND_ARMY',
-      army: memorial.groundTruth.army ?? 'guanning',
+      army: fund,
       tier: 'medium',
     })
-    responseParts.push('军饷拨付文书飞递边营，将士士气微振。')
+    responseParts.push(`军饷拨付文书飞递${ARMY_LABELS[fund]}，将士士气微振。`)
   }
   if (/(减半|核减|三成|少拨)/.test(txt)) {
     actions.push({ type: 'ALLOCATE_SILVER', treasury: 'taicang', direction: 'spend', tier: 'tiny' })
@@ -264,41 +254,16 @@ export function fallbackJudgeRescript(
   } else if (/(议和|缓兵|和谈)/.test(txt)) {
     actions.push({ type: 'POLICY_TOGGLE', policy: 'secret_peace', value: true })
     responseParts.push('兵部密领款议机宜，诚惶诚恐嘱咐左右万勿走漏风声。')
-  } else if (/(南迁|金陵|南京)/.test(txt) && !redeploy) {
+  } else if (/(南迁|迁都南京|迁都金陵)/.test(txt) && !redeploy) {
     actions.push({ type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true })
     responseParts.push('留都筹备暗中启动，朝堂内外顿起阵阵微词。')
-  } else if (/(准|照办|可行|恩准)/.test(txt) && actions.length === 0) {
-    const eligibleChoice = memorial.choices.find(
-      (c) =>
-        (!c.requiresAudited || memorial.audited) &&
-        !(c.blockedByHighSuspicion && state.emperor.suspicion >= 75),
-    )
-    if (eligibleChoice) {
-      const safeChoiceActions = eligibleChoice.actions.filter(
-        (a) => PlayerDecreeActionSchema.safeParse(a).success,
-      )
-      actions.push(...safeChoiceActions.slice(0, 3))
-      responseParts.push(eligibleChoice.responseText)
-    }
-  } else if (/(驳|不准|留中|滚|休想)/.test(txt) && actions.length === 0) {
+  } else if (/驳回|驳斥|驳奏|^驳$/.test(txt) && actions.length === 0) {
     actions.push({ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 2 })
-    actions.push({
-      type: 'FACTION_SHIFT',
-      faction: memorial.senderFaction,
-      stat: 'satisfaction',
-      sign: -1,
-      tier: 'small',
-    })
-    responseParts.push(`${memorial.senderName}接过驳回朱批，面色铁青叩首退下。`)
+    actions.push({ type: 'FACTION_SHIFT', faction: memorial.senderFaction, stat: 'satisfaction', sign: -1, tier: 'small' })
+    responseParts.push(`${memorial.senderName}接过驳回朱批，叩首退下。`)
   }
 
-  if (actions.length === 0) {
-    actions.push({ type: 'EMPEROR_TRAIT', trait: 'diligence', delta: 2 })
-    actions.push({ type: 'EMPEROR_TRAIT', trait: 'prestige', delta: 1 })
-    responseParts.push(
-      `司礼监恭谨誊录御批交内阁票拟施行。${memorial.senderName}捧读再三，叹道：“圣意渊深，臣当细细揣摩奉行。”（提示：配置 AI 接口后，可由大模型深度理解任意复杂朱批并生成专属朝臣博弈反应。）`,
-    )
-  }
+  if (!actions.length) return revise('司礼监未能辨明旨意，请改拟或点选内阁签条。')
 
   // Subtle historical-memory tremor in offline response when emperor has high chillingEffect or past executions
   const focusIds = [
@@ -318,7 +283,7 @@ export function fallbackJudgeRescript(
 
   const tappedNeitang = /(内帑|私房|私银)/.test(txt) && state.fiscal.neitang >= 10
   const fiscalOverreach =
-    !tappedNeitang && state.fiscal.taicang <= 5 && /(发饷|赈灾|拨银|疏浚)/.test(txt)
+    !tappedNeitang && state.fiscal.taicang <= 5 && (!!fund || !!relieve || /拨银|疏浚/.test(txt))
 
   const validity = fiscalOverreach ? 'overreach_fiscal' : 'valid'
   const safeParsed = actions
@@ -328,10 +293,10 @@ export function fallbackJudgeRescript(
 
   return {
     validity,
-    stampSummary: txt.slice(0, 14) + (txt.length > 14 ? '…' : ''),
+    stampSummary: original.slice(0, 14) + (original.length > 14 ? '…' : ''),
     actions: sanitizePlayerDecreeActions(validity, safeParsed),
     ministerResponse: responseParts.join(' '),
-    chronicleNote: `帝御笔亲批「${txt.slice(0, 26)}」。`,
+    chronicleNote: `帝御笔亲批「${original.slice(0, 26)}」。`,
   }
 }
 
@@ -354,8 +319,11 @@ export async function judgeCustomRescript(
     }
   }
 
-  if (!isAIConfigured(config) || !config.layers.rescript) {
+  const ticket = matchTicket(state, memorial, safeRescript)
+  const localAudit = isAuditOnly(safeRescript)
+  if (localAudit || ticket !== undefined || requestsDeferral(safeRescript) || !isAIConfigured(config) || !config.layers.rescript) {
     return {
+      matchedChoice: ticket ?? undefined,
       judgment: fallbackJudgeRescript(state, memorial, safeRescript),
       usedAI: false,
     }

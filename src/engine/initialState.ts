@@ -5,7 +5,8 @@ import { formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { applyMandateToState } from './mandates'
 import { CURRENT_SAVE_VERSION } from './migrate'
 import { createInitialReforms } from './reforms'
-import { applyScenarioPreset } from './scenarios'
+import { restoreMinisterFates } from './personnel'
+import { applyScenarioPreset, scenarioFunds } from './scenarios'
 import { buildTurnSnapshot, calculateActionPoints } from './turnResolver'
 import type { Difficulty, GameState, ImperialMandateId, ScenarioId } from './types'
 import {
@@ -42,8 +43,7 @@ export function createInitialGameState(
     maxActionPoints: 3,
 
     fiscal: {
-      taicang: isHell ? 55 : 85,
-      neitang: isHell ? 95 : 130,
+      ...scenarioFunds(scenarioId, difficulty),
       sanxiangLevel: 1, // 开局已有万历末年至天启的辽饷
       maritimeTradeOpen: false,
       commercialTaxActive: false,
@@ -110,7 +110,7 @@ export function createInitialGameState(
         id: 'eunuch',
         name: '阉党与厂卫',
         shortName: '厂卫阉党',
-        description: '开局权势熏天，擅密查情报与抄家办脏活，然贪墨严重。',
+        description: '掌管宫禁，擅密查情报与抄家办脏活，然贪墨严重。',
         influence: 68,
         satisfaction: 52,
       },
@@ -126,7 +126,7 @@ export function createInitialGameState(
         id: 'pragmatists',
         name: '实干与边军派',
         shortName: '实干边军',
-        description: '袁崇焕、毕自严、徐光启、孙传庭等务实干臣，缺党羽靠山而易遭弹劾。',
+        description: '重实务的文臣与边军将领，缺党羽靠山而易遭弹劾。',
         influence: 46,
         satisfaction: 56,
       },
@@ -295,8 +295,9 @@ export function createInitialGameState(
 
   // Compute baseline Grand Canal health before layering mandate & scenario modifiers
   baseState.grainCanalHealth = computeGrainCanalHealth(baseState)
-  applyMandateToState(baseState, mandate)
   applyScenarioPreset(baseState, scenarioId)
+  applyMandateToState(baseState, mandate)
+  restoreMinisterFates(baseState)
 
   // Compute derived rates and action points after mandate & scenario adjustments
   baseState.fiscal.corruptionRate = computeCorruptionRate(baseState)

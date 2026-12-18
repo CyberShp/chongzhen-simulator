@@ -1827,6 +1827,44 @@ select {
   margin-bottom: 12px;
 }
 
+.inquest-paper {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid #396a60;
+  background: rgba(52, 99, 89, .07);
+  color: #274941;
+  font: 0.82rem/1.7 var(--font-serif);
+}
+.inquest-paper summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.inquest-selects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 6px;
+  margin: 8px 0;
+}
+.inquest-paper .mini-select {
+  color: #392b19;
+  background: #fff7e6;
+  border-color: #b7a17e;
+}
+.inquest-record {
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px dashed #b6b296;
+}
+.inquest-record em {
+  color: #862b1e;
+  font-style: normal;
+  font-weight: 700;
+}
+.inquest-record small { font-weight: 700; font-size: .77rem; }
+.inquest-paper p, .court-inquest p { margin: 5px 0; }
+.court-inquest { font-size: .8rem; line-height: 1.6; color: var(--ink-secondary); }
+.court-petition { color: #ffb7a0; padding: 4px 0 10px; border-bottom: 1px solid #745137; }
+
 .audit-report-box {
   padding: 10px 13px;
   border-radius: 4px;
@@ -2012,6 +2050,20 @@ select {
   border-color: #9d2820;
   box-shadow: 0 0 0 2px rgba(157, 40, 32, 0.14);
 }
+
+.rescript-review {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-left: 3px solid #9d2820;
+  background: #fff9ed;
+  color: #402c1d;
+  font-size: 0.85rem;
+  line-height: 1.65;
+}
+
+.rescript-review strong { color: #90251e; }
+.rescript-review ul { margin: 4px 0; padding-left: 1.3em; }
+.rescript-review p { margin: 0; font-size: 0.77rem; color: #694c36; }
 
 .rescript-footer {
   margin-top: 8px;

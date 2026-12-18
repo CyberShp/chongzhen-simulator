@@ -87,7 +87,7 @@ export function TopBar() {
           <div className="top-era-badge">
             <div className="top-era-title">
               <span>{dateLabel}</span>
-              <span className="top-era-turn">第 {game.turn} / 67 季</span>
+              <span className="top-era-turn" title="第 67 季为崇祯十七年春，分母为最晚结算季">第 {game.turn} / {game.maxTurns} 季</span>
               {game.ironman && (
                 <span className="top-ironman-pill" title="铁人鉴证模式：禁止上季回档与中途读档">
                   <ShieldAlert size={11} />
@@ -324,7 +324,7 @@ export function TopBar() {
           type="button"
           className="btn btn-ghost-dark top-icon-btn"
           onClick={() => setShowOnboarding(true)}
-          title="查看天启七年初登大宝御政指引"
+          title="查看御政指引"
           aria-label="打开新手引导"
         >
           <HelpCircle size={14} />

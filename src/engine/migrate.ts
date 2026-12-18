@@ -1,3 +1,5 @@
+import { restoreMinisterFates } from './personnel'
+import { dismissInvalidSessions } from './courtPolitics'
 import { createInitialMinisters } from '../data/ministers'
 import { computeCorruptionRate, computeExecutionEfficiency } from './actions'
 import { clamp, formatImperialDate } from './dateUtils'
@@ -115,6 +117,7 @@ export function migrateGameState(raw: GameState): GameState {
       if (!existing) {
         state.ministers[id] = tpl
       } else {
+        if (!Number.isFinite(existing.availableFromTurn)) existing.availableFromTurn = tpl.availableFromTurn
         if (!Array.isArray(existing.rivals)) {
           existing.rivals = tpl.rivals ? [...tpl.rivals] : []
         }
@@ -239,13 +242,10 @@ export function migrateGameState(raw: GameState): GameState {
     state.grainCanalHealth = clamp(Math.round(state.grainCanalHealth), 0, 100)
   }
 
+  restoreMinisterFates(state)
   state.fiscal.corruptionRate = computeCorruptionRate(state)
-
-  if (typeof state.executionEfficiency !== 'number' || Number.isNaN(state.executionEfficiency)) {
-    state.executionEfficiency = computeExecutionEfficiency(state)
-  } else {
-    state.executionEfficiency = Number(clamp(state.executionEfficiency, 0.45, 1.05).toFixed(2))
-  }
+  dismissInvalidSessions(state)
+  state.executionEfficiency = computeExecutionEfficiency(state)
 
   // Backfill V3.0 fields seamlessly onto older v1/v2 saves
   if (

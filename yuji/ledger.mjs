@@ -69,9 +69,39 @@ function ledWageCap(s) {
   return Math.max(0, ledCash(m.wagesDue + (s.turn === 1 ? 1 : 3) * ledPay - ledOpen(m, 'wage')))
 }
 
+// 钱粮批法、回执和逐日结算共用同一份日程。当地开仓与邻镇急借走直递，不候阁票。
+function ledSchedule(m, fx) {
+  const draft = Math.max(1, Math.round(fx.days ?? 12))
+  const ticket = m.day + draft
+  const trip = (ready, days = 0, delay = 0) => ({ ready, days, delay })
+  return {
+    draft, ticket,
+    road: trip(ticket, 36, fx.guard || fx.cao ? 0 : 4),
+    sea: trip(ticket, 20),
+    market: trip(ticket, 14),
+    audit: trip(ticket + 8 + (fx.bi ? 2 : 6)),
+    reject: trip(ticket + 8),
+    works: trip(ticket + 40 - (fx.xu || 0) * 7),
+    near: trip(m.day + 8, 9),
+    local: trip(m.day + (fx.lu ? 3 : 7)),
+  }
+}
+
+// 官道运力按旬分配。未装车前只能报最快日期，装车后按实际出发日计算。
+function ledArrival(route, depart = route.ready) {
+  return depart + route.days + route.delay
+}
+
+function ledNeedsAudit(m, order) {
+  return !order.check && ['wage', 'reward'].includes(order.kind) &&
+    !m.orders.some(other => other.kind === 'audit' && other.id > order.id)
+}
+
 function ledOffer(s, fx) {
   const m = s.money
-  const days = Math.max(1, Math.round(fx.days ?? 12))
+  const schedule = ledSchedule(m, fx)
+  const { draft, road, local } = schedule
+  const roadNote = `拟票${draft}日，官道${road.days}日${road.delay ? '，另候接应' + road.delay + '日' : ''}。首车最快第${ledArrival(road)}日到，候车另计。`
   const wage = Math.min(13.5, ledWageCap(s))
   const aid = Math.min(4, m.store)
   const escort = (fx.guard || 0) + (fx.cao || 0)
@@ -84,18 +114,19 @@ function ledOffer(s, fx) {
     ? `${fund === 'military' ? '新饷' : '太仓'}少${ledNum(cost - m[fund])}万两` : ''
   const review = Boolean(fx.check || fx.bi > 0 || (fx.commander === 'sun' && fx.sun > 0 && fx.support > 0))
   const credit = Math.floor(Math.min(27, 396 * ledSeasons[s.turn] * 0.9 * 0.3))
-  const wageChoice = ledChoice('pay', `拨营饷${wage}万`, `新饷出银。旧欠先偿，${review ? '附独立验册' : '无对册，末四分之一须候勘'}。`, !wage ? '本季应发已尽数列票' : shortage(wage))
-  const both = ledChoice('both', `发饷${wage}万，运粮9万石`, `共支新饷${wage + 9}万，先装粮。银粮同路，可能分旬出发。`, !wage ? '饷已列票，可另派粮车' : shortage(wage + 9))
-  const land = ledChoice('land', '京仓购运九万石', `新饷支9万，拟票约${days}日，官道再走36日。`, shortage(9))
-  const sea = ledChoice('sea', '海运六万石', `新饷支${seaCost}万，含船价${escort ? '，已有护航' : '和另雇护航'}。自天津装船，批后20日可到。`, shortage(seaCost))
-  const near = ledChoice('near', '向邻镇借六万石', '飞递八日，邻仓车行九日。借出即减邻镇储粮，须日后运还。', m.neighbour < 6 ? '邻镇余粮不足' : '')
+  const wageChoice = ledChoice('pay', `拨营饷${wage}万`, `新饷出银。旧欠先偿，${review ? '附独立验册' : '无对册，末四分之一须候勘'}。` + roadNote, !wage ? '本季应发已尽数列票' : shortage(wage))
+  const both = ledChoice('both', `发饷${wage}万，运粮9万石`, `共支新饷${wage + 9}万。先装粮，银队可能顺延。` + roadNote, !wage ? '饷已列票，可另派粮车' : shortage(wage + 9))
+  const land = ledChoice('land', '京仓购运九万石', '新饷支9万。' + roadNote, shortage(9))
+  const sea = ledChoice('sea', '海运六万石', `新饷支${seaCost}万，含船价${escort ? '，已有护航' : '和另雇护航'}。拟票${draft}日，自天津航行${schedule.sea.days}日，第${ledArrival(schedule.sea)}日到营。`, shortage(seaCost))
+  const near = ledChoice('near', '向邻镇借六万石', `飞递${schedule.near.ready - m.day}日，邻仓车行${schedule.near.days}日，第${ledArrival(schedule.near)}日到营。借粮须运还。`, m.neighbour < 6 ? '邻镇余粮不足' : '')
   const wait = ledChoice('wait', '暂缓，照旧案办', '旧令继续走，新款不拨，已欠的仍挂在账上。')
-  const pending = m.orders.some(o => !o.check && ['wage', 'reward'].includes(o.kind) &&
-    !m.orders.some(other => other.kind === 'audit' && other.id > o.id))
-  const audit = ledChoice('audit', '遣人赴营对册', `比对库票、原册和领状，批后${8 + (fx.bi ? 2 : 6)}日可解旧票疑款。`, pending ? '' : '暂无缺册银票，或已遣人核对')
-  const granary = ledChoice('store', `就地开仓${aid}万石`, `赈册先行，${fx.lu ? 3 : 7}日到户。县仓现存${m.store}万石。`, aid ? '' : '县仓已空')
-  const market = ledChoice('market', '向邻县买粮', ship ? `太仓支${cost}万，按常价${ledNum(price)}倍买${ship}万石。批后14日运到。` : '本季商粮已尽。', !ship ? '无粮可买' : shortage(cost, 'treasury'))
-  return { days, wage, aid, seaCost, ship, price, cost, repay, shortage, review, credit, wageChoice, both, land, sea, near, wait, audit, granary, market }
+  const pending = m.orders.some(o => ledNeedsAudit(m, o))
+  const audit = ledChoice('audit', '遣人赴营对册', pending
+    ? `拟票${draft}日，递送和比勘共${schedule.audit.ready - schedule.ticket}日，第${schedule.audit.ready}日核旧票。银未到营仍须等候。`
+    : '比对库票、原册和领状。', pending ? '' : '暂无缺册银票，或已遣人核对')
+  const granary = ledChoice('store', `就地开仓${aid}万石`, `赈册先行，${local.ready - m.day}日送达，第${local.ready}日到户。县仓现存${m.store}万石。`, aid ? '' : '县仓已空')
+  const market = ledChoice('market', '向邻县买粮', ship ? `太仓支${cost}万，按常价${ledNum(price)}倍买${ship}万石。拟票${draft}日，运粮${schedule.market.days}日，第${ledArrival(schedule.market)}日到户。` : '本季商粮已尽。', !ship ? '无粮可买' : shortage(cost, 'treasury'))
+  return { schedule, roadNote, wage, aid, seaCost, ship, price, cost, repay, shortage, review, credit, wageChoice, both, land, sea, near, wait, audit, granary, market }
 }
 
 export function ledgerCases(s, fx = {}) {
@@ -108,7 +139,7 @@ export function ledgerCases(s, fx = {}) {
   const verify = `边赏许${m.rewardPromised}万，已支${m.rewardIssued}万，实领${m.rewardPaid}万。营饷另欠${m.wagesDue}万。`
   const foodVoices = [['仓官', '京仓运价低，车若赶到，人早已饿了几日。'], ['邻镇守备', `此地只余${m.neighbour}万石，借粮须写还期。`]]
   if (s.turn === 1) return [ledCase('led-reward', '五十四万两，谁先让出库银', '户部堂官', '户部', '登极恩赏',
-    `${reserve}下旬常项例支18万。工部修仓20万、光禄寺3万、顺天府税契1万可借。赏银与正饷分册，批下后仍要候车、验领。`,
+    `${reserve}下旬常项例支18万。工部修仓20万、光禄寺3万、顺天府税契1万可借。赏银与正饷分册，到营后须验领。${a.roadNote}`,
     '许不许每兵二两的恩赏？',
     [['工部', '二十万一动，修仓就得搁置。入冬每旬少两运位。'], ['经饷官', '恩赏可以示信，不能把宁远两个月旧饷抹掉。']],
     [ledChoice('full', '四处筹足五十四万', '太仓出30万，三处出24万。若只剩6万，下旬例支缺12万。', shortage(30, 'treasury')),
@@ -126,16 +157,16 @@ export function ledgerCases(s, fx = {}) {
   if (s.turn === 3) return [
     ledCase('led-seed', '种粮下地，还是入锅', '陕西布政使', '陕西', '春耕', `${village}另存种粮${m.seed}万石。`, '如何保住这一茬？',
       [['里长', '吃了种粮，秋天就无从交租。'], ['水利官', '修渠须赶在结穗前，已经失去的收成补不回。']],
-      [ledChoice('works', '拨银修渠，留种下田', '太仓出4万雇工，修成后减轻三分之一旱损。', shortage(4, 'treasury')),
+      [ledChoice('works', '拨银修渠，留种下田', `太仓出4万。拟票${a.schedule.draft}日，第${a.schedule.works.ready}日完工，减轻三分之一旱损。`, shortage(4, 'treasury')),
        ledChoice('sow', '留种春播', '保住种粮，秋成看旱情和留下的农户。'),
-       ledChoice('eat', '种粮开粥厂', '动用1.5万石救急，样县此茬无种可播。')]),
+       ledChoice('eat', '种粮开粥厂', `动用1.5万石救急，第${a.schedule.local.ready}日到户，样县此茬无种可播。`)]),
     ledCase('led-spring', '开春接济关外', '经饷主事', '户部', '军需', camp, '银粮跟着哪一队走？', foodVoices, [both, near, sea, wait]),
   ]
   if (s.turn === 4) return [
     ledCase('led-road', '关外续粮，车船孰先', '辽东巡抚衙门', '辽东', '借粮', camp, '怎样接上这一季口粮？', foodVoices, [land, near, sea, wait]),
     ledCase('led-roll', '守兵再请清饷', '兵部职方司', '兵部', '营册', `${verify}已递请饷书${m.petitions}次。`, '发、查，还是压下请饷书？',
       [['营中书手', '旧册新册对得上，才敢把押下的尾款放出去。'], ['掌印官', '压下具名呈文，军士便会自己找人出头。']],
-      [wageChoice, audit, ledChoice('reject', '压下请饷书', '不出银。两度请饷后仍欠满四月，可能聚哗。', m.petitions < 2 ? '未曾两度请饷' : ''), wait]),
+      [wageChoice, audit, ledChoice('reject', '压下请饷书', `不出银。拟票${a.schedule.draft}日，第${a.schedule.reject.ready}日传到。两度请饷后仍欠满四月，可能聚哗。`, m.petitions < 2 ? '未曾两度请饷' : ''), wait]),
   ]
   return [
     ledCase('led-autumn', '秋收以后，拿什么入仓', '陕西巡按', '陕西', '秋成', `${village}春播${m.sown}万石种，${m.irrigated ? '渠已通' : '未见新渠'}。`, '收成到手后，先留给谁？',
@@ -144,7 +175,7 @@ export function ledgerCases(s, fx = {}) {
        ledChoice('levy', '收粮补县仓', '就本茬收成征至多1.5万石，入县仓，不能再折作太仓银。'), market]),
     ledCase('led-payday', '秋防之前再勾销银粮', '户部经饷官', '户部', '秋防', `${camp}邻镇尚待归粮${m.borrowed}万石。`, '最后这批运力用在哪里？',
       [['经饷官', '若又拖一季，军士仍须追问。'], ['管粮官', '邻镇拨来的粮，也得有人运回。']],
-      [both, wageChoice, ledChoice('repay', `购还邻镇${a.repay}万石`, '由新饷购粮运往邻仓，抵仓才销借券。', a.repay ? shortage(a.repay) : '无未办借券'), wait]),
+      [both, wageChoice, ledChoice('repay', `购还邻镇${a.repay}万石`, '由新饷购粮，抵仓才销借券。' + a.roadNote, a.repay ? shortage(a.repay) : '无未办借券'), wait]),
   ]
 }
 
@@ -157,39 +188,41 @@ export function ledgerActions(s, fx = {}) {
     ledChoice('transfer', '常项挪给新饷', '太仓转9万到新饷。原定例支不减。', a.shortage(9, 'treasury')),
     ledChoice('credit', `借商银${a.credit}万济饷`, `以本季未收新饷作保，利五分。首批解银抵京即扣本息${ledCash(a.credit * 1.05)}万。`),
     a.wageChoice,
-    ledChoice('food', '再运军粮六万石', '新饷支6万，官道走36日，沿途须与银队排班。', a.shortage(6)),
+    ledChoice('food', '再运军粮六万石', '新饷支6万，与银队排班。' + a.roadNote, a.shortage(6)),
     a.audit,
     a.granary,
     a.market,
     ledChoice('collect', '催解两账旧欠', '本季末追收本季额征的五分，实收由九成提到九成五。差役挤占本季官道一运位。'),
   ]
-  if (left > 0) items.unshift(ledChoice('balance', `补发恩赏${left}万`, '太仓出银。运输和实领仍要时间。', a.shortage(left, 'treasury')))
-  return items.map(x => ({ ...x, id: 'led-' + x.id, disabled: m.used.includes(`${s.turn}-${x.id}`) ? '本季已办' : x.disabled || '' }))
+  if (left > 0) items.unshift(ledChoice('balance', `补发恩赏${left}万`, '太仓出银，到营后须验领。' + a.roadNote, a.shortage(left, 'treasury')))
+  return items.map(x => {
+    const id = 'led-' + x.id
+    if (!m.used.includes(`${s.turn}-${x.id}`)) return { ...x, id, disabled: x.disabled || '' }
+    // 已办的差事显示当时的回执，换相或加驿后不以新条件重算旧令。
+    const original = s.decisions?.find(d => d.kind === 'extra' && d.pick === id)
+    return { id, label: original?.label ?? x.label, desc: original?.reply ?? '详见收发簿。', disabled: '本季已办' }
+  })
 }
 
 // 按朱批锁下承办条件，署名、押运和核册不会随换人瞬间改写。先扣银或实物，候车款在订单内。
 function ledIssue(s, fx, choice) {
   const m = s.money
   const a = ledOffer(s, fx)
-  const order = (kind, amount, route, ready, cost = 0) => {
+  const order = (kind, amount, route, cost = 0) => {
     const id = m.orders.length + 1
-    const road = route === 'road'
-    const days = { road: 36, near: 9, sea: 20, market: 14, local: 0, audit: 0, works: 0, reject: 0 }[route]
-    const delay = road && !fx.guard && !fx.cao ? 4 : 0
+    const { ready, days, delay } = a.schedule[route]
     const check = a.review
     const reviewDays = Math.max(1, 6 - (fx.bi || 0) - (fx.support || 0) - (fx.commander === 'yuan' ? 1 : 0))
     m.orders.push({ id, kind, amount, route, cost, left: amount, ready, issued: m.day, days, delay, check, reviewDays })
-    return ready + days + delay
+    return ledArrival(a.schedule[route])
   }
-  const ready = m.day + a.days
   const dispatch = (kind, amount, route, cost) => {
     m.military = ledCash(m.military - cost)
-    const eta = order(kind, amount, route, ready, cost)
-    return `新饷支${cost}万，${ledNames[kind]}${amount}${ledUnit(kind)}，最快第${eta}日抵达`
+    const eta = order(kind, amount, route, cost)
+    return `新饷支${cost}万，${ledNames[kind]}${amount}${ledUnit(kind)}，${route === 'road' ? '首车最快' : ''}第${eta}日抵达`
   }
   const release = (kind, amount) => {
-    const date = m.day + (fx.lu ? 3 : 7)
-    order(kind, amount, 'local', date)
+    const date = order(kind, amount, 'local')
     return `先启本地仓${amount}万石，第${date}日到户`
   }
   switch (choice) {
@@ -210,15 +243,15 @@ function ledIssue(s, fx, choice) {
       m.rewardStatus = '限冬末领齐'
       m.rewardPromised = 54
       m.rewardIssued = amount
-      const eta = order('reward', amount, 'road', ready, amount)
+      const eta = order('reward', amount, 'road', amount)
       return `太仓出${treasury}万，工部、光禄、税契合出24万。${choice === 'inner' ? '内帑已垫12万。' : ''}余库${m.treasury}万，下旬例支尚缺${ledNum(Math.max(0, 18 - m.treasury))}万。赏银首车最快第${eta}日抵营，${amount === 42 ? '余12万须另拨，' : ''}旧饷未销`
     }
     case 'balance': {
       const amount = m.rewardPromised - m.rewardIssued
       m.treasury = ledCash(m.treasury - amount)
       m.rewardIssued += amount
-      const eta = order('reward', amount, 'road', ready, amount)
-      return `太仓补出恩赏${amount}万，最快第${eta}日到营`
+      const eta = order('reward', amount, 'road', amount)
+      return `太仓补出恩赏${amount}万，首车最快第${eta}日到营`
     }
     case 'pay': return dispatch('wage', a.wage, 'road', a.wage)
     case 'land': return dispatch('food', 9, 'road', 9)
@@ -227,8 +260,8 @@ function ledIssue(s, fx, choice) {
     case 'sea': return dispatch('food', 6, 'sea', a.seaCost)
     case 'near': {
       m.neighbour -= 6
-      const eta = order('loan', 6, 'near', m.day + 8)
-      return `邻镇封存六万石，借券待发，最快第${eta}日到营。邻仓可用余${m.neighbour}万石`
+      const eta = order('loan', 6, 'near')
+      return `邻镇封存六万石，借券待发，第${eta}日到营。邻仓可用余${m.neighbour}万石`
     }
     case 'repay': return dispatch('repay', a.repay, 'road', a.repay)
     case 'fund':
@@ -248,26 +281,27 @@ function ledIssue(s, fx, choice) {
       m.reminders.push(s.turn)
       return '差役出京催征，本季官道每旬少一运位，季末核实后方入库'
     case 'audit': {
-      const date = ready + 8 + (fx.bi ? 2 : 6)
-      order('audit', 1, 'audit', date)
+      const date = order('audit', 1, 'audit')
       return `复核使带走此前银票副本，第${date}日可在营中对旧册`
     }
-    case 'reject':
-      order('reject', 1, 'reject', ready + 8)
-      return `请饷书发还，第${ready + 8}日传到营中。旧欠仍在`
+    case 'reject': {
+      const date = order('reject', 1, 'reject')
+      return `请饷书发还，第${date}日传到营中。旧欠仍在`
+    }
     case 'store':
       m.store = ledGrain(m.store - a.aid)
       return release('relief', a.aid)
     case 'market': {
       m.markets[s.turn] = 0
       m.treasury = ledCash(m.treasury - a.cost)
-      const date = order('relief', a.ship, 'market', ready, a.cost)
+      const date = order('relief', a.ship, 'market', a.cost)
       return `太仓支${a.cost}万，商粮${a.ship}万石已封存，第${date}日可到户`
     }
-    case 'works':
+    case 'works': {
       m.treasury = ledCash(m.treasury - 4)
-      order('works', 1, 'works', ready + 40 - (fx.xu || 0) * 7, 4)
-      return '太仓拨4万，留种春播，待渠工告成再核旱损'
+      const date = order('works', 1, 'works', 4)
+      return `太仓拨4万，留种春播，水渠第${date}日完工再核旱损`
+    }
     case 'sow': return '留足种粮，二月下田。农户能留下多少，还看春夏口粮'
     case 'eat': {
       const seed = m.seed
@@ -328,12 +362,12 @@ function ledDepart(m, slots) {
     if (road) slots = ledGrain(slots - amount / load)
     o.left = ledGrain(o.left - amount)
     if (o.kind === 'loan') m.borrowed += amount
-    const delay = o.delay
+    const arrive = ledArrival(o, m.day)
     const b = { order: o.id, id: m.batches.length + 1, kind: o.kind, amount, depart: m.day,
-      pass: road ? m.day + 27 : null, arrive: m.day + o.days + delay,
-      checkAt: m.day + o.days + delay + o.reviewDays, received: 0, claims: [] }
+      pass: road ? m.day + 27 : null, arrive,
+      checkAt: arrive + o.reviewDays, received: 0, claims: [] }
     m.batches.push(b)
-    ledLog(m, `第${b.id}批${ledNames[o.kind]}${amount}${ledUnit(o.kind)}启运，${delay ? '关外候护送四日，' : ''}第${b.arrive}日抵达。`)
+    ledLog(m, `第${b.id}批${ledNames[o.kind]}${amount}${ledUnit(o.kind)}启运，${o.delay ? '关外候护送' + o.delay + '日，' : ''}第${b.arrive}日抵达。`)
   }
   return slots
 }
@@ -574,15 +608,21 @@ export function rewardSummary(m) {
 
 export function ledgerReport(s, fx = {}) {
   const m = s.money
-  const { days } = ledOffer(s, fx)
-  const queue = m.orders.filter(o => o.left && ledNames[o.kind]).map(o => `${ledNames[o.kind]}${o.left}${ledUnit(o.kind)}，第${o.ready}日起候发`)
+  const { draft, road } = ledSchedule(m, fx)
+  const tasks = { audit: '核旧票', works: '水渠完工', reject: '驳回请饷书传到' }
+  const queue = m.orders.filter(o => o.left).map(o => {
+    if (tasks[o.kind]) return `第${o.ready}日${tasks[o.kind]}`
+    const cargo = `${ledNames[o.kind]}${o.left}${ledUnit(o.kind)}`
+    if (o.route !== 'road') return `${cargo}，第${ledArrival(o)}日到`
+    return `${cargo}，第${o.ready}日起候车，最快第${ledArrival(o, Math.max(o.ready, m.day + 1))}日到`
+  })
   const next = m.batches.filter(b => b.arrive > m.day).map(b => `第${b.id}批${ledNames[b.kind]}${b.amount}${ledUnit(b.kind)}，第${b.arrive}日到`)
   const last = m.batches.filter(b => b.arrive <= m.day).slice(-3).map(b =>
     `第${b.id}批${ledNames[b.kind]}，第${b.depart}日发${b.pass ? '、' + b.pass + '日过关' : ''}、${b.arrive}日到，已领${b.received}${ledUnit(b.kind)}`)
-  const held = m.batches.filter(b => b.arrive <= m.day && b.received < b.amount && b.order > m.verified && !m.orders[b.order - 1].check)
+  const held = m.batches.filter(b => b.arrive <= m.day && b.received < b.amount && ledNeedsAudit(m, m.orders[b.order - 1]))
   const oldest = m.rolls.find(r => r.due > r.paid)
   const food = Math.floor(m.campGrain * 10)
-  const distance = days + 36 + (fx.guard || fx.cao ? 0 : 4)
+  const distance = ledArrival(road) - m.day
   const advice = m.riot ? ''
     : m.organizer ? '有人串联。断粮十日，或欠满四月又驳回请饷，若无可信补发就会聚哗。'
     : m.arrears >= 3 ? '请饷两度不决，军中便有人出头。' : '尚无串联。'
@@ -591,7 +631,7 @@ export function ledgerReport(s, fx = {}) {
     { title: '税解与借银 · 万两', text: `登极后常项实收${m.taxIn}，新饷实收${m.newTaxIn}。借商银${m.credit}，应付息${m.interest}，已还本息${m.repaid}。例支延误累计${m.civilDelay}日，欠款未清每旬少两班车。别镇及运费延误${m.militaryDelay}日。` },
     { title: '登极恩赏 · ' + m.rewardStatus, text: `许${m.rewardPromised}，尚未拨${m.rewardPromised - m.rewardIssued}。${ledPaper(m, 'reward')}。${!m.special.works ? '工部停修仓，光禄寺与顺天府旧用暂缓。' : '三处未动支。'}` },
     { title: '宁远饷册 · 万两', text: `${ledPaper(m, 'wage')}。月饷4.5，尚欠${m.wagesDue}，折${ledNum(m.arrears)}个月。${oldest ? '最早一笔在' + oldest.month + '，未销' + ledCash(oldest.due - oldest.paid) + '。' : '旧欠已清。'}${held.length ? '请遣人赴营对册，旧票未核。' : ''}` },
-    { title: '押运 · ' + (m.day ? '已过' + m.day + '日' : '即位日'), text: `拟票约${days}日，粮车36日${!fx.guard && !fx.cao ? '，另候接应4日' : ''}，回报另8日。每旬官道通常10运位，一位可走5万两或1万石。${[...queue, ...next, ...last].join('。')}` },
+    { title: '押运 · ' + (m.day ? '已过' + m.day + '日' : '即位日'), text: `新案拟票${draft}日，官道${road.days}日${road.delay ? '，另候接应' + road.delay + '日' : ''}，实领后回报另8日。每旬官道通常10运位，一位可走5万两或1万石。${[...queue, ...next, ...last].join('。')}` },
     { title: m.riot ? '宁远聚哗' : '宁远守粮', text: `余${m.campGrain}万石，可支${food}日。连缺${m.hungry}日，欠邻镇${m.borrowed}万石。${food < distance ? '新开京车恐不及，先查旧车或近仓。' : ''}${advice}` },
     ...(m.riotEver ? [{ title: '宁远兵变始末', text: riotTimeline(m) + '。' + m.riotCause + '。' }] : []),
     { title: '陕北样县 · 万石', text: `在乡${m.residents}口，已离乡${m.displaced}口。家粮${ledNum(m.village)}，月需${ledNum(m.residents / 20000)}，县仓${m.store}。留种${m.seed}，已播${m.sown}。${m.day >= 336 ? '秋收' + ledNum(m.harvest) + '，入仓' + m.taxGrain + '。' : '荒年减收三成半，渠通可减轻三分之一旱损。'}` },

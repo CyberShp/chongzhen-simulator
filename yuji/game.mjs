@@ -113,12 +113,41 @@ export function highlights(s){
   if(f.line)notes.unshift(f.line+'。'+f.attack)
   return notes
 }
-// Commands never contain user prose, actor stats or a state snapshot.
+// The annotated log is data only. Re-execute every underlying action, even
+// for imported saves. Multiple instructions share a single undo boundary.
+function playWrit(current,cmd,fromLog){
+  const invalid=()=>{throw Error('朱批格式有误。')}
+  if(cmd.length!==2||!cmd[1])invalid()
+  const {text,cmds,lines,ai}=cmd[1]
+  const short=(v,max)=>typeof v==='string'&&v.trim()&&v.length<=max
+  if(!short(text,360)||!Array.isArray(cmds)||!cmds.length||cmds.length>5||
+    !Array.isArray(lines)||lines.length>26||typeof ai!=='boolean')invalid()
+  const notes=lines.map(({name,stance,text,kind,ai})=>{
+    if(!short(name,32)||!short(stance,32)||!short(text,360)||
+      !['speech','reply','reaction'].includes(kind)||typeof ai!=='boolean')invalid()
+    return {name,stance,text,kind,ai}
+  })
+  const fresh=[],index=current.log.length,seen=new Set()
+  let next=current
+  for(const action of cmds){
+    if(!Array.isArray(action)||action.length!==3||!['decide','extra'].includes(action[0]))invalid()
+    if(action[0]==='decide'&&action[1]!==pending(current)?.id)invalid()
+    const key=JSON.stringify(action)
+    if(seen.has(key))invalid()
+    seen.add(key)
+    next=applyCommand(next,action,fromLog)
+    next.decisions.at(-1).index=index
+    fresh.push(action.slice())
+  }
+  next.log.splice(index,cmds.length,['write',{text,cmds:fresh,ai,lines:notes}])
+  return next
+}
 export function play(current,cmd){
   return applyCommand(current,cmd,false)
 }
 function applyCommand(current,cmd,fromLog){
   if(current.finished)throw Error('本卷已结。')
+  if(Array.isArray(cmd)&&cmd[0]==='write')return playWrit(current,cmd,fromLog)
   if(!Array.isArray(cmd)||cmd.some(x=>typeof x!=='string'||x.length>60))throw Error('无法辨认的朱批。')
   const [kind,id,pick]=cmd
   const s=structuredClone(current)
@@ -158,17 +187,24 @@ export function replay(log){
   if(!Array.isArray(log)||log.length>65)throw Error('卷宗内容有误。')
   return log.reduce((s,cmd)=>applyCommand(s,cmd,true),start())
 }
-// Both rolls may include optional errands. Compare commands by their position,
-// including a season ending before the other player took an extra action.
+// Compare the actions actually carried out, independent of wording, debate or
+// grouping. A writ's actions share the log index needed to undo the entire writ.
+function decisionSequence(run){
+  const list=run.records.flatMap(r=>[...r.choices,{kind:'end',index:r.index-1}])
+  if(!run.finished)list.push(...run.decisions)
+  return list
+}
 export function firstDivergence(current, other){
-  const index=current.log.findIndex((cmd,i)=>cmd.some((value,j)=>value!==other.log[i]?.[j]))
-  if(index<0)return null
-  const describe=run=>{
-    const record=run.records.find(r=>r.index>index)
-    const action=record.choices.find(d=>d.index===index)
-    return action ? action.title+' · '+action.label : '就此过季'
+  const left=decisionSequence(current),right=decisionSequence(other)
+  const describe=action=>!action?'尚未下旨':action.kind==='end'?'就此过季':action.title+' · '+action.label
+  for(let i=0;i<Math.max(left.length,right.length);i++){
+    const a=left[i],b=right[i]
+    if(a&&b&&a.kind===b.kind&&a.id===b.id&&a.pick===b.pick)continue
+    const index=a?.index??current.log.length
+    const turn=current.records.find(r=>r.index>index)?.turn??current.turn
+    return {index,turn,current:describe(a),other:describe(b)}
   }
-  return {index,turn:current.records.find(r=>r.index>index).turn,current:describe(current),other:describe(other)}
+  return null
 }
 export function verdict(s){
   const m=s.money,f=s.front,fx=effects(s)

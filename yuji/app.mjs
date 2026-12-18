@@ -4,6 +4,7 @@ import { riotProgress } from './ledger.mjs'
 import { talentList } from './talent.mjs'
 import { portrait, sigil, symbol } from './art.mjs'
 import { examples } from './examples.mjs'
+import { brushDesk } from './brush.mjs'
 
 const q=sel=>document.querySelector(sel), root=q('#root'), sheet=q('#sheet')
 const storageKey='chongzhen.yuji.first-year.v1'
@@ -13,6 +14,7 @@ const ord=[...'壹贰叁肆伍陆柒捌玖']
 const label={talent:'访贤',court:'朝局',finance:'钱粮',defense:'边防',save:'御档',archive:'起居注',compare:'对照'}
 let s=start(),store={slots:[],rolls:[],active:[]},mode='home',msg='',focus='lu',branch=0,duel=0,archiveTurn=1
 let persistent=true, audioOn=false,ctx,timer, comparisonSet
+const brush=brushDesk({sheet,show,btn,text,issue,paint,toast})
 function keep(){
   store.active=s.log
   try{localStorage.setItem(storageKey,JSON.stringify(store)); persistent=true}catch{persistent=false}
@@ -51,7 +53,7 @@ const source=(words,url)=>words?'<details class="source"><summary>史实与拟�
 function ribbon(){
   return '<header><div class="row"><button class="mark" data-do="home">'+sigil('大明')+'<b>御极之日</b></button><div class="tools">'+
     (mode!=='home'?btn('undo',symbol('undo')+'悔一笔','sub'+(!s.log.length?' hidden':''))+openBtn('archive'):'')+
-    btn('sound',symbol('sound')+(audioOn?'音开':'音关'))+openBtn('save')+btn('guide','玩法')+'</div></div></header>'
+    (mode==='home'?btn('brush config','AI 设置'):'')+btn('sound',symbol('sound')+(audioOn?'音开':'音关'))+openBtn('save')+btn('guide','玩法')+'</div></div></header>'
 }
 function home(){
   return `<div class="cover">
@@ -62,7 +64,7 @@ function home(){
    <p class="intro">即位礼毕。王体乾捧来两匣文书，魏忠贤还掌着东厂。<br>关外两月未饷，朝中却在议给边军加赏五十四万两。</p>
    <p class="call">第一道旨，交给谁去办？</p>
    <div class="start-buttons">${s.log.length?btn('go',s.finished?'重看封卷　→':'续阅御案　→','primary start')+btn('reset','另开一局','pale start'):btn('go','登 基　　→','primary start')}${btn('guide','翻阅玩法','line')}</div>
-   <div class="hint">${s.log.length?'上回停在 '+dateName(s.turn)+' · '+(s.finished?'秋防封卷':'本季已办 '+s.decisions.length+' 件'):'五季独立剧本　 /　 可提前征召卢象升、曹变蛟'}</div>
+   <div class="hint">${s.log.length?'上回停在 '+dateName(s.turn)+' · '+(s.finished?'秋防封卷':'本季已办 '+s.decisions.length+' 件'):'五季剧本　 /　 自由朱批　·　点名廷议'}</div>
    ${btn('experiment',symbol('compare')+'征与不征，四局对照　↗','experiment')}</div>
    <div class="foot"><span>崇祯模拟器　·　第一卷</span><span>${persistent?'本机自动存档':'本机存储受限，请在御档导出'}　·　史源见各案</span></div>
   </div>`
@@ -108,6 +110,11 @@ function changeLine(d){
 function receipt(d){
   return '<div class="receipt"><strong>'+text(d.label)+'</strong><p>'+text(d.reply)+'</p>'+changeLine(d)+'</div>'
 }
+function wholeOrder(d,ds=s.decisions){
+  const cmd=s.log[d.index]
+  if(cmd?.[0]!=='write')return receipt(d)
+  return brush.record(cmd[1])+ds.filter(a=>a.index===d.index).map(a=>receipt({...a,label:a.title+' · '+a.label})).join('')
+}
 function paper(c){
   if(!c)return '<div class="paper ready">'+sigil('批毕')+lead('本季奏疏已全部发下','候各处覆命')+
     '<p>本季还有 '+s.ap+' 次余暇。'+(s.turn===1?'访人需等回信，想提前征召，现在就能发书。':'可以追问一笔钱粮、访贤、整顿阁务，也可留空休养。')+'</p>'+
@@ -125,7 +132,7 @@ function paper(c){
 function surface(){
   const f=pending(s)
   const handled=desk(s).length-(desk(s).filter(c=>!s.decisions.some(x=>x.id===c.id)).length)
-  return seasonBar()+resources()+'<div class="mobile-menu">'+['talent','finance','court','defense'].map(k=>openBtn(k)).join('')+btn('open archive','已批 '+handled)+'</div>'+
+  return seasonBar()+resources()+brush.bar()+'<div class="mobile-menu">'+['talent','finance','court','defense'].map(k=>openBtn(k)).join('')+btn('open archive','已批 '+handled)+'</div>'+
     '<div class="work">'+fileList()+'<div class="center">'+(msg?'<aside class="last">'+btn('dismiss','×','dismiss')+msg+'</aside>':'')+paper(f)+'</div>'+watch()+'</div>'
 }
 
@@ -167,6 +174,8 @@ function guide(){
     '<p>一　按顺序点选批法，随时可以「悔一笔」。听陈词、查履历免费。处理完全部奏疏才可过季。</p>'+
     '<p>二　主案之外还有余暇。访贤、追账、另发粮饷、催交接各用一次。首季三次，以后通常四次。用尽可夜批一次，损龙体。余暇留空可休养。</p>'+
     '<p>三　想提前用卢、曹，秋天各访一次，冬天看回信后选试差或破格。想让袁督师，最迟在夏议前抵京，另须正式任命。</p>'+
+    '<h3>亲笔下旨</h3><p>点自由朱批，写「征召卢象升、曹变蛟」。先问群臣，可点名追问、打断或让他们互辩。再拟旨，核对差事后用印。一次用印可发多件差，悔一笔会一并撤回。主案可写批法或「按第一案办」。</p>'+
+    '<p>AI 设置可分别开启朱批与廷议。启用后，判旨和问话会把本局相关案情、旧旨与对话发给你配置的服务。离线时按关键词拟答。看不准时可改写，或点选案头批法。议而未决的草稿暂留到下一笔操作，随旨保存最近 24 条问答。</p>'+
     '<h3>看住银车与粮车</h3><p>太仓应付常支，内帑可救急，新饷管前线。钱粮页能借调、复核和追踪。出库、抵营、实领三件事相隔数十天。赏银不抵旧欠，欠饷满三月后尤其要看营粮与讨饷书。</p>'+
     '<h3>试出另一条路</h3><p>第一卷共五季。季末看回报，起居注可回到任意朱批之前。封卷后可从任一季改选、对照自己的旧局或六份同规则样局。没有暗骰，完全相同的指令得到同样结果。</p>'+
     '<p>本局采用三万军籍、陕北一县四万口的样本。天启七年八月廿四以前按史料定局。正文公文、人物对白、银粮存数、行程、交战和不同结局均为玩法推演。日期按首季约三十六日、以后各九十日折算。</p>'+
@@ -180,7 +189,7 @@ function archive(){
   const r=s.records[archiveTurn-1], ds=r?.choices||s.decisions
   return '<div class="tabs">'+join(seasons.slice(0,s.turn).map((item,i)=>btn('season '+(i+1),ord[i]+' '+item.title,i+1===archiveTurn?'chosen':'')))+'</div>'+
     '<h3>'+dateName(archiveTurn)+'</h3>'+(r?reportDetails(r):'<p>本季还有公文在路上。</p>')+
-    '<h3>每一道朱批</h3>'+join(ds.map(d=>'<section class="act"><small>'+text(d.title)+'</small>'+receipt(d)+btn('branch '+d.index,'从此笔之前另走　↗','link')+'</section>'))
+    '<h3>每一道朱批</h3>'+join(ds.filter((d,i)=>ds[i-1]?.index!==d.index).map(d=>'<section class="act"><small>'+text(d.title)+'</small>'+wholeOrder(d,ds)+btn('branch '+d.index,'从此笔之前另走　↗','link')+'</section>'))
 }
 function slots(){
   return '<p>'+(persistent?'本局自动保存在这个浏览器。':'浏览器未开放本机存储。')+'换设备或更换文件前，可导出御档。导入会先核对每一步指令。</p>'+
@@ -288,7 +297,7 @@ function issue(cmd){
   }
   sound()
   const record=s.decisions.at(-1)
-  msg=receipt(record)
+  msg=wholeOrder(record)
   paint(!group);keep()
   if(group)showPane(group,'<aside class="last">'+msg+'</aside>')
 }
@@ -298,7 +307,7 @@ function saveSlot(i){
   keep();showPane('save');toast(persistent?'已存入御档':'本次仅暂存，请导出备份')
 }
 function exportGame(){
-  const data=JSON.stringify({version:1,log:s.log})
+  const data=JSON.stringify({version:s.log.some(a=>a[0]==='write')?2:1,log:s.log})
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download='御极之日-第'+s.turn+'季.json'
   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1200)
@@ -308,9 +317,9 @@ q('#open-file').onchange=async e=>{
   try{
     const file=e.target.files[0]
     if(!file)return
-    if(file.size>50000)throw Error()
+    if(file.size>3000000)throw Error()
     const doc=JSON.parse(await file.text())
-    if(doc.version!==1)throw Error()
+    if(![1,2].includes(doc.version))throw Error()
     imported=replay(doc.log)
     confirmBox('载入'+dateName(imported.turn),'将替换当前进度，保留手动存档和封卷记录。','acceptFile')
   }catch{show('御档无法载入','<p>请选用本卷导出的完整 JSON 御档。现有进度已保留。</p>')}
@@ -320,6 +329,7 @@ function dispatch(op){
   const [action,id,arg]=op.split(' ')
   const i=Number(id)
   switch(action){
+    case 'brush':brush.dispatch(s,id,arg);break
     case 'close':sheet.close();break
     case 'home':sheet.close();mode='home';paint();break
     case 'go':mode=s.finished?'result':'desk';msg='';sound();paint();break
@@ -349,7 +359,7 @@ function dispatch(op){
     }
     case 'file':{
       const f=desk(s).find(a=>a.id===id),d=s.decisions.find(a=>a.kind==='decide'&&a.id===id)
-      if(d)show(d.title,receipt(d)+btn('branch '+d.index,'从这封奏疏重选','pale'))
+      if(d)show(d.title,wholeOrder(d)+btn('branch '+d.index,'从这封奏疏重选','pale'))
       else if(f.id===pending(s)?.id)q('.paper').scrollIntoView({block:'start'})
       else show('候办 · '+f.tag,'<h3>'+text(f.title)+'</h3><p>先批前一封。经手人与所余钱粮会随前令改变。</p>'+source(f.history,f.source))
       break

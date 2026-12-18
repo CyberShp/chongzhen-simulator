@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
+import { arrearsTotal } from '../engine/payroll'
 import type {
   ArmyId,
   GameState,
@@ -425,7 +426,7 @@ export function summarizeStateForPrompt(state: GameState): string {
         : ''
 
   const grainCanal = Math.round(state.grainCanalHealth ?? 70)
-  const canalNote = grainCanal < 45 ? '（危急·京辽缺粮）' : grainCanal < 65 ? '（吃紧）' : ''
+  const canalNote = grainCanal < 45 ? '（危急·粮运受阻）' : grainCanal < 65 ? '（吃紧）' : ''
 
   const rebelCampaign = state.rebelCampaign
   const rebelRouteSummary = rebelCampaign
@@ -442,14 +443,16 @@ export function summarizeStateForPrompt(state: GameState): string {
       const a = state.armies[id]
       if (!a) return ''
       const loc = REGION_LABELS[a.region]
-      const transit = a.inTransitTo
-        ? `→调防在途赴${REGION_LABELS[a.inTransitTo]}(余${a.transitTurnsLeft ?? 1}季)`
-        : ''
+      const debt = a.arrearsMonths ? `欠饷${a.arrearsMonths}月共${arrearsTotal(a)}万两` : '无欠饷'
+      if (!a.strength) return `${ARMY_LABELS[id]}[战力0,待整编,停发季饷,不可调防或哗变,${debt}]`
+      const position = a.inTransitTo
+        ? `${loc}→${REGION_LABELS[a.inTransitTo]}在途(余${a.transitTurnsLeft ?? 1}季,两地均不驻防)`
+        : `驻${loc}`
       const supply =
         a.supplyStatus && a.supplyStatus !== 'supplied'
           ? `,${SUPPLY_STATUS_LABELS[a.supplyStatus]}`
           : ''
-      return `${ARMY_LABELS[id]}[驻${loc}${transit},战力${a.strength},欠饷${a.arrearsMonths}月${supply}]`
+      return `${ARMY_LABELS[id]}[${position},战力${a.strength},${debt}${supply}${a.mutinyActive ? ',军心未定' : ''}]`
     })
     .filter(Boolean)
     .join('；')

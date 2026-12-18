@@ -15,6 +15,8 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { getMilitaryCosts } from '../engine/actions'
+import { arrearsTotal, quarterlyWages } from '../engine/payroll'
+import { gatesOrder, MIN_DISBURSEMENT as MIN_PARTIAL_PAYMENT } from '../engine/siegeForecast'
 import { getEligibleBattleTemplates } from '../engine/battles'
 import type { ArmyId, ArmyState, RebelNodeId, RegionId } from '../engine/types'
 import {
@@ -28,9 +30,9 @@ import {
 } from '../engine/warfare'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
+import { SiegeBrief } from './SiegeBrief'
 
 const COSTS = getMilitaryCosts('small')
-const MIN_PARTIAL_PAYMENT = 10
 
 const ALL_REGIONS: readonly RegionId[] = [
   'liaodong',
@@ -153,7 +155,7 @@ export function MilitaryWindow() {
             <div>
               <div className="region-name">{region.name}</div>
               <div className="hud-subcaption">
-                驻军 {localArmies.length} 支 · 战力 {computeRegionGarrisonPower(game, selectedRegionId)} · 在途调入 {inboundArmies.length} 支 · 调出 {departing.length} 支
+                驻军 {localArmies.filter(a => a.strength > 0).length} 支 · 战力 {computeRegionGarrisonPower(game, selectedRegionId)} · 在途调入 {inboundArmies.length} 支 · 调出 {departing.length} 支
               </div>
             </div>
             <span className="seal-stamp seal-stamp-gold">秋赋基数 {region.taxBase} 万</span>
@@ -268,14 +270,14 @@ export function MilitaryWindow() {
                   executeImperialDecree(
                     '加固京师九门城防',
                     1,
-                    [{ type: 'FORTIFY_REGION', region: 'jingji', tier: 'small' }],
-                    '帝敕兵部与京营总督拨银修缮京师九门城垣火炮，振奋京营守备士气。',
+                    [gatesOrder],
+                    '帝敕兵部与京营总督拨银修缮京师九门城垣火炮。',
                     'military',
                   )
                 }
               >
                 <Landmark size={13} />
-                加固九门城防 ({costLabel(COSTS.fortify)})
+                加固九门城防 (1点·{costLabel(COSTS.fortify)})
               </button>
             )}
 
@@ -391,6 +393,8 @@ export function MilitaryWindow() {
           </div>
         </section>
 
+        {selectedRegionId === 'jingji' && <SiegeBrief game={game} />}
+
         {/* Stationed Armies & Cross-Region Redeployment */}
         <section className="hud-card">
           <div className="section-subhead">
@@ -411,13 +415,13 @@ export function MilitaryWindow() {
                   <span className="army-name-label">{army.name}</span>
                   <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
                     <span className={supply.className} style={{ fontSize: '0.67rem', padding: '1px 6px' }}>
-                      补给{supply.label}
+                      {army.strength > 0 ? '补给' + supply.label : '待整编'}
                     </span>
                     <span
-                      className={`seal-stamp ${army.arrearsMonths >= 6 ? 'seal-stamp-solid' : 'seal-stamp-muted'}`}
+                      className={`seal-stamp ${army.strength > 0 && army.arrearsMonths >= 6 ? 'seal-stamp-solid' : 'seal-stamp-muted'}`}
                       style={{ fontSize: '0.67rem', padding: '1px 6px' }}
                     >
-                      欠饷 {army.arrearsMonths} 月
+                      欠饷 {army.arrearsMonths} 月 · {arrearsTotal(army)} 万
                     </span>
                   </div>
                 </div>
@@ -447,7 +451,7 @@ export function MilitaryWindow() {
                   </div>
                   <div>
                     <span>季饷</span>
-                    <strong>{army.quarterlyCost}万</strong>
+                    <strong>{quarterlyWages(army)}万</strong>
                   </div>
                 </div>
 
@@ -503,7 +507,7 @@ export function MilitaryWindow() {
                       aria-label={`选择${army.name}调防目标战区`}
                       className="mini-select"
                       value={chosenDest}
-                      disabled={game.actionPoints < 1 || validTargets.length === 0}
+                      disabled={army.strength <= 0 || game.actionPoints < 1 || validTargets.length === 0}
                       onChange={(e) =>
                         setRedeployTargets((prev) => ({
                           ...prev,
@@ -521,7 +525,7 @@ export function MilitaryWindow() {
                       id={`btn-redeploy-${army.id}`}
                       type="button"
                       className="btn btn-sm btn-gold"
-                      disabled={game.actionPoints < 1 || validTargets.length === 0}
+                      disabled={army.strength <= 0 || game.actionPoints < 1 || validTargets.length === 0}
                       onClick={() =>
                         executeImperialDecree(
                           `调防${army.shortName}赴${REGION_LABELS[chosenDest]}`,
@@ -537,7 +541,8 @@ export function MilitaryWindow() {
                     </button>
                   </div>
                   <div className="army-redeploy-hint">
-                    跨区行军耗时 1 季，在途不计入两地驻军，抵达后按新驻地补给
+                    {army.strength <= 0 ? '待整编，暂停季饷并保留旧欠。整训或补饷恢复战力后方可调防。'
+                      : '跨区行军耗时 1 季，在途不计入两地驻军，抵达后按新驻地补给'}
                   </div>
                 </div>
               </div>

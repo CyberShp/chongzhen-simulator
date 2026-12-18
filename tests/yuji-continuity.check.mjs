@@ -1,11 +1,64 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { examples } from '../public/yuji/examples.mjs'
-import { replay, play, pending, verdict } from '../public/yuji/game.mjs'
+import { replay, play, pending, verdict, firstDivergence } from '../public/yuji/game.mjs'
 import { talentList } from '../public/yuji/talent.mjs'
 
 const logs = examples().map(ex => ex.log)
 const decide = (s, choice) => play(s, ['decide', pending(s).id, choice])
+const writ = cmds => ['write', { text: '照此办理', cmds, ai: false, lines: [] }]
+
+test('两局按实际政令对照，合旨、分笔和廷议措辞都不算分岔，后续案仍能定位', () => {
+  const log = logs[3]
+  const combined = writ(log.slice(0, 2))
+  const whole = replay([combined, ...log.slice(2)])
+  const separate = replay(log)
+  assert.equal(firstDivergence(whole, replay(JSON.parse(JSON.stringify(whole.log)))), null)
+  combined[1].text = '先访卢象升、曹变蛟'
+  combined[1].ai = true
+  combined[1].lines.push({ name: '黄立极', stance: '领旨', kind: 'reaction', text: '臣这就去办。', ai: true })
+  assert.equal(firstDivergence(whole, replay([combined, ...log.slice(2)])), null)
+  assert.equal(firstDivergence(whole, separate), null)
+  assert.equal(firstDivergence(separate, whole), null)
+  const changed = replay(log.map(cmd => cmd[1] === 'led-autumn' ? ['decide', cmd[1], 'levy'] : cmd))
+  const diff = firstDivergence(whole, changed)
+  assert.equal(diff.turn, 5)
+  assert.match(diff.other, /收粮补县仓/)
+  assert.equal(pending(replay(whole.log.slice(0, diff.index))).id, 'led-autumn')
+  assert.equal(firstDivergence(changed, whole).index, diff.index + 1)
+})
+
+test('合旨第二差不同，列出有别的经手人，改批时整道撤回', () => {
+  const log = logs[0]
+  const seek = who => ['extra', who, 'seek']
+  const withOrder = who => replay([log[0], writ([seek('lu'), seek(who)]), ...log.slice(1)])
+  const a = withOrder('cao'), b = withOrder('bi')
+  const diff = firstDivergence(a, b)
+  assert.match(diff.current, /曹变蛟/)
+  assert.match(diff.other, /毕自严/)
+  assert.equal(diff.turn, 1)
+  assert.deepEqual(replay(a.log.slice(0, diff.index)), replay([log[0]]))
+  const partial = replay([log[0], seek('lu')])
+  const early = firstDivergence(partial, a)
+  assert.equal(early.index, partial.log.length)
+  assert.match(early.other, /曹变蛟/)
+})
+
+test('旧御档中合旨加驿仍按原价扣款，今日落印不再允许重复护运', () => {
+  const prefix = [['decide', 'palaceGate', 'parallel'], ['decide', 'palaceDesk', 'prepare']]
+  const guarded = ['decide', 'gate', 'guard']
+  const relay = ['extra', 'defense', 'relay']
+  const legacy = writ([guarded, relay])
+  const before = replay(prefix)
+  assert.throws(() => play(before, legacy), /已在接应/)
+  const loaded = replay([...prefix, legacy])
+  assert.equal(loaded.ap, before.ap - 1)
+  assert.equal(loaded.money.inner, before.money.inner - 2)
+  assert.equal(firstDivergence(loaded, replay([...prefix, guarded, relay])), null)
+  assert.throws(() => replay([...prefix, writ([guarded, relay, relay])]))
+  assert.throws(() => replay([...prefix, legacy, writ([relay])]))
+  assert.deepEqual(before, replay(prefix))
+})
 
 test('分拨恩赏，入冬交接分清未拨与在途，封卷仍记失期', () => {
   const s = replay(logs[0].map(cmd => cmd[1] === 'led-reward' ? ['decide', cmd[1], 'split'] : cmd))

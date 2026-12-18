@@ -128,9 +128,21 @@ export function QuarterModal() {
               <strong style={{ color: 'var(--jade)' }}>+{q.income} 万两</strong>
             </div>
             <div className="finance-line">
-              <span>本季军饷及朝廷总支出</span>
+              <span>军政实支{q.repaid ? `（含清偿旧饷 ${q.repaid} 万）` : ''}</span>
               <strong style={{ color: 'var(--vermilion)' }}>-{q.expense} 万两</strong>
             </div>
+            {q.shortfall ? (
+              <div className="finance-line">
+                <span>应支未付（未计入实支）</span>
+                <strong style={{ color: 'var(--vermilion)' }}>缺 {q.shortfall} 万两</strong>
+              </div>
+            ) : null}
+            {q.incidentNet ? (
+              <div className="finance-line">
+                <span>季内军情及变法另计</span>
+                <strong>{q.incidentNet > 0 ? '+' : ''}{q.incidentNet} 万两</strong>
+              </div>
+            ) : null}
             <div
               className="finance-line"
               style={{ paddingTop: '5px', borderTop: '1px dashed var(--border-paper)' }}
@@ -231,10 +243,10 @@ export function QuarterModal() {
             className="btn btn-vermilion"
             onClick={() => {
               setShowQuarterModal(false)
-              useWindowStore.getState().openWindow('memorial')
+              if (!game.activeBattle) useWindowStore.getState().openWindow('memorial')
             }}
           >
-            展阅新季奏折
+            {game.activeBattle ? '前往军议' : '展阅新季奏折'}
           </button>
         </div>
       </div>

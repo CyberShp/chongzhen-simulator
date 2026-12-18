@@ -1,4 +1,5 @@
 import { getMilitaryCosts, orderBlockReason, SOUTHERN_PREP_COST } from '../engine/actions'
+import { choiceBlockReason, staleMemorialReason } from '../engine/cabinetDraft'
 import { previewReformFunding } from '../engine/reforms'
 import { operationRegion } from '../engine/warfare'
 import type { GameState, Memorial } from '../engine/types'
@@ -53,13 +54,13 @@ function describe(state: GameState, a: RescriptJudgment['actions'][number]): str
 
 export function reviewRescript(state: GameState, runId: number, target: Memorial, text: string, result: RescriptJudgeResult): RescriptReview | string {
   const { matchedChoice, judgment } = result
+  const stale = staleMemorialReason(state, target)
+  if (stale) return stale
   const actions = judgment.actions
   const audits = actions.filter((a) => a.type === 'LAUNCH_SECRET_AUDIT')
   if (!matchedChoice && !actions.length) return result.usedAI ? '未拟出可执行的旨意，请改拟。' : judgment.ministerResponse
-  if (!matchedChoice) {
-    const blocked = orderBlockReason(state, actions)
-    if (blocked) return blocked
-  }
+  const blocked = matchedChoice ? choiceBlockReason(state, target, matchedChoice) : orderBlockReason(state, actions)
+  if (blocked) return blocked
   if (!matchedChoice && audits.length) {
     if (target.audited) return '本折已有密报，请阅后另拟批法。'
     if (state.fiscal.neitang < 8) return '内帑不足 8 万两，未遣东厂，原折保留。'

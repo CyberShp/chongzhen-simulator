@@ -51,9 +51,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     Object.values(state.regions) as Array<GameState['regions'][RegionId]>
   ).sort((a, b) => b.disaster - a.disaster)[0]
 
-  const worstArrearsArmy = (
-    Object.values(state.armies) as Array<GameState['armies'][ArmyId]>
-  ).sort((a, b) => {
+  const worstArrearsArmy = Object.values(state.armies).filter(a => a.strength > 0).sort((a, b) => {
     const supplyWeight = (s?: string) => (s === 'cut' ? 8 : s === 'strained' ? 4 : 0)
     return b.arrearsMonths + supplyWeight(b.supplyStatus) - (a.arrearsMonths + supplyWeight(a.supplyStatus))
   })[0]
@@ -87,7 +85,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     urgency = efficiencyLow ? 'urgent' : 'normal'
     focusMode = 'rivals'
   } else if (
-    (worstArrearsArmy.arrearsMonths >= 5 || worstArrearsArmy.supplyStatus === 'cut') &&
+    worstArrearsArmy && (worstArrearsArmy.arrearsMonths >= 5 || worstArrearsArmy.supplyStatus === 'cut') &&
     hash < 76
   ) {
     category = 'military'
@@ -102,7 +100,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
     category = 'fiscal'
     urgency = 'urgent'
   } else {
-    category = hash % 2 === 0 ? 'military' : 'fiscal'
+    category = worstArrearsArmy && hash % 2 === 0 ? 'military' : 'fiscal'
   }
 
   // Pick a fitting sender & rival based on real political relationships
@@ -170,7 +168,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
   let summary = ''
   let recommendedActionHint = ''
   const region: RegionId = focusMode === 'canal' ? 'jiangnan' : worstDisasterRegion.id
-  const army: ArmyId = worstArrearsArmy.id
+  const army = worstArrearsArmy?.id
   const subject = focusMode === 'canal' ? '大运河护漕'
     : focusMode === 'reform' ? `「${tenseReform?.name}」`
     : category === 'military' ? `${worstArrearsArmy.name}军需转运` : '户部转运'
@@ -221,6 +219,7 @@ export function buildGroundTruthSeed(state: GameState, salt = 0): TruthGeneratio
 
 export function describeArmy(state: GameState, id: ArmyId): string {
   const army = state.armies[id]
+  if (!army.strength) return `${army.name}已无战力，待整编，停发季饷，旧欠 ${army.arrearsMonths} 月。`
   const location = army.inTransitTo
     ? `正向${state.regions[army.inTransitTo].name}行军`
     : `驻防${state.regions[army.region].name}`

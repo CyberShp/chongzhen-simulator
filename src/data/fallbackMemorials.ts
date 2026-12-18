@@ -1,4 +1,4 @@
-import { canServe, isTerminal } from '../engine/personnel'
+import { canServe, staleMemorialReason } from '../engine/personnel'
 import { OFFICE_LABELS } from '../engine/dateUtils'
 import {
   buildChainMemorialOffline,
@@ -555,9 +555,7 @@ export function assembleTurnMemorials(state: GameState): {
     if (evt.condition && !evt.condition(state)) continue
 
     const report = evt.build(state)
-    const signer = state.ministers[report.senderId]
-    if (signer && report.senderName.includes(signer.name) &&
-        (isTerminal(signer.status) || signer.status === 'imprisoned')) continue
+    if (staleMemorialReason(state, report)) continue
     assignPalaceInvestigator(state, report)
     memorials.push(report)
     newlyTriggeredEventIds.push(evt.id)

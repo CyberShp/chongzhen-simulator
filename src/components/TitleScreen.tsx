@@ -61,7 +61,7 @@ export function TitleScreen() {
         </div>
         <a className="yuji-entry" href="./yuji/index.html">
           <span>新章 · 御极之日</span>
-          <span>登基至元年秋　五季独立试玩　→</span>
+          <span>登基至元年秋　五季朱批与廷议　→</span>
         </a>
 
         <p className="title-subtitle">

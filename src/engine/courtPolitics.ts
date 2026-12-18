@@ -1,4 +1,5 @@
 import { OFFICE_LABELS } from './dateUtils'
+import { staleMemorialReason } from './personnel'
 import type { CounterReport, GameState, Memorial, Minister } from './types'
 
 export type CourtOrder =
@@ -110,6 +111,8 @@ export function counterOpinion(state: GameState, mem: Memorial, m: Minister, ind
 
 export function collationBlocked(state: GameState, mem: Memorial, pair: Minister[]) {
   if (mem.resolved || mem.audited || mem.counterReports) return '本折已结案或已有查报。'
+  const stale = staleMemorialReason(state, mem)
+  if (stale) return stale
   if (state.lastCollationTurn === state.turn) return '本季已核过一折。'
   if (pair.every(m => m.id === mem.senderId || m.id === mem.groundTruth.involvedMinisterId)) {
     return '两人均须回避，请改派他人或另查一折。'

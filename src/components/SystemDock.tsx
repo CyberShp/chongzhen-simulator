@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
 import { getActiveRivalConflicts } from '../engine/actions'
+import { pendingPetitionCount } from '../engine/quarter'
 import { countEnactedReforms } from '../engine/reforms'
 import type { OfficeId } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
@@ -50,14 +51,14 @@ export function SystemDock() {
     pushToast('info', '已重置乾清宫多窗口排布')
   }
 
-  const unresolvedMemorials = game.memorials.filter((m) => !m.resolved).length
+  const unresolvedMemorials = pendingPetitionCount(game)
   const totalMemorials = game.memorials.length
   const resolvedMemorials = totalMemorials - unresolvedMemorials
   const allResolved = totalMemorials > 0 && unresolvedMemorials === 0
   const enactedReforms = countEnactedReforms(game)
   const rivalConflicts = getActiveRivalConflicts(game)
   const hasMilitaryAlert =
-    Object.values(game.armies).some((a) => a.arrearsMonths >= 6 || a.supplyStatus === 'cut') ||
+    Object.values(game.armies).some((a) => a.strength > 0 && (a.arrearsMonths >= 6 || a.supplyStatus === 'cut')) ||
     (game.grainCanalHealth ?? 80) < 45
 
   useEffect(() => {

@@ -5,9 +5,10 @@ import {
   getActiveRivalConflicts,
 } from './actions'
 import { clamp, turnToDate } from './dateUtils'
+import { PAYROLL_RESERVE } from './payroll'
 import { getActiveReformQuarterlyCost } from './reforms'
 import { calculateActionPoints, estimateQuarterlyFinance } from './turnResolver'
-import type { ArmyId, GameState, OfficeId, RegionId } from './types'
+import type { GameState, OfficeId, RegionId } from './types'
 import {
   CHUANG_STATUS_LABELS,
   computeGrainCanalHealth,
@@ -95,10 +96,6 @@ export function buildFinanceBreakdown(state: GameState): TelemetryBreakdown {
   const revAbility = revMinister ? revMinister.ability : 50
   const adminFactor = (0.82 + (revAbility / 100) * 0.36) * clamp(0.76 + efficiency * 0.26, 0.84, 1.05)
 
-  let armyExpense = 0
-  for (const aId of Object.keys(state.armies) as ArmyId[]) {
-    armyExpense += state.armies[aId].quarterlyCost
-  }
   const winterExtra = season === 'winter' ? 18 : 0
   const westernCost = state.fiscal.westernFirearmsActive ? 10 : 0
   const activeReformCost = state.reforms ? getActiveReformQuarterlyCost(state) : 0
@@ -155,10 +152,14 @@ export function buildFinanceBreakdown(state: GameState): TelemetryBreakdown {
   }
 
   lines.push({
-    label: `四军季饷 + 朝廷常费（22 万）`,
-    value: `-${armyExpense + 22} 万`,
+    label: '现役军季饷 + 朝廷常费（22 万）',
+    value: `-${fin.payroll.due + 22} 万`,
     tone: 'negative',
   })
+  if (fin.payroll.repaid) {
+    const recipients = fin.payroll.rows.filter(row => row.repaid).map(row => row.name).join('、')
+    lines.push({ label: `清旧饷（${recipients}）`, value: `-${fin.payroll.repaid} 万`, tone: 'neutral' })
+  }
 
   if (winterExtra > 0) {
     lines.push({ label: '冬季军士棉衣炭火补贴', value: `-${winterExtra} 万`, tone: 'negative' })
@@ -172,15 +173,18 @@ export function buildFinanceBreakdown(state: GameState): TelemetryBreakdown {
   if (clanStipendSaving > 0) {
     lines.push({ label: '裁减宗室禄米节流', value: `+${clanStipendSaving} 万`, tone: 'positive' })
   }
+  if (fin.shortfall) {
+    lines.push({ label: `太仓不足，实支 ${fin.paid} 万`, value: `缺 ${fin.shortfall} 万`, tone: 'negative' })
+  }
 
   return {
     title: '太仓四柱 · 本季财政拆解',
-    headline: `实入 +${fin.income} 万 / 支出 -${fin.expense} 万（净 ${fmtSigned(fin.net, ' 万')}）`,
+    headline: `实入 +${fin.income} 万 / 应支 -${fin.expense} 万（净 ${fmtSigned(fin.net, ' 万')}）`,
     lines,
     tip:
-      fin.net < 0
-        ? '本季入不敷出，太仓见底将触发诸军欠饷暴涨；可发内帑救急或推进商税/开海/裁宗禄变法。'
-        : '本季收支有余，结余超 20 万两时结算将自动偿还各军 1 个月欠饷。',
+      fin.shortfall
+        ? '常费先支，现役军逐月轮发，久欠者优先。未发足的月份只记所欠差额。可先拨内帑救急。'
+        : `本季应支已含自动补饷。付清当季军政费后留仓 ${PAYROLL_RESERVE} 万，余银按久欠优先，每军至多补一个月。`,
   }
 }
 

@@ -15,30 +15,32 @@ import { canServe } from '../engine/personnel'
 import { affirmativeClauses, decreeKey, isAuditOnly } from '../ai/decreeIntent'
 import { soundEngine } from '../audio/soundEngine'
 import { isOnboardingDismissed } from '../components/OnboardingTour'
-import { assembleTurnMemorials } from '../data/fallbackMemorials'
 import { applyCourtOrder, type CourtOrder } from '../engine/courtPolitics'
 import { computeRegionGarrisonPower } from '../engine/warfare'
 import { cloneGameState, computeCorruptionRate, computeExecutionEfficiency, executeActions, orderBlockReason } from '../engine/actions'
 import { buildActiveBattle, getEligibleBattleTemplates, resolveDecisiveBattle } from '../engine/battles'
 import {
   applyAudienceCabinetReaction,
-  applyCabinetDraftReaction,
   applyCustomRescriptCabinetReaction,
   applyRemonstranceOutcome,
   buildPendingRemonstrance,
   choiceBlockReason,
   deskChoices,
   evaluateCabinetDraft,
+  memorialOrderBlockReason,
+  staleMemorialReason,
+  withdrawObsoletePetition,
 } from '../engine/cabinetDraft'
 import { clamp, formatImperialDate, OFFICE_LABELS } from '../engine/dateUtils'
 import { evaluateEndings } from '../engine/endings'
+import { resolvePetition } from '../engine/resolvePetition'
 import { advanceEventChainAfterResolution } from '../engine/eventChains'
 import { createInitialGameState } from '../engine/initialState'
 import { getImperialMandate } from '../engine/mandates'
 import { migrateGameState } from '../engine/migrate'
 import { countEnactedReforms } from '../engine/reforms'
 import { getScenarioDef } from '../engine/scenarios'
-import { resolveQuarter } from '../engine/turnResolver'
+import { openQuarterDesk, pendingPetitionCount, settlePlayerQuarter } from '../engine/quarter'
 import type {
   ActiveAudience,
   AIConfig,
@@ -700,6 +702,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const { game } = get()
     const target = game.memorials.find((m) => m.id === memorialId)
     if (!target || target.audited || target.resolved || game.ending) return
+    const stale = staleMemorialReason(game, target)
+    if (stale) { get().pushToast('warn', stale); return }
     if (game.fiscal.neitang < 8) {
       get().pushToast('warn', '内帑不足 8 万两，东厂番子无银暗访！')
       return
@@ -724,7 +728,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   requestResolveMemorialChoice: (memorialId, choice) => {
     const { game } = get()
     const target = game.memorials.find((m) => m.id === memorialId)
-    if (!target || target.resolved) return false
+    if (!target || target.resolved || game.ending) return false
     const reason = choiceBlockReason(game, target, choice)
     if (reason) {
       get().pushToast('warn', reason)
@@ -749,7 +753,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (!pendingRemonstrance) return false
 
     const target = game.memorials.find((m) => m.id === pendingRemonstrance.memorialId)
-    if (!target || target.resolved) {
+    if (!target || target.resolved || game.ending || staleMemorialReason(game, target)) {
       set({ pendingRemonstrance: null })
       return false
     }
@@ -830,56 +834,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return false
     }
 
-    // 'force' or 'cane' -> apply remonstrance confrontation effects and execute the choice
-    const draftAdvice = evaluateCabinetDraft(game, target)
     const prevEnacted = countEnactedReforms(game)
-    const choice = pendingRemonstrance.choice
-    const report = executeActions(game, choice.actions, { provenByAudit: target.audited && choice.requiresAudited })
-    const nextState = report.state
-    const remOutcome = applyRemonstranceOutcome(nextState, pendingRemonstrance, mode)
-    const draftReaction = applyCabinetDraftReaction(nextState, draftAdvice, choice, {
-      skipRemonstrancePenalty: true,
+    const { nextState, chainProgress, remOutcome } = resolvePetition(game, target, pendingRemonstrance.choice, {
+      pending: pendingRemonstrance, mode,
     })
-    nextState.executionEfficiency = computeExecutionEfficiency(nextState)
-    const combinedEffects = [
-      ...report.effectSummaries,
-      remOutcome.summary,
-      ...(draftReaction ? [draftReaction] : []),
-      ...report.warnings,
-    ]
-    nextState.memorials = nextState.memorials.map((m) =>
-      m.id === target.id
-        ? {
-            ...m,
-            resolved: true,
-            chosenLabel:
-              mode === 'cane' ? `廷杖强行·${choice.stampText}` : `中旨强压·${choice.stampText}`,
-            resolutionResponse: `${choice.responseText}（${remOutcome.summary}）`,
-            resolutionEffects: combinedEffects,
-          }
-        : m,
-    )
-    const choiceCat: 'historical' | 'decree' = target.isHistorical ? 'historical' : 'decree'
-    nextState.chronicle = [
-      {
-        id: `dec_${nextState.turn}_${Date.now()}`,
-        turn: nextState.turn,
-        dateLabel: formatImperialDate(nextState.turn),
-        category: choiceCat,
-        text: `${choice.chronicleText} ${mode === 'cane' ? '（午门廷杖封驳言官，满朝震栗）' : '（发中旨强压六科封驳）'}`,
-      },
-      ...nextState.chronicle,
-    ].slice(0, 160)
-
-    const chainProgress = advanceEventChainAfterResolution(nextState, target, {
-      decisionLabel: choice.label,
-      outcomeSummary: choice.responseText,
-      branchTag: choice.chainBranch,
-      usedAuditReveal: Boolean(choice.requiresAudited),
-    })
-
-    const ending = evaluateEndings(nextState)
-    if (ending) nextState.ending = ending
 
     if (nextState.ending) {
       playEndingSound(nextState.ending)
@@ -893,7 +851,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     persistGame(nextState)
     set({ game: nextState, pendingRemonstrance: null })
-    get().pushToast(mode === 'cane' ? 'crimson' : 'warn', remOutcome.summary)
+    if (remOutcome) get().pushToast(mode === 'cane' ? 'crimson' : 'warn', remOutcome.summary)
     syncCodexAndNotify(Boolean(game.ending), nextState, get().pushToast)
     if (nextState.ending) {
       void get().regenerateBiography()
@@ -904,51 +862,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   resolveMemorialChoice: (memorialId, choice) => {
     const { game } = get()
     const target = game.memorials.find((m) => m.id === memorialId)
-    if (!target || target.resolved || choiceBlockReason(game, target, choice)) return
+    if (!target || target.resolved || game.ending || choiceBlockReason(game, target, choice)) return
 
-    const draftAdvice = evaluateCabinetDraft(game, target)
     const prevEnacted = countEnactedReforms(game)
-    const report = executeActions(game, choice.actions, { provenByAudit: target.audited && choice.requiresAudited })
-    const nextState = report.state
-    const draftReaction = applyCabinetDraftReaction(nextState, draftAdvice, choice)
-    nextState.executionEfficiency = computeExecutionEfficiency(nextState)
-    const combinedEffects = [
-      ...report.effectSummaries,
-      ...(draftReaction ? [draftReaction] : []),
-      ...report.warnings,
-    ]
-    nextState.memorials = nextState.memorials.map((m) =>
-      m.id === memorialId
-        ? {
-            ...m,
-            resolved: true,
-            chosenLabel: choice.stampText,
-            resolutionResponse: choice.responseText,
-            resolutionEffects: combinedEffects,
-          }
-        : m,
-    )
-    const choiceCat: 'historical' | 'decree' = target.isHistorical ? 'historical' : 'decree'
-    nextState.chronicle = [
-      {
-        id: `dec_${nextState.turn}_${Date.now()}`,
-        turn: nextState.turn,
-        dateLabel: formatImperialDate(nextState.turn),
-        category: choiceCat,
-        text: choice.chronicleText,
-      },
-      ...nextState.chronicle,
-    ].slice(0, 160)
-
-    const chainProgress = advanceEventChainAfterResolution(nextState, target, {
-      decisionLabel: choice.label,
-      outcomeSummary: choice.responseText,
-      branchTag: choice.chainBranch,
-      usedAuditReveal: Boolean(choice.requiresAudited),
-    })
-
-    const ending = evaluateEndings(nextState)
-    if (ending) nextState.ending = ending
+    const { nextState, chainProgress, report } = resolvePetition(game, target, choice)
 
     if (nextState.ending) {
       playEndingSound(nextState.ending)
@@ -961,7 +878,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
     persistGame(nextState)
     set({ game: nextState, pendingRemonstrance: null })
 
-    if (chainProgress) {
+    if (choice.id === withdrawObsoletePetition.id) {
+      get().pushToast('info', chainProgress ? '原折已撤回，连环案本回留待下季再核。' : choice.responseText)
+    } else if (chainProgress && choice.chainBranch === 'return_for_review') {
+      get().pushToast('info', '原议已驳回，连环案本回留待下季再核。')
+    } else if (chainProgress) {
       get().pushToast(
         'gold',
         chainProgress.completedNow
@@ -986,11 +907,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const { game, aiConfig, runId, isRescriptPending } = get()
     const target = game.memorials.find((m) => m.id === memorialId)
     if (!clean || !target || target.resolved || game.ending || isRescriptPending) return null
+    const stale = staleMemorialReason(game, target)
+    if (stale) { get().pushToast('warn', stale); return null }
     set({ isRescriptPending: true })
     try {
       const result = await judgeCustomRescript(aiConfig, game, target, clean)
       if (get().runId !== runId || !get().game.memorials.includes(target)) return null
-      const review = reviewRescript(game, runId, target, clean, result)
+      const review = reviewRescript(get().game, runId, target, clean, result)
       if (typeof review === 'string') {
         get().pushToast('warn', review)
         return null
@@ -1015,7 +938,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const target = currentGame.memorials.find((m) => m.id === memorialId)
     const clean = text.trim().slice(0, 180)
     if (draft.runId !== runId || draft.text !== clean || draft.target !== target ||
-        !target || target.resolved || currentGame.ending || (!draft.auditOnly && currentGame.actionPoints < 1)) {
+        !target || target.resolved || staleMemorialReason(currentGame, target) ||
+        currentGame.ending || (!draft.auditOnly && currentGame.actionPoints < 1)) {
       get().pushToast('warn', '案情已变，请重新拟旨。')
       return
     }
@@ -1189,7 +1113,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     persistGame(nextState)
-    set({ game: nextState })
+    const { activeAudience, pendingRemonstrance } = get()
+    const pending = pendingRemonstrance && nextState.memorials.find(m => m.id === pendingRemonstrance.memorialId)
+    set({
+      game: nextState,
+      activeAudience: activeAudience && isAudienceCurrent(nextState, activeAudience) ? activeAudience : null,
+      pendingRemonstrance: pending && !staleMemorialReason(nextState, pending) ? pendingRemonstrance : null,
+    })
     get().pushToast(
       report.warnings.length > 0 ? 'warn' : 'info',
       report.warnings[0] ?? `${label}：${report.effectSummaries.join('；') || '圣旨已行'}`,
@@ -1257,7 +1187,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         messages: openingMessages,
         fallbackDecrees: seed?.fallbackDecrees.filter(d => {
           const ticket = memorial.choices.find(c => c.label === d.label)
-          return !(ticket && choiceBlockReason(game, memorial, ticket)) && !orderBlockReason(game, d.actions)
+          return !(ticket && choiceBlockReason(game, memorial, ticket)) && !memorialOrderBlockReason(game, memorial, d.actions)
         }) ?? [],
         isThinking: false,
         concluded: false,
@@ -1474,7 +1404,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       : undefined
     const draftAdvice = sourceMem ? evaluateCabinetDraft(game, sourceMem) : null
     const ticket = sourceMem?.choices.find(c => c.label === decree.label || `仍行原旨：${c.label}` === decree.label)
-    const blocked = sourceMem && ticket ? choiceBlockReason(game, sourceMem, ticket) : orderBlockReason(game, decree.actions)
+    const blocked = sourceMem
+      ? (ticket && choiceBlockReason(game, sourceMem, ticket)) || memorialOrderBlockReason(game, sourceMem, decree.actions)
+      : orderBlockReason(game, decree.actions)
     if (blocked) { get().pushToast('warn', blocked); return }
     const report = executeActions(game, decree.actions, { provenByAudit: sourceMem?.audited && ticket?.requiresAudited })
     if (nothingEnacted(report, get().pushToast)) return
@@ -1803,45 +1735,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       nextRollbackMeta = savePreviousQuarterSnapshot(game)
     }
 
-    // Check if any unresolved crisis memorial exists -> still allow advancing with mild penalty, or warn
-    const unresolvedCount = game.memorials.filter((m) => !m.resolved).length
-    let workingState = game
+    const unresolvedCount = pendingPetitionCount(game)
     if (unresolvedCount > 0) {
-      const penaltyReport = executeActions(game, [
-        { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
-        { type: 'EMPEROR_TRAIT', trait: 'prestige', delta: -3 },
-      ])
-      workingState = penaltyReport.state
       get().pushToast('warn', `尚有 ${unresolvedCount} 本奏折留中未批，勤政与威望微降。`)
     }
-
-    const resolvedState = resolveQuarter(workingState)
+    const resolvedState = settlePlayerQuarter(game)
 
     // Auto-record historical milestone snapshots right before major crises
     const newMilestone = recordMilestoneSnapshotIfEligible(game, resolvedState)
 
-    // Assemble memorials for the new turn (unless ending triggered)
-    if (!resolvedState.ending) {
-      const assembled = assembleTurnMemorials(resolvedState)
-      resolvedState.memorials = assembled.memorials
-      resolvedState.triggeredEventIds = [
-        ...resolvedState.triggeredEventIds,
-        ...assembled.newlyTriggeredEventIds,
-      ]
-      resolvedState.triggeredSideMemorialIds = [
-        ...(resolvedState.triggeredSideMemorialIds ?? []),
-        ...assembled.newlyTriggeredSideMemorialIds,
-      ]
-      if (assembled.newlySpawnedChains.length > 0) {
-        resolvedState.activeEventChains = [
-          ...(resolvedState.activeEventChains ?? []),
-          ...assembled.newlySpawnedChains,
-        ]
-      }
-      resolvedState.pregeneratedMemorials = resolvedState.pregeneratedMemorials.slice(
-        assembled.consumedPregeneratedCount,
-      )
-    }
+    openQuarterDesk(resolvedState)
 
     // Play contextual settlement audio feedback
     const quarterEvents = resolvedState.lastQuarterSummary?.events ?? []
@@ -1982,11 +1885,7 @@ function canAttendAudience(game: GameState, id: string): boolean {
 
 function canDiscussMemorial(game: GameState, id: string): boolean {
   const source = game.memorials.find((m) => m.id === id)
-  if (!source || source.resolved || source.turn !== game.turn) return false
-  return ![source.senderId, source.groundTruth.involvedMinisterId].some((ministerId) => {
-    const status = ministerId && game.ministers[ministerId]?.status
-    return status === 'dead' || status === 'executed' || status === 'defected'
-  })
+  return !!source && !source.resolved && source.turn === game.turn && !staleMemorialReason(game, source)
 }
 
 function isAudienceCurrent(game: GameState, audience: ActiveAudience): boolean {

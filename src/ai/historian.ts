@@ -1,4 +1,5 @@
 import { formatImperialDate } from '../engine/dateUtils'
+import { getScenarioDef, scenarioDuration } from '../engine/scenarios'
 import type {
   AIConfig,
   GameState,
@@ -287,10 +288,11 @@ export function buildFallbackMingBiography(state: GameState): string {
   const dramaticMemories = selectHistoricalDramaMemories(state, 3)
   const canal = Math.round(state.grainCanalHealth ?? 70)
 
+  const startTurn = getScenarioDef(state.scenarioId ?? 'tianqi_accession').startTurn
   const executedText =
     state.executedMinisterNames.length > 0
-      ? `在位期间，先后诛杀重臣 ${state.executedMinisterNames.join('、')} 等 ${state.executedMinisterNames.length} 人，朝野震悚。`
-      : '在位期间慎用大辟，未轻杀股肱大臣。'
+      ? `据史册，先后诛杀重臣 ${state.executedMinisterNames.join('、')} 等 ${state.executedMinisterNames.length} 人，朝野震悚。`
+      : '史册未载诛杀重臣之事。'
 
   const policyNotes: string[] = []
   if (reforms.enactedNames.length > 0) {
@@ -310,7 +312,7 @@ export function buildFallbackMingBiography(state: GameState): string {
   const policySentence =
     policyNotes.length > 0
       ? `临危变法，帝${policyNotes.join('，')}。`
-      : '守成维艰，五大变法无一竟功，屡赖加征三饷以济边急。'
+      : '守成维艰，五大变法无一竟功。'
 
   const canalSentence =
     canal < 45
@@ -342,14 +344,14 @@ export function buildFallbackMingBiography(state: GameState): string {
 【本纪正文】
 帝讳由检，光宗第五子也。天启七年秋八月即皇帝位，改明年为崇祯元年。初御极，内有逆珰专权，外有建奴窥边，兼以小冰河严灾迭起、陕豫赤地千里。
 
-帝在位凡 ${state.turn} 季（迄于${formatImperialDate(state.turn)}）。${policySentence}${rebel.biographyProse}${canalSentence}${efficiency.biographyProse}${executedText}终局之际，太仓存银 ${Math.round(state.fiscal.taicang)} 万两，内帑 ${Math.round(state.fiscal.neitang)} 万两，天下民心 ${state.peopleMorale}，后金压力 ${state.qingPressure}，中原流寇声势 ${state.rebelStrength}。${dramaSection}
+本卷自${formatImperialDate(startTurn)}起，迄于${formatImperialDate(state.turn)}，共推演 ${scenarioDuration(state)} 季。${policySentence}${rebel.biographyProse}${canalSentence}${efficiency.biographyProse}${executedText}终局之际，太仓存银 ${Math.round(state.fiscal.taicang)} 万两，内帑 ${Math.round(state.fiscal.neitang)} 万两，天下民心 ${state.peopleMorale}，后金压力 ${state.qingPressure}，中原流寇声势 ${state.rebelStrength}。${dramaSection}
 
 【终局实录 · ${ending?.title ?? '未竟之业'}（${ending?.templeName ?? '明思宗'}）】
 ${ending?.summary ?? ''}
 
 【史官赞曰】
 ${ending?.historicalEpitaph ?? '呜呼！明之亡非一日之故，然人主一念之差、用舍之际，岂不重哉！'}
-帝勤政（${state.emperor.diligence}）而多疑（${state.emperor.suspicion}），威望（${state.emperor.prestige}）与朝野寒心（${state.chillingEffect}）交织十七载；变法成法 ${reforms.enactedNames.length} 项，终局政令通达率 ${efficiency.pct}%。后之览者，当知大明一局，按倒葫芦起来瓢之苦也。`
+帝勤政（${state.emperor.diligence}）而多疑（${state.emperor.suspicion}），威望（${state.emperor.prestige}）与朝野寒心（${state.chillingEffect}）并存。变法成法 ${reforms.enactedNames.length} 项，终局政令通达率 ${efficiency.pct}%。后之览者，当知大明一局，按倒葫芦起来瓢之苦也。`
 }
 
 /**
@@ -404,7 +406,7 @@ export async function streamMingBiography(
 【风格与史料铁律】：
 1. 采用“半文言史书笔法 + 犀利精准的历史洞察 + 结尾适度明末冷幽默”，读起来酣畅淋漓、极具收藏分享价值。
 2. 必须紧密写入并评点以下 6 项真实史料（绝不空泛泛谈）：
-   - 在位时长、达成的具体结局与庙号谥号；
+   - 本局推演时长、达成的具体结局与庙号谥号；
    - **已完成变法清单**（及推进受阻/中途夭折的新政，点明新政如何改写或拖垮了大明国运）；
    - **流寇攻陷的重镇节点**与双线战局、江南漕运命脉；
    - **朝堂政令通达率**（点评诸臣究竟是令行禁止，还是阳奉阴违、门户倾轧让天子孤立无援）；
@@ -414,7 +416,7 @@ export async function streamMingBiography(
 
   const userPrompt = `【达成结局】：${state.ending?.title}（${state.ending?.subtitle}）
 【庙号谥号】：${state.ending?.templeName}
-【止步时间】：${formatImperialDate(state.turn)}（共 ${state.turn} 季）
+【本局起讫】：${formatImperialDate(getScenarioDef(state.scenarioId ?? 'tianqi_accession').startTurn)}至${formatImperialDate(state.turn)}（共推演 ${scenarioDuration(state)} 季）
 【终局国势】：
 ${summarizeStateForPrompt(state)}
 
@@ -430,7 +432,7 @@ ${efficiency.promptSummary}；江南漕运命脉 ${canal}/100
 【本局最具戏剧性君臣旧账录（按时序）】：
 ${dramaticMemoriesText}
 
-【本局诛杀重臣录】：${state.executedMinisterNames.join('、') || '无一人被斩'}
+【史册诛杀重臣录，含剧本开始前的旧事】：${state.executedMinisterNames.join('、') || '无一人被斩'}
 
 【玩家亲笔自由朱批摘录】：
 ${customRescripts}

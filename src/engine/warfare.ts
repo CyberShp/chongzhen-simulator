@@ -176,6 +176,7 @@ export function getMilitaryBlockReason(state: GameState, action: WhitelistedActi
     if (!army) return '所指兵团不存在'
     if (action.type === 'DRILL_ARMY' && army.inTransitTo) return `${army.shortName}行军在途，抵达后方可整训`
     if (action.type === 'REDEPLOY_ARMY') {
+      if (army.strength <= 0) return `${army.shortName}已无战力，重整后方可调防`
       if (army.inTransitTo === action.destination) return `${army.shortName}已在驰援途中，无需重复催调`
       if (!army.inTransitTo && army.region === action.destination) return `${army.shortName}已驻防当地，无须移防`
     }
@@ -356,7 +357,9 @@ export function resolveWarfareAndLogistics(
       army.region = destination
       army.inTransitTo = null
       army.transitTurnsLeft = 0
-      events.push(`${army.name}万里驰援抵达${REGION_LABELS[destination]}，即刻接管战区防务！`)
+      events.push(army.strength > 0
+        ? `${army.name}万里驰援抵达${REGION_LABELS[destination]}，即刻接管战区防务！`
+        : `${army.name}残部抵达${REGION_LABELS[destination]}，待整编，暂无力接防。`)
     } else {
       army.transitTurnsLeft = nextTurns
     }
@@ -411,6 +414,7 @@ export function resolveWarfareAndLogistics(
     }
 
     army.supplyStatus = status
+    if (army.strength <= 0) continue
     if (status === 'cut') {
       army.morale = clamp(army.morale - 9, 0, 100)
       army.strength = Math.max(0, army.strength - 6)
@@ -419,6 +423,7 @@ export function resolveWarfareAndLogistics(
       army.morale = clamp(army.morale - 4, 0, 100)
       army.strength = Math.max(0, army.strength - 2)
     }
+    if (!army.strength) events.push(`${army.name}补给不继，余部溃散，待整编后再发季饷。`)
   }
 
   // 3. Evaluate real theater garrison power
@@ -536,13 +541,15 @@ export function resolveWarfareAndLogistics(
       ),
     )
     state.regions.jingji.control = clamp(state.regions.jingji.control - raidDamage, 0, 100)
-    state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - 18))
+    const stolen = Math.min(18, state.fiscal.taicang)
+    state.fiscal.taicang -= stolen
     state.emperor.prestige = clamp(state.emperor.prestige - 6, 0, 100)
     state.emperor.suspicion = clamp(state.emperor.suspicion + 6, 0, 100)
     events.push(
-      flankingRaidTrigger
+      (flankingRaidTrigger
         ? `${rivals.qingLeader}避开关宁正面、绕道蒙古破宣大喜峰边墙入塞劫掠！京畿掌控骤降 ${raidDamage} 点！`
-        : `建奴破长城口入寇京畿！京郊惨遭劫掠，京畿掌控骤降 ${raidDamage} 点！`,
+        : `建奴破长城口入寇京畿！京郊惨遭劫掠，京畿掌控骤降 ${raidDamage} 点！`) +
+        (stolen ? `太仓失银 ${stolen} 万两。` : ''),
     )
   } else if (state.qingPressure >= 75) {
     state.regions.liaodong.control = clamp(
@@ -801,6 +808,7 @@ export function resolveWarfareAndLogistics(
       // Feigned surrender quietly drains local appeasement silver
       if (state.fiscal.taicang >= 4) {
         state.fiscal.taicang = Math.round(state.fiscal.taicang - 4)
+        events.push(`谷城抚局，太仓另拨安插银 4 万两。`)
       }
       const betraysNow =
         rivals.daxiTruceTurns >= 3 &&

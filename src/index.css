@@ -7009,7 +7009,8 @@ select {
 }
 
 .quarter-delta-cell {
-  background: rgba(255, 251, 242, 0.78);
+  color: #33291e;
+  background: #f3ebda;
   border: 1px solid var(--border-paper);
   border-radius: 4px;
   padding: 6px 8px;
@@ -7020,7 +7021,7 @@ select {
 
 .quarter-delta-label {
   font-size: 0.71rem;
-  color: var(--ink-muted);
+  color: #65533e;
 }
 
 .quarter-delta-valrow {
@@ -7045,7 +7046,7 @@ select {
 }
 
 .quarter-delta-badge.flat {
-  color: var(--ink-muted);
+  color: #65533e;
 }
 
 .quarter-rivals-strip {
@@ -7080,3 +7081,27 @@ select {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.siege-brief {
+  padding: 10px 12px;
+  border-block: 1px solid rgba(200, 154, 75, .35);
+  color: var(--ink-secondary);
+  background: rgba(121, 53, 37, .14);
+  font-size: .76rem;
+  line-height: 1.55;
+}
+.siege-brief p { margin: 3px 0; }
+.siege-brief small { display: block; font-size: .7rem; opacity: .88; }
+.siege-brief table {
+  margin: 6px 0;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  width: 100%;
+}
+.siege-brief th, .siege-brief td {
+  border-bottom: 1px solid rgba(200, 154, 75, .17);
+  padding: 3px 0;
+}
+.siege-brief th:first-child { text-align: left; }
+.siege-brief .siege-loss { color: #ff9283; }

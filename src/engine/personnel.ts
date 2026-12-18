@@ -1,4 +1,5 @@
-import type { GameState, Minister, MinisterStatus, OfficeId } from './types'
+import { historicalPersonnelReason, weiHoldsSeal } from '../data/historicalEvents'
+import type { GameState, Memorial, Minister, MinisterStatus, OfficeId, WhitelistedAction } from './types'
 
 const outcomes = [
   ['sun_chuanting_fell', 'sun_chuanting', 'dead', '帝促孙传庭冒雨出潼关，粮绝师溃，传庭战死，秦中尽陷。'],
@@ -14,6 +15,52 @@ export function isTerminal(status: MinisterStatus): status is 'dead' | 'executed
 
 export function canServe(m: Minister | undefined, turn: number): m is Minister {
   return !!m && m.availableFromTurn <= turn && (m.status === 'active' || m.status === 'idle')
+}
+
+export function staleMemorialReason(state: GameState, memorial: Memorial): string {
+  const reason = historicalPersonnelReason(state, memorial)
+  if (reason) return reason
+  // A report signed by an office (e.g. 兵部急报) survives a change of minister.
+  const signer = state.ministers[memorial.senderId]
+  if (signer && memorial.senderName.includes(signer.name) &&
+      signer.status !== 'active' && signer.status !== 'idle') {
+    return `${signer.name}已不能具奏，原折须另核。`
+  }
+  const id = memorial.groundTruth.involvedMinisterId
+  const subject = id && state.ministers[id]
+  if (subject && subject.status !== 'active' && subject.status !== 'idle') {
+    // 钱嘉征的弹劾正可追究已去职或下狱的魏忠贤，辞呈与弹劾不可混用。
+    if (memorial.id.startsWith('hist_wei_downfall_') && id === 'wei_zhongxian' && !isTerminal(subject.status)) return ''
+    return '涉案臣工的处境已有变动，原折须另核。'
+  }
+  return ''
+}
+
+export function personnelBlockReason(state: GameState, action: WhitelistedAction): string {
+  if (action.type === 'SET_FLAG' && action.value) {
+    if ((action.flag === 'wei_lulled' || action.flag === 'wei_struck_early') && !weiHoldsSeal(state)) {
+      return '魏忠贤已不掌印，不能再议去留。'
+    }
+    const fate = outcomes.find(([flag]) => flag === action.flag)
+    // The Yuan execution marker follows the actual execution in the same order.
+    if (fate && fate[2] !== 'executed' && !canServe(state.ministers[fate[1]], state.turn)) {
+      return '原任将臣已不能领兵，旧案所拟处置失效。'
+    }
+  }
+  if (action.type !== 'DISCIPLINE_MINISTER' && action.type !== 'APPOINT_MINISTER') return ''
+  const id = action.ministerId || (action.office && state.offices[action.office])
+  const m = id && state.ministers[id]
+  if (!m) return '所指官职空缺，无法办理。'
+  if (isTerminal(m.status)) return m.name + ({ dead: '已故', executed: '已处决', defected: '已叛逃' })[m.status] + '，无法办理。'
+  if (action.type === 'APPOINT_MINISTER') {
+    return m.status === 'active' && state.offices[action.office] === m.id ? m.name + '已在此任，无须重授。' : ''
+  }
+  if (m.status === 'imprisoned' && !['pardon', 'execute', 'confiscate'].includes(action.measure)) {
+    return m.name + '已在诏狱，须另议释狱或定罪。'
+  }
+  if (action.measure === 'dismiss' && m.status === 'dismissed') return m.name + '已被罢免。'
+  if (action.measure === 'pardon' && m.status !== 'imprisoned') return m.name + '并非诏狱在押之身，无须平反释狱。'
+  return ''
 }
 
 function clearOffices(state: GameState, m: Minister) {

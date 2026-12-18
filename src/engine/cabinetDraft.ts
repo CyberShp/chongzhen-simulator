@@ -1,6 +1,7 @@
 import { computeRegionGarrisonPower } from './warfare'
 import { appendCourtMemory, orderBlockReason } from './actions'
-import { canServe } from './personnel'
+import { canServe, staleMemorialReason } from './personnel'
+export { staleMemorialReason } from './personnel'
 import { clamp } from './dateUtils'
 import type {
   DistortionType,
@@ -428,13 +429,45 @@ const returnPetition: MemorialChoice = {
   chainBranch: 'return_for_review',
 }
 
+export const withdrawObsoletePetition: MemorialChoice = {
+  id: 'withdraw_obsolete_petition',
+  label: '撤下失效旧折，交原衙门另核',
+  stampText: '人事已变，原议作罢',
+  description: '不执行原议，不耗政令点，不增减威望。连环案留待下季复核。',
+  tone: 'rational',
+  actions: [],
+  responseText: '通政司收回旧折，已有的人事处分照旧。',
+  chronicleText: '人事有变，通政司撤回旧折，未行原议。',
+  chainBranch: 'return_for_review',
+}
+
 // An earlier memorial may have spent the last silver or moved the last garrison.
 export function deskChoices(state: GameState, memorial: Memorial): MemorialChoice[] {
+  if (!memorial.resolved && staleMemorialReason(state, memorial)) return [withdrawObsoletePetition]
   return memorial.resolved || memorial.choices.some(c => !choiceBlockReason(state, memorial, c))
     ? memorial.choices : [...memorial.choices, returnPetition]
 }
 
+export function memorialOrderBlockReason(state: GameState, memorial: Memorial, actions: WhitelistedAction[]): string {
+  for (const a of actions) {
+    // Appointments in pre-written decrees are not orders to release a prisoner.
+    if (a.type === 'APPOINT_MINISTER') {
+      if (!canServe(state.ministers[a.ministerId], state.turn)) return '原拟人选已不能到任，请另拟人事安排。'
+      if (memorial.id.startsWith('hist_wei_downfall_')) {
+        const incumbent = state.offices[a.office]
+        if (incumbent && incumbent !== (a.office === 'director_ceremonial' ? 'wei_zhongxian' : 'huang_liji')) {
+          return '阁臣或掌印已另授，原拟任命不再适用。'
+        }
+      }
+    }
+  }
+  return orderBlockReason(state, actions)
+}
+
 export function choiceBlockReason(state: GameState, memorial: Memorial, choice: MemorialChoice): string {
+  const stale = staleMemorialReason(state, memorial)
+  if (choice.id === withdrawObsoletePetition.id) return stale ? '' : '原折尚可办理，无须撤回。'
+  if (stale) return stale
   if (choice.id === returnPetition.id && memorial.choices.some(c => c.id !== returnPetition.id && !choiceBlockReason(state, memorial, c))) {
     return '已有可行批法，请重新阅折。'
   }
@@ -457,7 +490,13 @@ export function choiceBlockReason(state: GameState, memorial: Memorial, choice: 
   if (choice.id === 'post_relief_shaanxi' && state.fiscal.taicang < 1) {
     return '太仓无银，无法赈陕。可先拨内帑贴补太仓，或密查后改筹驿银。'
   }
-  return orderBlockReason(state, choice.actions)
+  if (memorial.id.startsWith('hist_wei_downfall_') &&
+      (state.ministers.wei_zhongxian.confiscated || state.flags.confiscated_wei_zhongxian) &&
+      (choice.id === 'wei_execute_taicang' || choice.actions.some(a =>
+        a.type === 'DISCIPLINE_MINISTER' && a.ministerId === 'wei_zhongxian' && a.measure === 'confiscate'))) {
+    return '魏宅已抄没，原拟追赃不可再行。'
+  }
+  return memorialOrderBlockReason(state, memorial, choice.actions)
 }
 
 /**
@@ -465,6 +504,11 @@ export function choiceBlockReason(state: GameState, memorial: Memorial, choice: 
  * and Six-Office Scrutiny ("六科封驳") risk for a memorial.
  */
 export function evaluateCabinetDraft(state: GameState, memorial: Memorial): CabinetDraftAdvice {
+  const stale = staleMemorialReason(state, memorial)
+  if (stale) return {
+    secretaryName: '通政司复核', secretaryId: null, recommendedChoiceId: null,
+    draftNote: stale, remonstranceChoiceIds: [], isStrongSecretary: false,
+  }
   const gsId = state.offices.grand_secretary
   const secretary = gsId ? state.ministers[gsId] : undefined
 
@@ -610,6 +654,7 @@ export function applyCabinetDraftReaction(
   chosen: MemorialChoice,
   options?: { skipRemonstrancePenalty?: boolean },
 ): string | null {
+  if (chosen.id === withdrawObsoletePetition.id) return null
   const gs = advice.secretaryId ? state.ministers[advice.secretaryId] : undefined
 
   const notes: string[] = []

@@ -20,10 +20,33 @@ function available(s: GameState, id: string) {
   return status === 'active' || status === 'idle'
 }
 
-function weiHoldsSeal(s: GameState) {
+export function weiHoldsSeal(s: GameState) {
   const wei = s.ministers.wei_zhongxian
   return wei?.status === 'active' && wei.office === 'director_ceremonial' &&
     s.offices.director_ceremonial === wei.id
+}
+
+// A memorial can remain on the desk after an unrelated decree changes its premise.
+// Keep the old IDs so saves from before this check are covered as well.
+export function historicalPersonnelReason(s: GameState, m: Memorial): string {
+  if (m.id.startsWith('hist_wei_probe_') && !weiHoldsSeal(s)) {
+    return '魏忠贤已不掌司礼监印，原辞呈所请已无从办理。'
+  }
+  const needsYuan = m.id.startsWith('hist_yuan_5y_') || m.id.startsWith('hist_mao_wenlong_') ||
+    (m.id.startsWith('hist_jisi_') && m.groundTruth.involvedMinisterId === 'yuan_chonghuan')
+  if (needsYuan && !commandsLiaodong(s)) {
+    return '袁崇焕已不督辽，原奏须由兵部另核。'
+  }
+  if (m.id.startsWith('hist_wen_qian_') && ['wen_tiren', 'qian_qianyi'].includes(s.offices.grand_secretary ?? '')) {
+    return '阁臣人选已经另定，原会推案失效。'
+  }
+  if (m.id.startsWith('hist_sun_four_cities_') && !available(s, 'zu_dashou')) {
+    return '祖大寿已不能领兵，原拟合兵之策须另议。'
+  }
+  if (m.id.startsWith('hist_lu_julu_') && !available(s, 'gao_qiqian')) {
+    return '高起潜已不能督军，原拟援剿之策须另议。'
+  }
+  return ''
 }
 
 function weiVerdict(s: GameState, report: Memorial): Memorial {

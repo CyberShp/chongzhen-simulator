@@ -83,7 +83,9 @@ export function App() {
   const climateSeverity = useGameStore((s) => s.game.climateSeverity)
   const hasEnding = useGameStore((s) => Boolean(s.game.ending))
   const hasActiveAudience = useGameStore((s) => Boolean(s.activeAudience))
-  const hasActiveBattle = useGameStore((s) => Boolean(s.game.activeBattle))
+  const showBattle = useGameStore((s) =>
+    !s.showQuarterModal && Boolean(s.game.activeBattle && (!s.game.ending || s.game.activeBattle.resolved)),
+  )
   const showSaveManager = useGameStore((s) => s.showSaveManager)
   const showAISettings = useGameStore((s) => s.showAISettings)
   const showCodex = useGameStore((s) => s.showCodex)
@@ -132,12 +134,12 @@ export function App() {
 
           {/* Cinematic & Narrative Modals */}
           {hasActiveAudience && <AudienceModal />}
-          {hasActiveBattle && <BattleModal />}
+          {showBattle && <BattleModal />}
           <QuarterModal />
           <ChronicleModal />
           <ModalErrorBoundary>
             <Suspense fallback={null}>
-              {hasEnding && <EndingScroll />}
+              {hasEnding && !showBattle && <EndingScroll />}
             </Suspense>
           </ModalErrorBoundary>
           <OnboardingTour />

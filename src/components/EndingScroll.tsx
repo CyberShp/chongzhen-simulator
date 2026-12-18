@@ -1,4 +1,7 @@
 import { Download, Image as ImageIcon, Loader2, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react'
+import { capitalCollapse } from '../engine/endings'
+import { scenarioDuration } from '../engine/scenarios'
+import { historyForReport } from '../engine/turnResolver'
 import { useGameStore } from '../store/gameStore'
 import { useWindowStore } from '../store/windowStore'
 import { EmpireTrendChart } from './EmpireTrendChart'
@@ -13,9 +16,16 @@ export function EndingScroll() {
 
   if (!game.ending) return null
   const ending = game.ending
+  const duration = scenarioDuration(game)
+  const history = historyForReport(game)
+  const fall = game.emperor.health > 0 && ending.id !== 'puppet_emperor' ? capitalCollapse(game) : null
+  const siege = game.activeBattle?.id === 'beijing_siege' && game.activeBattle.resolved
+    ? game.activeBattle.result
+    : fall && game.battleReports?.find(r => r.turn === ending.triggeredTurn && r.battleId === 'beijing_siege')?.outcome
+  const reason = siege?.effectSummaries.find(item => item.startsWith('京畿掌控 ')) ?? fall?.reason
 
   const handleDownloadBiography = () => {
-    const md = `# 《明史 · 毅宗本纪》—— ${ending.title}\n\n> 庙号谥号：${ending.templeName} | 止步：${ending.dateLabel}（在位 ${ending.triggeredTurn} 季）${game.ironman ? ' | 铁人模式' : ''}\n\n${game.aiBiography ?? ending.summary}\n`
+    const md = `# 《明史 · 毅宗本纪》—— ${ending.title}\n\n> 庙号谥号：${ending.templeName} | 止步：${ending.dateLabel}（推演 ${duration} 季）${game.ironman ? ' | 铁人模式' : ''}\n\n${game.aiBiography ?? ending.summary}\n`
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -40,7 +50,7 @@ export function EndingScroll() {
               )}
             </h2>
             <div style={{ fontSize: '0.78rem', color: 'var(--gold-bright)', marginTop: '3px' }}>
-              庙号谥号：{ending.templeName} · 迄于 {ending.dateLabel}（凡 {ending.triggeredTurn} 季）
+              庙号谥号：{ending.templeName} · 迄于 {ending.dateLabel}（推演 {duration} 季）
             </div>
           </div>
           <span className="seal-stamp seal-stamp-solid">{ending.subtitle.slice(0, 12)}</span>
@@ -50,6 +60,13 @@ export function EndingScroll() {
           <p style={{ margin: '0 0 12px 0', fontSize: '0.96rem', lineHeight: 1.75, color: 'var(--ink-secondary)' }}>
             {ending.summary}
           </p>
+
+          {reason && (
+            <p className="battle-stakes-line">
+              <strong>{siege ? '广宁门战报' : '失守缘由'}　</strong>
+              {siege && `明军战力 ${siege.mingPower}，敌军 ${siege.enemyPower}。`}{reason}
+            </p>
+          )}
 
           {/* Final Stats Ribbon */}
           <div
@@ -77,7 +94,7 @@ export function EndingScroll() {
               清压 / 寇势：<strong>{game.qingPressure} / {game.rebelStrength}</strong>
             </div>
             <div>
-              诛杀重臣：<strong>{game.executedMinisterNames.length} 人</strong>
+              史载诛臣：<strong>{game.executedMinisterNames.length} 人</strong>
             </div>
             <div>
               亲笔朱批：<strong>{game.customRescriptHistory.length} 则</strong>
@@ -85,9 +102,9 @@ export function EndingScroll() {
           </div>
 
           {/* 17-Year Empire Fortune Trajectory */}
-          {(game.turnHistory?.length ?? 0) >= 2 && (
+          {history.length >= 2 && (
             <div className="ending-trend-wrap">
-              <EmpireTrendChart history={game.turnHistory ?? []} compact />
+              <EmpireTrendChart history={history} compact />
             </div>
           )}
 

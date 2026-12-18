@@ -2,6 +2,7 @@ import { Flame, Layers, LocateFixed, Navigation, Shield, Swords, ZoomIn, ZoomOut
 import { Fragment, useRef, useState } from 'react'
 import { soundEngine } from '../audio/soundEngine'
 import { getEligibleBattleTemplates, type BattleTemplate } from '../engine/battles'
+import { arrearsTotal, quarterlyWages } from '../engine/payroll'
 import type { ArmyId, ArmyState, RebelNodeId, RegionId } from '../engine/types'
 import {
   computeRegionGarrisonPower,
@@ -204,10 +205,10 @@ export function StrategyMapCanvas() {
       const rId = hoveredTarget.id
       const region = game.regions[rId]
       const pt = REGION_POINTS[rId]
-      const stationedArmies = getStationedArmies(game, rId)
+      const stationedArmies = getStationedArmies(game, rId).filter(a => a.strength > 0)
       const garrisonPower = computeRegionGarrisonPower(game, rId)
-      const inboundArmies = allArmies.filter((a) => a.inTransitTo === rId)
-      const outboundArmies = allArmies.filter((a) => a.region === rId && Boolean(a.inTransitTo))
+      const inboundArmies = allArmies.filter((a) => a.strength > 0 && a.inTransitTo === rId)
+      const outboundArmies = allArmies.filter((a) => a.strength > 0 && a.region === rId && Boolean(a.inTransitTo))
       const regionBattles = availableBattlesByRegion[rId] ?? []
       const statusBadge =
         region.control < 38 || region.disaster >= 60
@@ -334,11 +335,13 @@ export function StrategyMapCanvas() {
           <div className="map-hover-header">
             <div className="map-hover-title-group">
               <span className="map-hover-kicker">
-                {inTransit ? '大明兵团 · 跨区驰援在途' : '大明主力兵团'}
+                {!army.strength ? '余部待整编' : inTransit ? '大明兵团 · 跨区驰援在途' : '大明主力兵团'}
               </span>
               <strong className="map-hover-title">{army.name}</strong>
             </div>
-            <span className={`map-hover-pill tone-${supply.tone}`}>补给{supply.label}</span>
+            <span className={`map-hover-pill tone-${army.strength ? supply.tone : 'critical'}`}>
+              {army.strength ? `补给${supply.label}` : '暂停季饷'}
+            </span>
           </div>
 
           <div className="map-hover-section">
@@ -375,19 +378,19 @@ export function StrategyMapCanvas() {
 
           <div className="map-hover-section">
             <div className="map-hover-row">
-              <span>欠饷月数</span>
-              <strong className={`tone-${getHighBadTone(army.arrearsMonths, 6, 4)}`}>
-                {army.arrearsMonths} 个月
-                {army.arrearsMonths >= 6 ? '（哗变高危）' : army.arrearsMonths === 0 ? '（饷银足额）' : ''}
+              <span>积欠军饷</span>
+              <strong className={`tone-${army.strength ? getHighBadTone(army.arrearsMonths, 6, 4) : 'gold'}`}>
+                {army.arrearsMonths} 月 · {arrearsTotal(army)} 万
+                {army.strength > 0 && (army.mutinyActive ? '（军心未定）' : army.arrearsMonths >= 6 ? '（哗变高危）' : '')}
               </strong>
             </div>
             <div className="map-hover-row">
               <span>季饷开销</span>
-              <strong className="tone-gold">{army.quarterlyCost} 万两 / 季</strong>
+              <strong className="tone-gold">{quarterlyWages(army)} 万两 / 季</strong>
             </div>
           </div>
 
-          <div className="map-hover-footer">点击旗帜进入兵部军机（{inTransit ? '补饷 · 改道，在途不计驻防' : '补饷 · 整训 · 调防'}）</div>
+          <div className="map-hover-footer">点击旗帜进入兵部军机（{!army.strength ? '补饷或整训后恢复战力' : inTransit ? '补饷 · 改道，在途不计驻防' : '补饷 · 整训 · 调防'}）</div>
         </aside>
       )
     }
@@ -867,7 +870,7 @@ export function StrategyMapCanvas() {
                 key={aId}
                 id={`map-army-${aId}`}
                 type="button"
-                className={`map-army-token ${inTransit ? 'in-transit' : ''} ${army.arrearsMonths >= 6 ? 'arrears-danger' : ''}`}
+                className={`map-army-token ${inTransit ? 'in-transit' : ''} ${army.strength && army.arrearsMonths >= 6 ? 'arrears-danger' : ''}`}
                 style={{ left: `${leftPct}%`, top: `${topPct}%` }}
                 onClick={() => handleSelectRegion(army.region)}
                 onMouseEnter={() => setHoveredTarget({ kind: 'army', id: aId })}
@@ -878,8 +881,8 @@ export function StrategyMapCanvas() {
               >
                 {inTransit ? <Swords size={12} /> : <Shield size={12} />}
                 <span className="map-army-name">{army.shortName}</span>
-                <span className="map-army-str">{inTransit ? '行军' : army.strength}</span>
-                {army.arrearsMonths >= 5 && !inTransit && (
+                <span className="map-army-str">{!army.strength ? '待整' : inTransit ? '行军' : army.strength}</span>
+                {army.strength > 0 && army.arrearsMonths >= 5 && !inTransit && (
                   <span className="map-army-arrears">欠{army.arrearsMonths}</span>
                 )}
               </button>

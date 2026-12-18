@@ -18,7 +18,10 @@ import { useEffect, useRef, useState } from 'react'
 import { isAIConfigured } from '../ai/client'
 import type { RescriptReview } from '../ai/rescriptReview'
 import { soundEngine } from '../audio/soundEngine'
-import { choiceBlockReason, deskChoices, evaluateCabinetDraft, getAuditVerdict } from '../engine/cabinetDraft'
+import {
+  choiceBlockReason, deskChoices, evaluateCabinetDraft, getAuditVerdict, staleMemorialReason, withdrawObsoletePetition,
+} from '../engine/cabinetDraft'
+import { pendingPetitionCount } from '../engine/quarter'
 import { summarizeChoiceDirectionTags } from '../engine/telemetry'
 import type { FactionId, MemorialChoice, RemonstranceResolutionMode } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
@@ -88,8 +91,9 @@ export function MemorialDesk() {
     if (draft) reviewFooter.current?.scrollIntoView({ block: 'nearest' })
   }, [draft])
 
+  const stale = activeMemorial && !activeMemorial.resolved && staleMemorialReason(game, activeMemorial)
   const activeRemonstrance =
-    activeMemorial && pendingRemonstrance && pendingRemonstrance.memorialId === activeMemorial.id
+    !stale && activeMemorial && pendingRemonstrance && pendingRemonstrance.memorialId === activeMemorial.id
       ? pendingRemonstrance
       : null
 
@@ -101,18 +105,19 @@ export function MemorialDesk() {
 
   const resolvedCount = game.memorials.filter((m) => m.resolved).length
   const totalCount = game.memorials.length
-  const unresolvedCount = totalCount - resolvedCount
-  const allResolved = totalCount > 0 && resolvedCount === totalCount
+  const unresolvedCount = pendingPetitionCount(game)
+  const staleCount = totalCount - resolvedCount - unresolvedCount
+  const allResolved = totalCount > 0 && unresolvedCount === 0
   const aiRescriptOn = isAIConfigured(aiConfig) && aiConfig.layers.rescript
 
   const scheduleNextUnresolved = (resolvedId: string) => {
     clearAutoAdvance()
     setFreshStampedId(resolvedId)
     autoAdvanceTimerRef.current = window.setTimeout(() => {
-      const latestMemorials = useGameStore.getState().game.memorials
+      const current = useGameStore.getState().game
       const curSelected = useGameStore.getState().selectedMemorialId
       if (curSelected !== resolvedId) return
-      const nextUnresolved = latestMemorials.find((m) => !m.resolved && m.id !== resolvedId)
+      const nextUnresolved = current.memorials.find(m => !m.resolved && m.id !== resolvedId && !staleMemorialReason(current, m))
       if (nextUnresolved) {
         soundEngine.play('paper')
         selectMemorial(nextUnresolved.id)
@@ -175,7 +180,7 @@ export function MemorialDesk() {
     <GameWindow
       id="memorial"
       title="乾清宫 · 御案奏折"
-      subtitle={`本季已批 ${resolvedCount}/${totalCount} 卷 · ${
+      subtitle={`本季已办 ${resolvedCount}/${totalCount} 卷${staleCount ? ' · 失效 ' + staleCount + ' 卷' : ''} · ${
         isPregeneratingMemorial
           ? 'AI 正在后台拟定下季密奏…'
           : aiRescriptOn
@@ -185,7 +190,7 @@ export function MemorialDesk() {
       icon={<ScrollText size={16} />}
       badge={
         allResolved ? (
-          <span className="gw-pill jade">悉数批红</span>
+          <span className="gw-pill jade">无待批奏折</span>
         ) : (
           <span className="gw-pill crimson">待批 {unresolvedCount} 卷</span>
         )
@@ -219,7 +224,11 @@ export function MemorialDesk() {
                   </span>
                   {m.resolved ? (
                     <span className="seal-stamp seal-stamp-jade" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
-                      已批红
+                      {m.chosenLabel === withdrawObsoletePetition.stampText ? '已撤回' : '已批红'}
+                    </span>
+                  ) : staleMemorialReason(game, m) ? (
+                    <span className="seal-stamp seal-stamp-muted" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
+                      已失效
                     </span>
                   ) : pendingRemonstrance?.memorialId === m.id ? (
                     <span className="seal-stamp seal-stamp-solid" style={{ padding: '0px 5px', fontSize: '0.67rem' }}>
@@ -355,7 +364,7 @@ export function MemorialDesk() {
               <p className="memorial-body-text">{activeMemorial.content}</p>
 
               {/* Secret Audit & Platform Audience Actions */}
-              {!activeMemorial.resolved && (
+              {!activeMemorial.resolved && !stale && (
                 <div className="memorial-tools-row">
                   <button
                     id="btn-secret-audit"
@@ -383,7 +392,7 @@ export function MemorialDesk() {
                 </div>
               )}
 
-              <JointReview key={activeMemorial.id} memorial={activeMemorial} />
+              {(!stale || activeMemorial.counterReports) && <JointReview key={activeMemorial.id} memorial={activeMemorial} />}
 
               {/* East Depot Crimson Secret Audit Dossier */}
               {activeMemorial.audited && auditVerdict && (
@@ -416,7 +425,7 @@ export function MemorialDesk() {
                   <div
                     className={`resolved-stamp-mark ${freshStampedId === activeMemorial.id ? 'stamp-slam' : ''}`}
                   >
-                    御批已行
+                    {activeMemorial.chosenLabel === withdrawObsoletePetition.stampText ? '旧折已撤' : '御批已行'}
                   </div>
                   <p className="resolved-rescript-quote">
                     朱批：「{activeMemorial.customRescript ?? activeMemorial.chosenLabel}」
@@ -575,7 +584,7 @@ export function MemorialDesk() {
                   )}
 
                   <div className="choices-section-label">
-                    {activeRemonstrance ? '内阁票拟签条 · 请先决断上方六科封驳' : '内阁票拟签条 · 伏乞圣裁'}
+                    {stale ? '原议失效 · 请撤回旧折' : activeRemonstrance ? '内阁票拟签条 · 请先决断上方六科封驳' : '内阁票拟签条 · 伏乞圣裁'}
                   </div>
                   <div className="choices-list">
                     {visibleChoices.map((choice) => {
@@ -648,7 +657,7 @@ export function MemorialDesk() {
                   </div>
 
                   {/* Layer 1: Vermilion Inkwell Free-Form Rescript (1B: Direct Imperial Decree privilege) */}
-                  <div className="custom-rescript-box">
+                  {!stale && <div className="custom-rescript-box">
                     <div className="custom-rescript-header">
                       <span className="custom-rescript-title">
                         <Feather size={15} />
@@ -728,7 +737,7 @@ export function MemorialDesk() {
                         )}
                       </button>
                     </div>
-                  </div>
+                  </div>}
                 </>
               )}
             </div>
@@ -739,7 +748,7 @@ export function MemorialDesk() {
         {allResolved && (
           <div className="memorial-all-done-strip">
             <CheckCircle2 size={15} color="#63d1a4" />
-            <span>本季奏折已尽数批红。可趁机调度【兵部军机 / 户部变法】，或点击右下角「结束本季」结算户部。</span>
+            <span>本季已无待批奏折。{staleCount > 0 && '失效旧折不计积压。'}可调度兵部军机、户部变法，或点击右下角「结束本季」。</span>
           </div>
         )}
       </div>

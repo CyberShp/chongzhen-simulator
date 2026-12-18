@@ -14,6 +14,25 @@ function makeEnding(
   }
 }
 
+// The report, simulator and ending must agree even when several fronts fail together.
+export function capitalCollapse(state: GameState) {
+  const control = state.regions.jingji.control
+  const progress = state.rebelCampaign?.nodeProgress ?? 0
+  if (state.rebelCampaign?.currentNode === 'beijing_gate' && progress >= 95 && control <= 35) {
+    return { cause: 'rebel_gate_breach', reason: `攻城进度 ${progress}%（≥95%），京畿掌控 ${control}（≤35），广宁门失守` } as const
+  }
+  if (control <= 12) {
+    return { cause: 'jingji_fell', reason: `京畿掌控 ${control}（≤12），京师失守` } as const
+  }
+  if (state.rebelStrength >= 96 && state.regions.central.control <= 10 && control <= 35) {
+    return { cause: 'central_rebel_collapse', reason: `寇势 ${state.rebelStrength}（≥96），中原掌控 ${state.regions.central.control}（≤10），京畿掌控 ${control}（≤35），中原防线崩溃` } as const
+  }
+  if (state.qingPressure >= 95 && state.regions.liaodong.control <= 12) {
+    return { cause: 'liaodong_qing_collapse', reason: `清压 ${state.qingPressure}（≥95），辽东掌控 ${state.regions.liaodong.control}（≤12），辽东防线崩溃` } as const
+  }
+  return null
+}
+
 /**
  * Evaluates all 10 endings in priority order.
  * Supports V2.5 6-city rebel siege at beijing_gate and multi-stage reform revival pathways.
@@ -25,11 +44,6 @@ export function evaluateEndings(state: GameState): EndingResult | null {
   const wangPresent = canServe(state.ministers.wang_chengen, state.turn)
   const enactedReforms = countEnactedReforms(state)
   const rebelsAtBeijingGate = state.rebelCampaign?.currentNode === 'beijing_gate'
-  const rebelGateBreached =
-    rebelsAtBeijingGate &&
-    (state.rebelCampaign?.nodeProgress ?? 0) >= 95 &&
-    state.regions.jingji.control <= 35
-
   // 1. Emperor's health hits 0 -> overworked to death
   if (state.emperor.health <= 0) {
     return makeEnding(state, {
@@ -63,12 +77,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
   }
 
   // 3. Capital collapse condition (Jingji falls, rebels breach Beijing gates, OR catastrophic collapse)
-  const capitalCollapsed =
-    state.regions.jingji.control <= 12 ||
-    rebelGateBreached ||
-    (state.rebelStrength >= 96 && state.regions.central.control <= 10 && state.regions.jingji.control <= 35) ||
-    (state.qingPressure >= 95 && state.regions.liaodong.control <= 12)
-
+  const capitalCollapsed = capitalCollapse(state)
   if (capitalCollapsed) {
     // 3a. Secret Maritime Escape: 东宁天子 (requires surviving to mid-game & intact southern logistics)
     if (
@@ -151,7 +160,7 @@ export function evaluateEndings(state: GameState): EndingResult | null {
       subtitle: wangPresent ? '鸣钟无人至，独留王承恩相伴景山' : '鸣钟无人至，孤身登景山',
       templeName: '毅宗 · 烈皇帝',
       tier: 'tragic',
-      summary: (rebelGateBreached
+      summary: (capitalCollapsed.cause === 'rebel_gate_breach'
         ? '大顺军一路攻破重镇直抵京师城下、广宁门洞开，煤山钟鸣竟无一官赴朝。'
         : '城破钟鸣，百官无一人赴朝。') +
         `你${wangPresent ? '与忠仆王承恩' : '独自'}登上景山，在老槐树下留下血书：“任贼分裂朕尸，勿伤百姓一人。”大明国祚至此黯然落幕。`,

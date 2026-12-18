@@ -14,6 +14,8 @@ import { estimateQuarterlyFinance } from '../engine/turnResolver'
 import type { ActionTier, ReformState } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
 import { GameWindow } from './GameWindow'
+import { SiegeBrief } from './SiegeBrief'
+import { transferOrder, transferAmount, MIN_DISBURSEMENT } from '../engine/siegeForecast'
 
 type SelectableReformTier = Extract<ActionTier, 'small' | 'medium' | 'large'>
 
@@ -108,14 +110,27 @@ export function ReformsWindow() {
               <strong style={{ color: 'var(--jade)' }}>+{forecast.income} 万</strong>
             </div>
             <div className="finance-line">
-              <span>开除军政总支出</span>
+              <span>军政应支{forecast.payroll.repaid > 0 ? `（含补欠 ${forecast.payroll.repaid} 万）` : ''}</span>
               <strong style={{ color: 'var(--vermilion)' }}>-{forecast.expense} 万</strong>
             </div>
+            {forecast.shortfall > 0 && (
+              <div className="finance-line">
+                <span>太仓可支 {forecast.paid} 万</span>
+                <strong style={{ color: 'var(--vermilion)' }}>缺 {forecast.shortfall} 万</strong>
+              </div>
+            )}
+            {forecast.payroll.rows.some(row => row.newMonths || row.repaid) && (
+              <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>
+                {forecast.payroll.rows.filter(row => row.newMonths || row.repaid).map(row =>
+                  row.repaid ? `${row.name}补 ${row.repaid} 万` : `${row.name}新欠 ${row.due - row.paid} 万`
+                ).join(' · ')}
+              </div>
+            )}
             <div
               className="finance-line"
               style={{ paddingTop: '6px', borderTop: '1px dashed var(--border-paper)' }}
             >
-              <span>实在盈亏预估</span>
+              <span>收支盈亏预估</span>
               <strong style={{ color: forecast.net >= 0 ? 'var(--jade)' : 'var(--vermilion)' }}>
                 {forecast.net >= 0 ? `+${forecast.net}` : forecast.net} 万
               </strong>
@@ -141,18 +156,18 @@ export function ReformsWindow() {
             <div className="policy-item">
               <div className="policy-item-info">
                 <strong>发内帑贴补太仓</strong>
-                <span>私库拨 55 万两救公库并增威望</span>
+                <span>{game.fiscal.neitang < MIN_DISBURSEMENT ? '内帑不足 10 万两' : `私库拨 ${transferAmount(game)} 万两救公库并增威望`}</span>
               </div>
               <button
                 id="btn-policy-neitang"
                 type="button"
                 className="btn btn-sm btn-vermilion"
-                disabled={game.actionPoints < 1 || game.fiscal.neitang < 10}
+                disabled={game.actionPoints < 1 || game.fiscal.neitang < MIN_DISBURSEMENT}
                 onClick={() =>
                   executeImperialDecree(
                     '发内帑贴补太仓',
                     1,
-                    [{ type: 'TRANSFER_NEITANG_TO_TAICANG', tier: 'medium' }],
+                    [transferOrder],
                     '帝发内帑私蓄贴补太仓，朝野动容。',
                     'fiscal',
                   )
@@ -161,6 +176,7 @@ export function ReformsWindow() {
                 拨银 (1点)
               </button>
             </div>
+            <SiegeBrief game={game} />
 
             <div className="policy-item">
               <div className="policy-item-info">

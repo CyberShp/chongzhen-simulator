@@ -13,6 +13,7 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { useState } from 'react'
+import { recuperationOrders } from '../engine/actions'
 import { countEnactedReforms } from '../engine/reforms'
 import type { FactionId, MemoryRecord } from '../engine/types'
 import { useGameStore } from '../store/gameStore'
@@ -552,12 +553,7 @@ export function EmperorWindow() {
                     executeImperialDecree(
                       '深宫休沐调养',
                       1,
-                      [
-                        { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
-                        { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -6 },
-                        { type: 'EMPEROR_TRAIT', trait: 'stubbornness', delta: -4 },
-                        { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -3 },
-                      ],
+                      recuperationOrders(),
                       '帝稍罢宵衣案牍，深宫休沐静养，龙体渐复，圣心猜忌刚愎亦为之一舒。',
                       'decree',
                     )

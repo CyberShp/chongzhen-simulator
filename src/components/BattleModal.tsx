@@ -162,6 +162,9 @@ export function BattleModal() {
                     ))}
                   </div>
 
+                  {preview.siegeImpact && (
+                    <strong className="battle-stakes-line">战后推演　{preview.siegeImpact}</strong>
+                  )}
                   {preview.warnings.length > 0 && (
                     <div className="battle-preview-warnings" role="alert">
                       {preview.warnings.map((warn, idx) => (
@@ -346,7 +349,7 @@ export function BattleModal() {
                   className="btn btn-gold"
                   onClick={dismissActiveBattle}
                 >
-                  颁捷回朝
+                  {game.ending ? '展阅终局本纪' : outcome?.victoryTier === 'defeat' ? '收兵回朝' : outcome?.victoryTier === 'stalemate' ? '整军回朝' : '颁捷回朝'}
                 </button>
               </div>
             </>

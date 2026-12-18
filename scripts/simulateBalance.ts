@@ -1,15 +1,25 @@
-import { assembleTurnMemorials } from '../src/data/fallbackMemorials'
+import { effectiveArrears } from '../src/engine/payroll'
+import { openQuarterDesk, settlePlayerQuarter } from '../src/engine/quarter'
 import {
   computeExecutionEfficiency,
   executeActions,
+  orderBlockReason,
+  recuperationOrders,
   getActiveRivalConflicts,
 } from '../src/engine/actions'
 import { previewDecisiveBattle, resolveDecisiveBattle } from '../src/engine/battles'
-import { evaluateEndings } from '../src/engine/endings'
-import { advanceEventChainAfterResolution } from '../src/engine/eventChains'
+import { capitalCollapse, evaluateEndings } from '../src/engine/endings'
+import {
+  buildPendingRemonstrance,
+  choiceBlockReason,
+  deskChoices,
+  evaluateCabinetDraft,
+  staleMemorialReason,
+} from '../src/engine/cabinetDraft'
+import { resolvePetition } from '../src/engine/resolvePetition'
 import { createInitialGameState } from '../src/engine/initialState'
 import { countEnactedReforms, REFORM_IDS } from '../src/engine/reforms'
-import { estimateQuarterlyFinance, resolveQuarter } from '../src/engine/turnResolver'
+import { estimateQuarterlyFinance } from '../src/engine/turnResolver'
 import type {
   ArmyId,
   Difficulty,
@@ -27,6 +37,7 @@ import type {
 import {
   computeRegionGarrisonPower,
   getRebelNodeIndex,
+  getStationedArmies,
   REBEL_NODE_LABELS,
   REBEL_ROUTE_ORDER,
 } from '../src/engine/warfare'
@@ -78,7 +89,7 @@ export type CollapseCause =
 
 export const COLLAPSE_CAUSE_LABELS: Record<CollapseCause, string> = {
   none_survived: '未崩盘(存活/破局)',
-  jingji_fell: '京畿掌控归零',
+  jingji_fell: '京畿掌控降至 12 或以下',
   rebel_gate_breach: '流寇攻破广宁门',
   central_rebel_collapse: '中原流寇彻底崩盘',
   liaodong_qing_collapse: '辽东被后金击穿',
@@ -178,16 +189,9 @@ function createMulberry32(seed: number): () => number {
   }
 }
 
-function getEligibleChoices(state: GameState, memorial: Memorial): MemorialChoice[] {
-  const visible = memorial.choices.filter((c) => {
-    if (c.requiresAudited && !memorial.audited) return false
-    if (c.requiresHighSuspicion && state.emperor.suspicion < 62) return false
-    if (c.blockedByHighSuspicion && state.emperor.suspicion >= 75) return false
-    return true
-  })
-  // Safety fallback if suspicion locked everything
-  if (visible.length > 0) return visible
-  return memorial.choices.filter((c) => !c.requiresAudited || memorial.audited)
+export function getEligibleChoices(state: GameState, memorial: Memorial): MemorialChoice[] {
+  if (state.ending || memorial.resolved) return []
+  return deskChoices(state, memorial).filter(c => !choiceBlockReason(state, memorial, c))
 }
 
 function shouldAuditMemorial(
@@ -196,7 +200,7 @@ function shouldAuditMemorial(
   memorial: Memorial,
   rng: () => number,
 ): boolean {
-  if (memorial.audited) return false
+  if (memorial.audited || staleMemorialReason(state, memorial)) return false
   if (state.fiscal.neitang < 8) return false
 
   const sender = state.ministers[memorial.senderId]
@@ -492,6 +496,7 @@ function pickMemorialChoice(
   rng: () => number,
 ): MemorialChoice {
   const eligible = getEligibleChoices(state, memorial)
+  if (!eligible.length) throw new Error(`第 ${state.turn} 季《${memorial.title}》无可用批法`)
   let best = eligible[0]
   let bestScore = -Infinity
 
@@ -581,8 +586,9 @@ function pickBestMinisterForOffice(
 }
 
 function applyDecree(state: GameState, actions: WhitelistedAction[]): GameState {
-  if (state.actionPoints < 1 || state.ending) return state
+  if (state.actionPoints < 1 || state.ending || orderBlockReason(state, actions)) return state
   const report = executeActions(state, actions)
+  if (!report.effectSummaries.length && report.warnings.length) return state
   const next = report.state
   next.actionPoints = Math.max(0, next.actionPoints - 1)
   const ending = evaluateEndings(next)
@@ -594,7 +600,8 @@ function estimateCentralAttackWinScore(state: GameState): number {
   const centralGarrison = computeRegionGarrisonPower(state, 'central')
   const cmdId = state.offices.rebel_commander
   const cmdAbility = cmdId && state.ministers[cmdId] ? state.ministers[cmdId].ability : 45
-  return centralGarrison * 0.52 + cmdAbility * 0.5 - state.armies.qinjun.arrearsMonths * 3
+  const arrears = effectiveArrears(getStationedArmies(state, 'central'))
+  return centralGarrison ? centralGarrison * 0.52 + cmdAbility * 0.5 - arrears * 3 : 0
 }
 
 function executeStrategyDecrees(
@@ -612,11 +619,7 @@ function executeStrategyDecrees(
     if (strategy === 'passive') {
       // Passive ruler neglects statecraft; occasionally rests if tired
       if (state.emperor.health < 55 && rng() < 0.5) {
-        state = applyDecree(state, [
-          { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
-          { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -5 },
-          { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
-        ])
+        state = applyDecree(state, recuperationOrders())
       } else {
         break
       }
@@ -631,11 +634,7 @@ function executeStrategyDecrees(
       }
       // 2. Keep emperor barely alive
       if (state.emperor.health < 35) {
-        state = applyDecree(state, [
-          { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
-          { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -5 },
-          { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
-        ])
+        state = applyDecree(state, recuperationOrders())
         continue
       }
       // 3. Emergency silver via Neitang or paper money
@@ -674,18 +673,18 @@ function executeStrategyDecrees(
         continue
       }
       // 6. Hardline military attacks on both fronts
-      if (state.rebelStrength >= 28 && (state.rebelStrength >= state.qingPressure - 10 || rng() < 0.55)) {
+      if (computeRegionGarrisonPower(state, 'central') > 0 && state.rebelStrength >= 28 && (state.rebelStrength >= state.qingPressure - 10 || rng() < 0.55)) {
         state = applyDecree(state, [
           { type: 'MILITARY_OPERATION', target: 'rebels', stance: 'attack', tier: 'small' },
         ])
         continue
       }
-      if (state.qingPressure >= 42) {
+      if (state.qingPressure >= 42 && computeRegionGarrisonPower(state, 'liaodong') > 0) {
         state = applyDecree(state, [
           {
             type: 'MILITARY_OPERATION',
             target: 'qing',
-            stance: rng() < 0.55 ? 'attack' : 'defend',
+            stance: 'defend',
             tier: 'small',
           },
         ])
@@ -694,7 +693,7 @@ function executeStrategyDecrees(
       // Occasionally confiscate a corrupt official to pay troops
       const corruptSitting = (Object.values(state.offices) as Array<string | null>)
         .map((id) => (id ? state.ministers[id] : undefined))
-        .find((m): m is Minister => Boolean(m && m.integrity < 30 && m.id !== 'wei_zhongxian'))
+        .find((m): m is Minister => Boolean(m && !m.confiscated && m.integrity < 30 && m.id !== 'wei_zhongxian'))
       if (corruptSitting && rng() < 0.35) {
         state = applyDecree(state, [
           { type: 'DISCIPLINE_MINISTER', ministerId: corruptSitting.id, measure: 'confiscate' },
@@ -707,11 +706,7 @@ function executeStrategyDecrees(
     if (strategy === 'reformer') {
       // 1. Protect emperor health & avoid high suspicion lockout
       if (state.emperor.health <= 46 || state.emperor.suspicion >= 58) {
-        state = applyDecree(state, [
-          { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
-          { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -5 },
-          { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
-        ])
+        state = applyDecree(state, recuperationOrders())
         continue
       }
 
@@ -778,13 +773,13 @@ function executeStrategyDecrees(
         state.rebelStrength >= 54 ||
         getRebelNodeIndex(state.rebelCampaign.currentNode) >= 3
       const qingSafe = state.qingPressure <= 48 && state.regions.liaodong.control >= 46
-      if (!guanning.inTransitTo && guanning.region === 'liaodong' && rebelUrgent && qingSafe) {
+      if (guanning.strength > 0 && !guanning.inTransitTo && guanning.region === 'liaodong' && rebelUrgent && qingSafe) {
         state = applyDecree(state, [{ type: 'REDEPLOY_ARMY', army: 'guanning', destination: 'central' }])
         counters.redeployments++
         continue
       }
       if (
-        !guanning.inTransitTo &&
+        guanning.strength > 0 && !guanning.inTransitTo &&
         guanning.region === 'central' &&
         (state.qingPressure >= 54 || state.rebelStrength <= 28 || state.regions.liaodong.control <= 42)
       ) {
@@ -795,7 +790,7 @@ function executeStrategyDecrees(
       // Pull Nanjing militia up to Central if crisis escalates
       const militia = state.armies.militia
       if (
-        !militia.inTransitTo &&
+        militia.strength > 0 && !militia.inTransitTo &&
         militia.region === 'nanjing' &&
         (state.rebelStrength >= 48 || state.regions.central.control <= 50) &&
         state.regions.nanjing.control >= 68
@@ -892,11 +887,7 @@ function executeStrategyDecrees(
     if (strategy === 'iron_hongwu') {
       // 1. Keep health from hitting 0
       if (state.emperor.health <= 32) {
-        state = applyDecree(state, [
-          { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
-          { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -5 },
-          { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
-        ])
+        state = applyDecree(state, recuperationOrders())
         continue
       }
       // 2. Confiscate corrupt incumbents to refill Neitang (classic Hongwu ATM)
@@ -904,7 +895,7 @@ function executeStrategyDecrees(
         .map((o) => state.offices[o])
         .filter((id): id is string => Boolean(id))
         .map((id) => state.ministers[id])
-        .find((m) => m.integrity < 45 && !(m.id === 'wei_zhongxian' && state.turn <= 2))
+        .find((m) => !m.confiscated && m.integrity < 45 && !(m.id === 'wei_zhongxian' && state.turn <= 2))
       if (corruptTarget && (state.fiscal.neitang < 140 || state.chillingEffect < 65)) {
         state = applyDecree(state, [
           { type: 'DISCIPLINE_MINISTER', ministerId: corruptTarget.id, measure: 'confiscate' },
@@ -989,15 +980,11 @@ function executeStrategyDecrees(
     if (strategy === 'peace_south') {
       // 1. Health & suspicion care
       if (state.emperor.health <= 40) {
-        state = applyDecree(state, [
-          { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
-          { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -5 },
-          { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -4 },
-        ])
+        state = applyDecree(state, recuperationOrders())
         continue
       }
       // 2. Secure Nanjing southern fallback early (>= 72 southernPrep)
-      if (state.southernPrep < 72 && state.turn >= 4 && state.emperor.prestige >= 25) {
+      if (state.southernPrep < 72 && state.fiscal.taicang > 0 && state.turn >= 4 && state.emperor.prestige >= 25) {
         state = applyDecree(state, [{ type: 'POLICY_TOGGLE', policy: 'southern_prep', value: true }])
         continue
       }
@@ -1033,7 +1020,7 @@ function executeStrategyDecrees(
       // 6. If secretPeaceActive is on, pull Guanning to Central to wipe out rebels for chanyuan_peace!
       if (
         state.secretPeaceActive &&
-        !state.armies.guanning.inTransitTo &&
+        state.armies.guanning.strength > 0 && !state.armies.guanning.inTransitTo &&
         state.armies.guanning.region === 'liaodong' &&
         state.rebelStrength > 22
       ) {
@@ -1060,7 +1047,7 @@ function executeStrategyDecrees(
         ])
         continue
       }
-      if (state.qingPressure >= 50 && !state.secretPeaceActive) {
+      if (state.qingPressure >= 50 && !state.secretPeaceActive && computeRegionGarrisonPower(state, 'liaodong') > 0) {
         state = applyDecree(state, [
           { type: 'MILITARY_OPERATION', target: 'qing', stance: 'defend', tier: 'small' },
         ])
@@ -1084,28 +1071,10 @@ function classifyCollapseCause(state: GameState): CollapseCause {
   ) {
     return 'none_survived'
   }
-  if (ending.id === 'southern_ming' && state.turn >= state.maxTurns) {
-    return 'none_survived'
-  }
   if (state.emperor.health <= 0) return 'health_zero'
   if (ending.id === 'puppet_emperor') return 'puppet_eunuch'
 
-  const rebelGateBreached =
-    state.rebelCampaign?.currentNode === 'beijing_gate' &&
-    (state.rebelCampaign?.nodeProgress ?? 0) >= 95 &&
-    state.regions.jingji.control <= 35
-  if (rebelGateBreached) return 'rebel_gate_breach'
-  if (
-    state.rebelStrength >= 96 &&
-    state.regions.central.control <= 10 &&
-    state.regions.jingji.control <= 35
-  ) {
-    return 'central_rebel_collapse'
-  }
-  if (state.qingPressure >= 95 && state.regions.liaodong.control <= 12) {
-    return 'liaodong_qing_collapse'
-  }
-  return 'jingji_fell'
+  return capitalCollapse(state)?.cause ?? 'none_survived'
 }
 
 export function simulateSingleRun(
@@ -1145,20 +1114,10 @@ export function simulateSingleRun(
       }
 
       const choice = pickMemorialChoice(strategy, state, mem, rng)
-      const report = executeActions(state, choice.actions)
-      state = report.state
-      state.memorials[i] = { ...state.memorials[i], resolved: true, chosenLabel: choice.stampText }
-      advanceEventChainAfterResolution(state, mem, {
-        decisionLabel: choice.label,
-        outcomeSummary: choice.responseText,
-        branchTag: choice.chainBranch,
-      })
-
-      const midEnding = evaluateEndings(state)
-      if (midEnding) {
-        state.ending = midEnding
-        break
-      }
+      // When a selected decree is remonstrated, insist on it and pay the
+      // same price as the player's 中旨强压. Never silently bypass the censor.
+      const pending = buildPendingRemonstrance(state, mem, evaluateCabinetDraft(state, mem), choice)
+      state = resolvePetition(state, mem, choice, pending ? { pending, mode: 'force' } : undefined).nextState
     }
 
     if (state.ending) break
@@ -1168,7 +1127,8 @@ export function simulateSingleRun(
     if (state.ending) break
 
     // 3. Resolve Quarter
-    state = resolveQuarter(state)
+    state = settlePlayerQuarter(state)
+    openQuarterDesk(state)
 
     // 3b. Resolve any triggered decisive battle cleanly instead of leaving it blocked
     if (!state.ending && state.activeBattle && !state.activeBattle.resolved) {
@@ -1208,30 +1168,16 @@ export function simulateSingleRun(
     if (state.fiscal.taicang > peakTaicang) peakTaicang = state.fiscal.taicang
     if (state.grainCanalHealth < 45) hadCanalCrisis = true
     if (state.executionEfficiency < 0.72) hadLowEfficiency = true
-    if (Object.values(state.armies).some((a) => a.arrearsMonths >= 8 || a.supplyStatus === 'cut')) {
+    if (Object.values(state.armies).some(a => a.strength > 0 && (a.arrearsMonths >= 8 || a.supplyStatus === 'cut'))) {
       hadArmyMutinyRisk = true
     }
 
     if (state.ending) break
-
-    // 4. Assemble next turn memorials (syncing historical, side IDs, and spawned event chains)
-    const assembled = assembleTurnMemorials(state)
-    state.memorials = assembled.memorials
-    state.triggeredEventIds = [...state.triggeredEventIds, ...assembled.newlyTriggeredEventIds]
-    state.triggeredSideMemorialIds = [
-      ...state.triggeredSideMemorialIds,
-      ...assembled.newlyTriggeredSideMemorialIds,
-    ]
-    if (assembled.newlySpawnedChains.length > 0) {
-      state.activeEventChains = [
-        ...(state.activeEventChains ?? []),
-        ...assembled.newlySpawnedChains,
-      ]
-    }
   }
 
   const finalEnding = state.ending ?? evaluateEndings(state)
-  const endingId: EndingId = finalEnding?.id ?? 'southern_ming'
+  if (!finalEnding) throw new Error(`模拟在第 ${state.turn} 季提前结束，未生成结局`)
+  const endingId = finalEnding.id
   const isBreakthrough = BREAKTHROUGH_ENDINGS.has(endingId)
   const isTriumph = TRIUMPH_ENDINGS.has(endingId)
   const survived67 =

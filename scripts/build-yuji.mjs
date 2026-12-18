@@ -15,7 +15,7 @@ function pack(name){
       pack(src)
       return 'const {'+bindings+'} = modules['+JSON.stringify(src)+'];'
     })
-    .replace(/^export (function|const) (\w+)/gm,(_,type,member)=>{
+    .replace(/^export ((?:async )?function|const) (\w+)/gm,(_,type,member)=>{
       exports.push(member)
       return type+' '+member
     })
@@ -24,9 +24,9 @@ function pack(name){
 }
 pack('app.mjs')
 const script="(()=>{'use strict';const modules={};\n"+Array.from(modules.values()).join('\n')+'\n})();'
-const css=read('style.css').replaceAll('./title-bg.jpg','data:image/jpeg;base64,'+read('title-bg.jpg','base64'))
 const page=read('index.html')
-  .replace('<link rel="stylesheet" href="./style.css">',()=>'<style>'+css+'</style>')
+  .replace(/<link rel="stylesheet" href="\.\/([\w-]+\.css)">/g,(_,name)=>'<style>'+
+    read(name).replaceAll('./title-bg.jpg','data:image/jpeg;base64,'+read('title-bg.jpg','base64'))+'</style>')
   .replace('<script type="module" src="./app.mjs"></script>',()=>'<script>'+script.replace(/<\/script/gi,'<\\/script')+'</script>')
 if(!page.includes('data:image/jpeg;base64,') || !page.includes(script.slice(0,50))) throw Error('Missing inline resources')
 mkdirSync(dirname(target),{recursive:true})

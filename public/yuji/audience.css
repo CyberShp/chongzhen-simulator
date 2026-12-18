@@ -1,0 +1,85 @@
+/* The two handles stay on the desk even after its last memorial. */
+.resources{margin-bottom:0}
+.brush-bar{display:flex;gap:16px;align-items:center;margin:12px 0 17px}
+.brush-bar small{color:#cbc7a9}
+.brush-red,.brush-gold{padding:5px 22px;line-height:1.6;font:600 17px/1.6 var(--song);letter-spacing:.08em;color:#ffe4b0;border:1px solid #b39762;border-radius:2px}
+.brush-red{color:#fff1cf;background:linear-gradient(135deg,#a13b27,#74261c);box-shadow:inset 0 0 0 2px #86261e,inset 0 0 0 3px #db9a65}
+.brush-red span{font-size:12px;border-right:1px solid #e8bb81;margin-right:12px;padding-right:10px}
+.brush-gold{background:#173c33}
+.brush-bar button:hover{filter:brightness(1.2)}
+.brush-link{color:#e3c485;margin-left:auto;font-size:14px}
+.brush,.utterance,.signed{overflow-wrap:anywhere}
+.brush-meta,.brush-label,.hall-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brush-meta{color:#726045;font-size:14px;padding-bottom:10px;border-bottom:1px solid var(--edge);margin-bottom:14px}
+.brush-meta button,.tension{flex:none}
+.brush-label{font:700 21px var(--song);color:var(--red)}
+.brush-label small{font:14px var(--ui);color:var(--jade)}
+.brush textarea{display:block;width:100%;margin:12px 0 8px;padding:12px 16px;background:#fffaecb5;border:1px solid #c6ac7f;border-radius:3px;resize:vertical;color:var(--text);font:600 18px/1.65 var(--song)}
+.brush #input-custom-rescript,.signed{color:#922f20}
+.brush textarea:focus{outline:2px solid #aa6a3d;outline-offset:2px}
+.brush textarea::placeholder{color:#776b58;font-weight:400}
+.brush-samples,.brush-actions,.interject{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.brush-actions{margin-top:16px}
+.brush-samples button,.interject button,.members button{color:var(--jade);font-size:14px;padding:5px 10px;border:1px solid #b5a37d;border-radius:3px}
+.brush-samples button:hover,.interject button:hover,.members button:hover{background:#eeddbe}
+.brush-info,.draft-summary,.brush-error{font-size:14px;color:#6b563a}
+.brush-info{margin-top:15px}
+.brush-error,.waiting{color:#923c2b}
+.edict-check{margin-top:15px}
+.edict-check>b,.attending summary{color:var(--jade);font-weight:600}
+.proposal,.draft-summary{background:#f0e4c9;border-left:3px solid #ac8647;padding:9px 14px;margin-top:9px}
+.proposal b{font:700 18px var(--song);color:var(--jade)}
+.proposal p{margin:3px 0}
+.proposal small{color:#864124}
+.hall-head{position:relative;align-items:baseline}
+.tension{font-size:13px;color:#735134}
+.tension meter{width:64px;accent-color:var(--red)}
+.attending[open]{width:100%}
+.attending[open]+.tension{display:none}
+.members{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.members button{padding:6px 4px}
+.members small{font-size:12px}
+.brush button.chosen{color:var(--paper);background:var(--jade)}
+.brush-feed{max-height:min(33svh,340px);overflow-y:auto;overscroll-behavior:contain;padding-right:6px;margin:10px 0 14px;border-block:1px solid var(--edge)}
+.silence{padding:22px 0;color:#715937}
+.silence .brush-samples{margin-top:10px}
+.utterance{padding:10px 0}
+.utterance+.utterance{border-top:1px dotted #b59b72}
+.utterance b{font:700 17px var(--song);color:var(--jade)}
+.utterance small{font-size:12px;color:#7e5d2e;margin-left:10px}
+.utterance p{font:500 17px/1.65 var(--song);margin:2px 0}
+.speech,.speech b{color:var(--red)}
+.interject select{padding:5px;background:#faf2df;border:1px solid #af9565;max-width:100%;border-radius:2px}
+.signed{font:600 18px/1.65 var(--song)}
+.signed small{white-space:nowrap}
+.spoken{margin:4px 0 12px}
+.spoken summary{color:var(--jade)}
+.receipt+.receipt{margin-top:10px}
+@media(max-height:820px) and (min-width:850px){
+  .brush-bar{margin:9px 0 12px}
+  dialog[data-group=brush]{max-height:93svh}
+  dialog[data-group=brush] .sheet-body{padding:14px 24px 20px}
+}
+@media(max-width:790px){
+  .brush-bar{gap:8px;margin:10px 0}
+  .brush-bar small,.brush-red span{display:none}
+  .brush-red,.brush-gold{font-size:15px;padding:5px 12px}
+  .brush-link{font-size:12px;line-height:1.45;max-width:30%}
+  .members{grid-template-columns:repeat(3,1fr)}
+  .brush-meta{font-size:13px}
+  .tension meter{display:none}
+  .interject{gap:5px}
+  .interject select{width:100%;font-size:16px}
+  .interject button{flex:1;padding:5px 2px}
+  .brush-actions{gap:6px}
+  .brush-actions button{font-size:15px;padding:7px 10px;min-height:40px;letter-spacing:0}
+  .brush textarea{font-size:16px;padding:10px}
+  .utterance p{font-size:16px}
+  .brush-samples button{font-size:13px;padding:4px 7px}
+}
+@media(max-width:390px){
+  .members{grid-template-columns:repeat(2,1fr)}
+  .brush-red,.brush-gold{padding:5px 8px;font-size:14px}
+  .brush-link{max-width:32%}
+  .brush-actions button{font-size:14px;padding-inline:7px}
+}

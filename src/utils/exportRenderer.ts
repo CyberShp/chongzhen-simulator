@@ -2,7 +2,8 @@ import { TACTIC_METADATA } from '../engine/battles'
 import { formatImperialDate } from '../engine/dateUtils'
 import { getImperialMandate } from '../engine/mandates'
 import { countEnactedReforms, REFORM_IDS } from '../engine/reforms'
-import { getScenarioDef } from '../engine/scenarios'
+import { getScenarioDef, scenarioDuration } from '../engine/scenarios'
+import { historyForReport } from '../engine/turnResolver'
 import type { BattleReportRecord, GameState, TurnSnapshot } from '../engine/types'
 import { REBEL_NODE_LABELS, REBEL_ROUTE_ORDER, REGION_LABELS } from '../engine/warfare'
 import type { ScrollExportKind } from '../store/gameStore'
@@ -194,6 +195,7 @@ export function buildExportMarkdown(
   options: ScrollExportOptions,
 ): string {
   const dateLabel = formatImperialDate(state.turn)
+  const history = historyForReport(state)
   const scenario = getScenarioDef(state.scenarioId ?? 'tianqi_accession')
   const mandate = getImperialMandate(state.mandate)
   const enacted = countEnactedReforms(state)
@@ -237,7 +239,7 @@ export function buildExportMarkdown(
         : `# 《大明崇祯朝起居注》—— 迄于 ${dateLabel}`,
     '',
     `> **剧本**：${scenario.title} ｜ **遗诏**：${mandate.title} ｜ **难度**：${state.difficulty === 'hell' ? '历史炼狱' : '历史压迫'}${state.ironman ? ' ｜ **铁人鉴证**' : ''}`,
-    `> **在位**：第 ${state.turn} 季（${dateLabel}）｜ **成法变法**：${enacted}/5 ｜ **已决大战**：${(state.battleReports ?? []).length} 场`,
+    `> **推演**：共 ${scenarioDuration(state)} 季（${dateLabel}）｜ **成法变法**：${enacted}/5 ｜ **已决大战**：${(state.battleReports ?? []).length} 场`,
     '',
     `## 大明核心国势一览`,
     `- **太仓 / 内帑**：${Math.round(state.fiscal.taicang)} 万两 / ${Math.round(state.fiscal.neitang)} 万两（漏银率 ${Math.round(state.fiscal.corruptionRate * 100)}%）`,
@@ -275,12 +277,12 @@ export function buildExportMarkdown(
 
   if (
     (options.kind === 'reign_report' || options.kind === 'ending') &&
-    (state.turnHistory?.length ?? 0) >= 2
+    history.length >= 2
   ) {
-    const sampled = sampleTurnHistory(state.turnHistory ?? [], 8)
+    const sampled = sampleTurnHistory(history, 8)
     lines.push(
       '',
-      `## 历季国运关键拐点（共录 ${state.turnHistory?.length ?? 0} 季，摘录 ${sampled.length} 处）`,
+      `## 历季国运关键拐点（共录 ${history.length} 季，摘录 ${sampled.length} 处）`,
       '',
       '| 纪年（季次） | 太仓银（万两） | 天下民心 | 后金压力 | 流寇声势 | 朝野寒心 | 江南漕运 |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
@@ -353,8 +355,8 @@ export function buildShareSummaryText(
 
   const head =
     state.ending
-      ? `【崇祯模拟器 · 终局战报】达成「${state.ending.title}」（${state.ending.templeName}），迄于 ${dateLabel}（凡 ${state.turn} 季）`
-      : `【崇祯模拟器 · 大明起居注】执政至 ${dateLabel}（第 ${state.turn} 季）`
+      ? `【崇祯模拟器 · 终局战报】达成「${state.ending.title}」（${state.ending.templeName}），迄于 ${dateLabel}（推演 ${scenarioDuration(state)} 季）`
+      : `【崇祯模拟器 · 大明起居注】迄于 ${dateLabel}（推演 ${scenarioDuration(state)} 季）`
 
   return `${head}${state.ironman ? ' [铁人鉴证]' : ''}｜太仓 ${Math.round(state.fiscal.taicang)} 万｜民心 ${state.peopleMorale}｜清压 ${state.qingPressure} / 寇势 ${state.rebelStrength}｜漕运 ${Math.round(state.grainCanalHealth ?? 70)}｜政令 ${effPct}%｜变法成法 ${enacted}/5｜诛臣 ${state.executedMinisterNames.length} 人`
 }
@@ -380,7 +382,7 @@ function computeCanvasLogicalHeight(
 
   const hasTrendChart =
     (options.kind === 'reign_report' || options.kind === 'ending') &&
-    (state.turnHistory?.length ?? 0) >= 2
+    historyForReport(state).length >= 2
   const trendHeight = hasTrendChart ? CANVAS_TREND_CHART_HEIGHT : 0
 
   if (options.kind === 'ending') {
@@ -805,6 +807,7 @@ export function renderScrollToCanvas(
   const accentGold = darkTheme ? '#e5bc69' : '#9c6e26'
 
   const dateLabel = formatImperialDate(state.turn)
+  const history = historyForReport(state)
   const scenario = getScenarioDef(state.scenarioId ?? 'tianqi_accession')
   const mandate = getImperialMandate(state.mandate)
   const effPct = Math.round((state.executionEfficiency ?? 0.85) * 100)
@@ -959,8 +962,8 @@ export function renderScrollToCanvas(
     ctx.font = `500 14px ${sans}`
     const subtitleLine =
       options.kind === 'ending' && state.ending
-        ? `庙号谥号：${state.ending.templeName} ｜ 迄于 ${dateLabel}（在位 ${state.turn} 季）`
-        : `起于天启七年仲秋 · 迄于 ${dateLabel}（凡 ${state.turn} 季）｜ 太史院实录`
+        ? `庙号谥号：${state.ending.templeName} ｜ 迄于 ${dateLabel}（推演 ${scenarioDuration(state)} 季）`
+        : `起于${formatImperialDate(scenario.startTurn)} · 迄于 ${dateLabel}（推演 ${scenarioDuration(state)} 季）｜ 太史院实录`
     ctx.fillText(subtitleLine, 52, 144)
 
     // Imperial Vermilion Seal on Top Right
@@ -1064,8 +1067,8 @@ export function renderScrollToCanvas(
     y += 30
 
     if (options.kind === 'ending') {
-      if ((state.turnHistory?.length ?? 0) >= 2) {
-        y = drawAntiqueTrendChart(ctx, state.turnHistory ?? [], 52, y, W - 104, darkTheme, serif, sans)
+      if (history.length >= 2) {
+        y = drawAntiqueTrendChart(ctx, history, 52, y, W - 104, darkTheme, serif, sans)
       }
       ctx.fillStyle = accentRed
       ctx.font = `700 17px ${serif}`
@@ -1087,8 +1090,8 @@ export function renderScrollToCanvas(
         y += 25
       }
     } else if (options.kind === 'reign_report') {
-      if ((state.turnHistory?.length ?? 0) >= 2) {
-        y = drawAntiqueTrendChart(ctx, state.turnHistory ?? [], 52, y, W - 104, darkTheme, serif, sans)
+      if (history.length >= 2) {
+        y = drawAntiqueTrendChart(ctx, history, 52, y, W - 104, darkTheme, serif, sans)
       }
       // Battle records
       ctx.fillStyle = accentGold

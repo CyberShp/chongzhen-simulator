@@ -11,6 +11,7 @@ import { checkEligibleDecisiveBattle } from './battles'
 import { clamp, formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { evaluateEndings } from './endings'
 import { tickMinisterLifecycle } from './ministerLifecycle'
+import { planPayroll, settleArmyDebt } from './payroll'
 import {
   getActiveReformQuarterlyCost,
   REFORM_IDS,
@@ -43,6 +44,14 @@ export function buildTurnSnapshot(state: GameState): TurnSnapshot {
   }
 }
 
+// A decisive battle can end the game after the last quarterly accounts were closed.
+// Use the actual final values in the biography without rewriting the quarter's report.
+export function historyForReport(state: GameState): TurnSnapshot[] {
+  const history = state.turnHistory ?? []
+  if (!state.ending) return history
+  return [...history.filter(s => s.turn < state.turn), buildTurnSnapshot(state)]
+}
+
 export function calculateActionPoints(diligence: number, health: number): number {
   let ap = 2
   if (diligence >= 50) ap = 3
@@ -51,12 +60,7 @@ export function calculateActionPoints(diligence: number, health: number): number
   return ap
 }
 
-export function estimateQuarterlyFinance(state: GameState): {
-  income: number
-  expense: number
-  leak: number
-  net: number
-} {
+export function estimateQuarterlyFinance(state: GameState) {
   const { season } = turnToDate(state.turn)
   const corruption = computeCorruptionRate(state)
   const efficiency = computeExecutionEfficiency(state)
@@ -107,23 +111,23 @@ export function estimateQuarterlyFinance(state: GameState): {
   const income = Math.max(8, Math.round(grossIncome * inflationDrag - leak))
 
   // Quarterly expenses: armies + court administration + winter coat allowance + active reforms - clan stipend cut savings
-  let armyExpense = 0
-  for (const aId of Object.keys(state.armies) as ArmyId[]) {
-    armyExpense += state.armies[aId].quarterlyCost
-  }
   const winterExtra = season === 'winter' ? 18 : 0
   const westernCost = state.fiscal.westernFirearmsActive ? 10 : 0
   const activeReformCost = state.reforms ? getActiveReformQuarterlyCost(state) : 0
   const clanStipendSaving = state.fiscal.clanStipendCutActive ? 12 : 0
   const baseAdmin = 22
-  const expense = Math.max(
-    20,
-    Math.round(armyExpense + baseAdmin + winterExtra + westernCost + activeReformCost - clanStipendSaving),
-  )
+  const overhead = baseAdmin + winterExtra + westernCost + activeReformCost - clanStipendSaving
+  const available = Math.round(state.fiscal.taicang) + income
+  const payroll = planPayroll(state, available - overhead)
+  const expense = overhead + payroll.due + payroll.repaid
+  const paid = Math.min(available, expense)
 
   return {
     income,
     expense,
+    paid,
+    shortfall: expense - paid,
+    payroll,
     leak,
     net: income - expense,
   }
@@ -185,8 +189,9 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
   }
 
   // 3. 九边军谣 (Rebel city campaign / Supply cut / Arrears)
-  const maxArrears = Math.max(...Object.values(state.armies).map((army) => army.arrearsMonths))
-  const cutArmy = Object.values(state.armies).find((a) => a.supplyStatus === 'cut')
+  const effective = Object.values(state.armies).filter(a => a.strength > 0)
+  const maxArrears = Math.max(0, ...effective.map(army => army.arrearsMonths))
+  const cutArmy = effective.find(a => a.supplyStatus === 'cut')
   if (state.rebelCampaign?.currentNode === 'beijing_gate') {
     items.push({
       source: '九边军谣',
@@ -200,7 +205,7 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
   } else if (maxArrears >= 6) {
     items.push({
       source: '九边军谣',
-      text: `边卒夜歌：“欠饷已逾${maxArrears}月寒，手里长枪换酒难；莫怪健儿心不定，谁家妻小不呼餐？”`,
+      text: `边卒夜歌：“欠饷已达${maxArrears}月寒，手里长枪换酒难；莫怪健儿心不定，谁家妻小不呼餐？”`,
     })
   } else if (state.rebelCampaign && state.rebelCampaign.nodesFallen.length >= 2) {
     const nodeName = REBEL_NODE_LABELS[state.rebelCampaign.currentNode]
@@ -216,7 +221,7 @@ export function buildFallbackGazette(state: GameState, events: string[]): Gazett
   } else {
     items.push({
       source: '九边军谣',
-      text: '关宁营中军饷尚可按季支发，士卒磨刀擦炮，士气未散。',
+      text: effective.length ? '各镇正核对饷册，等候户部下季拨付。' : '各镇主力皆已溃散，兵部正候旨重整。',
     })
   }
 
@@ -246,6 +251,9 @@ export function resolveQuarter(baseState: GameState): GameState {
   const currentDateLabel = formatImperialDate(state.turn)
   const { season } = turnToDate(state.turn)
   const climate = getClimateForTurn(state.turn)
+  // Settle the same budget the player saw. End-of-quarter political changes
+  // affect collection starting next quarter.
+  const fin = estimateQuarterlyFinance(state)
 
   // 0. Refresh corruption & execution efficiency, warn on severe rival gridlock & ally clique expansion
   state.fiscal.corruptionRate = computeCorruptionRate(state)
@@ -312,38 +320,33 @@ export function resolveQuarter(baseState: GameState): GameState {
   }
 
   // 1. Fiscal settlement
-  const fin = estimateQuarterlyFinance(state)
   state.fiscal.lastQuarterIncome = fin.income
-  state.fiscal.lastQuarterExpense = fin.expense
+  state.fiscal.lastQuarterExpense = fin.paid
   state.fiscal.lastQuarterLeak = fin.leak
 
   // Neitang small natural income from imperial estates
   state.fiscal.neitang = Math.round(state.fiscal.neitang + (season === 'autumn' ? 12 : 4))
 
-  const available = state.fiscal.taicang + fin.income
-  if (available >= fin.expense) {
-    state.fiscal.taicang = Math.round(available - fin.expense)
-    // Partial pay trims arrears slightly if surplus exists
-    for (const aId of Object.keys(state.armies) as ArmyId[]) {
-      const army = state.armies[aId]
-      if (army.arrearsMonths > 0 && state.fiscal.taicang >= 20) {
-        army.arrearsMonths = Math.max(0, army.arrearsMonths - 1)
-      }
+  const afterBudget = Math.round(state.fiscal.taicang) + fin.income - fin.paid
+  state.fiscal.taicang = afterBudget
+  const payrollNotes: string[] = []
+  for (const row of fin.payroll.rows) {
+    const army = state.armies[row.id]
+    settleArmyDebt(army, row.bills)
+    if (row.repaid) payrollNotes.push(`${row.name}补 1 月 ${row.repaid} 万`)
+    if (row.newMonths) {
+      const unpaid = row.due - row.paid
+      const penalty = Math.ceil((season === 'winter' ? 9 : 5) * unpaid / row.due)
+      army.morale = clamp(army.morale - penalty, 0, 100)
+      payrollNotes.push(`${row.name}新欠 ${row.newMonths} 月 ${unpaid} 万`)
     }
-  } else {
-    // Deficit! Taicang empties and armies accumulate arrears
-    const shortfall = fin.expense - available
-    state.fiscal.taicang = 0
-    const arrearsInc = shortfall >= 45 ? 3 : 2
-    for (const aId of Object.keys(state.armies) as ArmyId[]) {
-      state.armies[aId].arrearsMonths = clamp(state.armies[aId].arrearsMonths + arrearsInc, 0, 18)
-      state.armies[aId].morale = clamp(
-        state.armies[aId].morale - (season === 'winter' ? 9 : 5),
-        0,
-        100,
-      )
-    }
-    events.push(`太仓告罄，本季短缺银 ${Math.round(shortfall)} 万两，诸军再增欠饷 ${arrearsInc} 个月！`)
+  }
+  if (fin.shortfall) {
+    const overheadGap = Math.max(0, fin.shortfall - fin.payroll.due)
+    if (overheadGap) payrollNotes.push(`军政常费缺 ${overheadGap} 万`)
+    events.push(`太仓告罄，本季短缺 ${fin.shortfall} 万两。${payrollNotes.join('、')}。`)
+  } else if (fin.payroll.repaid) {
+    events.push(`太仓另拨 ${fin.payroll.repaid} 万两清偿旧饷。${payrollNotes.join('、')}。`)
   }
 
   // Inflation gradually cools if not printing, otherwise erodes morale
@@ -399,25 +402,33 @@ export function resolveQuarter(baseState: GameState): GameState {
   // 5. Army Mutiny / Defection checks (amplified in winter & when supply is cut!)
   for (const aId of Object.keys(state.armies) as ArmyId[]) {
     const army = state.armies[aId]
+    if (army.strength <= 0) continue
     const winterRisk = season === 'winter' ? 2 : 1
     const supplyRisk = army.supplyStatus === 'cut' ? 2 : 0
     if (army.arrearsMonths >= 7 || army.supplyStatus === 'cut') {
       army.loyalty = clamp(army.loyalty - (5 * winterRisk + supplyRisk * 2), 0, 100)
       army.strength = Math.max(0, army.strength - (4 * winterRisk + supplyRisk))
-      if (army.arrearsMonths >= 10 || army.loyalty <= 25) {
+      if (army.strength <= 0) {
+        events.push(`${army.name}粮饷不继，余部溃散，待整编后再发季饷。`)
+      } else if (!army.mutinyActive && (army.arrearsMonths >= 10 || army.loyalty <= 25)) {
+        army.mutinyActive = true
         state.peopleMorale = clamp(state.peopleMorale - 6, 0, 100)
         state.emperor.prestige = clamp(state.emperor.prestige - 5, 0, 100)
+        const cause = army.supplyStatus === 'cut' ? '断粮' : `欠饷 ${army.arrearsMonths} 月`
         if (army.inTransitTo) {
-          events.push(`${army.name}行军途中粮饷不继，部分士卒逃散！`)
+          events.push(`${army.name}行军途中${cause}，部分士卒逃散！`)
         } else if (army.region === 'liaodong') {
           state.qingPressure = clamp(state.qingPressure + 8, 0, 100)
-          events.push(`${army.name}欠饷已达 ${army.arrearsMonths} 月，前锋哗变降清，辽东告急！`)
+          state.regions.liaodong.qingThreat = state.qingPressure
+          events.push(`${army.name}${cause}，前锋哗变降清，辽东告急！`)
         } else {
           state.rebelStrength = clamp(state.rebelStrength + 8, 0, 100)
-          events.push(`${army.name}长期欠饷断粮引发哗变，部分士卒倒戈投贼！`)
+          events.push(`${army.name}${cause}引发哗变，部分士卒倒戈投贼！`)
         }
-        army.arrearsMonths = Math.max(0, army.arrearsMonths - 4)
       }
+    } else if (army.mutinyActive) {
+      army.mutinyActive = false
+      events.push(`${army.name}补给已通，积欠降至 ${army.arrearsMonths} 月，军心暂定。`)
     }
   }
 
@@ -434,6 +445,7 @@ export function resolveQuarter(baseState: GameState): GameState {
       state.westernTech = Math.min(passiveCap, state.westernTech + techGain)
     }
     for (const army of getStationedArmies(state, 'liaodong')) {
+      if (army.strength <= 0) continue
       army.strength = clamp(army.strength + 2, 0, 100)
     }
   }
@@ -509,7 +521,10 @@ export function resolveQuarter(baseState: GameState): GameState {
     dateLabel: currentDateLabel,
     climateLabel: climate.label,
     income: fin.income,
-    expense: fin.expense,
+    expense: fin.paid,
+    shortfall: fin.shortfall,
+    repaid: fin.payroll.repaid,
+    incidentNet: state.fiscal.taicang - afterBudget,
     leak: fin.leak,
     events,
     gazette,

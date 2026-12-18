@@ -220,7 +220,9 @@ export interface ArmyState {
   commanderOffice: OfficeId
   strength: number // 0-100 战力整编度
   quarterlyCost: number // 每季基准军饷（万两）
-  arrearsMonths: number // 欠饷月数（0-18）
+  arrearsMonths: number // 尚未结清的月数
+  unpaidWages?: number[] // 各月尚欠万两，由旧到新（旧档仅有月数）
+  mutinyActive?: boolean // 粮饷危机解除前，同一批倒戈不重复结算
   loyalty: number // 0-100
   morale: number // 0-100
   // V2.5 Cross-region Redeployment & Supply
@@ -539,6 +541,9 @@ export interface QuarterSummary {
   climateLabel: string
   income: number
   expense: number
+  shortfall?: number
+  repaid?: number
+  incidentNet?: number
   leak: number
   events: string[]
   gazette: GazetteItem[]

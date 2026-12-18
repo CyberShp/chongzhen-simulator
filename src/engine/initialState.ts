@@ -4,6 +4,7 @@ import { computeCorruptionRate, computeExecutionEfficiency } from './actions'
 import { formatImperialDate, getClimateForTurn, turnToDate } from './dateUtils'
 import { applyMandateToState } from './mandates'
 import { CURRENT_SAVE_VERSION } from './migrate'
+import { unpaidWages } from './payroll'
 import { createInitialReforms } from './reforms'
 import { restoreMinisterFates } from './personnel'
 import { applyScenarioPreset, scenarioFunds } from './scenarios'
@@ -297,6 +298,7 @@ export function createInitialGameState(
   baseState.grainCanalHealth = computeGrainCanalHealth(baseState)
   applyScenarioPreset(baseState, scenarioId)
   applyMandateToState(baseState, mandate)
+  for (const army of Object.values(baseState.armies)) army.unpaidWages = unpaidWages(army)
   restoreMinisterFates(baseState)
 
   // Compute derived rates and action points after mandate & scenario adjustments

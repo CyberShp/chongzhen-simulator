@@ -1,5 +1,6 @@
 import { appendCourtMemory, cloneGameState } from './actions'
 import { clamp, formatImperialDate } from './dateUtils'
+import { capitalCollapse } from './endings'
 import { canServe } from './personnel'
 import type {
   ActiveBattle,
@@ -32,6 +33,7 @@ export interface BattlePowerPreview {
   expectedLabel: string
   items: BattlePowerBreakdownItem[]
   warnings: string[]
+  siegeImpact?: string
 }
 
 export interface BattleTemplate {
@@ -117,7 +119,7 @@ export const BATTLE_TEMPLATES: readonly BattleTemplate[] = [
     baseEnemyStrength: 90,
     briefing:
       '烽火已照亮广宁门与德胜门城楼！大顺军列阵京城之下，京畿守军与城头红夷炮已无退路，唯有一战定乾坤！',
-    stakes: '胜则击退大顺合围、京师转危为安；败则城防崩裂、社稷危在旦夕！',
+    stakes: '败退将损失 10 点京畿掌控。掌控降至 12 即失守，攻城达 95% 时掌控须高于 35。',
     preferredCommanders: ['wu_sangui', 'sun_chuanting', 'li_guozhen', 'lu_xiangsheng', 'yuan_chonghuan'],
     triggerCondition: (s) =>
       s.rebelCampaign.currentNode === 'beijing_gate' || s.regions.jingji.control <= 42,
@@ -406,7 +408,11 @@ export function previewDecisiveBattle(
     warnings.push('未钦点挂帅名将，临时督阵难以发挥精锐战力。')
   }
 
+  const siegeImpact = battle.id === 'beijing_siege' && calc.directGarrison > 0
+    ? describeSiege(state, resolveDecisiveBattle(state, battle, options).state)
+    : undefined
   return {
+    siegeImpact,
     mingPower: calc.mingPower,
     enemyPower: calc.enemyPower,
     margin: calc.margin,
@@ -415,6 +421,13 @@ export function previewDecisiveBattle(
     items,
     warnings,
   }
+}
+
+export function describeSiege(before: GameState, after: GameState) {
+  const cause = capitalCollapse(after)
+  const change = `京畿掌控 ${before.regions.jingji.control} → ${after.regions.jingji.control}`
+  if (cause?.cause === 'jingji_fell') return change + '，掌控已降至 12 或以下，京师失守。'
+  return cause ? change + '。' + cause.reason + '。' : change + '，京师仍在手中。'
 }
 
 function collectCandidateCommanders(state: GameState, tpl: BattleTemplate): string[] {
@@ -616,13 +629,15 @@ export function resolveDecisiveBattle(
     effectSummaries.push(applyCombatLosses(theaterArmies, Math.round(6 * lossScale), 4))
   } else if (victoryTier === 'stalemate') {
     phases.push(`【鏖战相持】两军互有攻守，明军守住要冲未失寸土，然军械粮草损耗甚巨。`)
-    state.fiscal.taicang = Math.max(0, Math.round(state.fiscal.taicang - 10))
+    const paid = Math.min(Math.round(state.fiscal.taicang), 10)
+    state.fiscal.taicang = Math.round(state.fiscal.taicang - paid)
+    const expense = paid === 10 ? '耗太仓军费 10 万两' : `军费应支 10 万两，实支 ${paid} 万两`
     if (battle.enemyType === 'qing') {
       state.qingPressure = clamp(state.qingPressure - 3, 0, 100)
-      effectSummaries.push('相持：暂缓敌锋（清压 -3），耗太仓军费 10 万两')
+      effectSummaries.push(`相持，暂缓敌锋（清压 -3），${expense}`)
     } else {
       state.rebelStrength = clamp(state.rebelStrength - 4, 0, 100)
-      effectSummaries.push('相持：稳住阵脚（寇势 -4），耗太仓军费 10 万两')
+      effectSummaries.push(`相持，稳住阵脚（寇势 -4），${expense}`)
     }
     effectSummaries.push(applyCombatLosses(theaterArmies, Math.round(7 * lossScale), 0))
   } else {
@@ -647,6 +662,8 @@ export function resolveDecisiveBattle(
       weight: 8,
     })
   }
+
+  if (battle.id === 'beijing_siege') effectSummaries.push(describeSiege(baseState, state))
 
   const tierTitle =
     victoryTier === 'decisive_victory'

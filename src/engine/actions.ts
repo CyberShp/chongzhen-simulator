@@ -1,6 +1,7 @@
-import { applyMinisterFate, isTerminal } from './personnel'
+import { applyMinisterFate, personnelBlockReason } from './personnel'
 import { activeProtest, commissionMembers, dismissInvalidSessions, petitionForAlly } from './courtPolitics'
 import { clamp, formatImperialDate, OFFICE_LABELS } from './dateUtils'
+import { arrearsTotal, effectiveArrears, payArmyDebt } from './payroll'
 import { advanceReform, applyLegacyPolicyToggleToReform, resolveReformCrisis } from './reforms'
 import type {
   ActionTier,
@@ -21,7 +22,7 @@ import {
   redeployArmy,
 } from './warfare'
 
-const SILVER_TIERS: Record<ActionTier, number> = {
+export const SILVER_TIERS: Record<ActionTier, number> = {
   tiny: 12,
   small: 28,
   medium: 55,
@@ -29,6 +30,15 @@ const SILVER_TIERS: Record<ActionTier, number> = {
 }
 
 export const SOUTHERN_PREP_COST = 20
+
+export function recuperationOrders(): WhitelistedAction[] {
+  return [
+    { type: 'EMPEROR_TRAIT', trait: 'health', delta: 10 },
+    { type: 'EMPEROR_TRAIT', trait: 'suspicion', delta: -6 },
+    { type: 'EMPEROR_TRAIT', trait: 'stubbornness', delta: -4 },
+    { type: 'EMPEROR_TRAIT', trait: 'diligence', delta: -3 },
+  ]
+}
 
 export function getMilitaryCosts(tier: ActionTier) {
   return {
@@ -235,14 +245,8 @@ export function orderBlockReason(state: GameState, actions: readonly Whitelisted
         a.type === 'RECORD_GRUDGE' || a.type === 'ADJUST_EXTERNAL_POWER' || a.type === 'ADJUST_ZHANG_THREAT') continue
     if (dirty) live = executeActions(state, actions.slice(0, i)).state
     dirty = true
-    const blocked = getMilitaryBlockReason(live, a)
+    const blocked = getMilitaryBlockReason(live, a) || personnelBlockReason(live, a)
     if (blocked) return blocked
-    if (a.type === 'DISCIPLINE_MINISTER' || a.type === 'APPOINT_MINISTER') {
-      const id = a.ministerId || (a.office && live.offices[a.office])
-      const m = id && live.ministers[id]
-      if (!m) return '所指官职空缺，无法办理。'
-      if (isTerminal(m.status)) return m.name + ({ dead: '已故', executed: '已处决', defected: '已叛逃' })[m.status] + '，无法办理。'
-    }
     if (a.type === 'LAUNCH_SECRET_AUDIT' && a.costNeitang !== false && live.fiscal.neitang < 8) return '内帑不足 8 万两，未遣东厂。'
     if ((a.type === 'TRANSFER_NEITANG_TO_TAICANG' ||
           (a.type === 'ALLOCATE_SILVER' && a.direction === 'spend' && a.treasury === 'neitang')) &&
@@ -300,8 +304,10 @@ export function executeActions(
   }
 
   for (const action of safeActions) {
-    const blocked = getMilitaryBlockReason(state, action)
+    const blocked = getMilitaryBlockReason(state, action) || personnelBlockReason(state, action)
     if (blocked) {
+      // A scripted event and its rewards stand or fall together.
+      if (action.type === 'SET_FLAG') return { state: cloneGameState(baseState), effectSummaries: [], warnings: [blocked] }
       warnings.push(blocked)
       continue
     }
@@ -516,7 +522,8 @@ export function executeActions(
           Math.round(ARMY_ARREARS_RELIEF[action.tier] * Math.max(0.3, ratio) * effFactor),
         )
         const arrearsBefore = army.arrearsMonths
-        army.arrearsMonths = clamp(army.arrearsMonths - arrearsCut, 0, 18)
+        const delivered = Math.max(1, Math.round(paid * effFactor))
+        const debtPaid = payArmyDebt(army, delivered, arrearsCut)
         army.morale = clamp(
           army.morale + Math.round(STAT_TIERS[action.tier] * Math.max(0.4, ratio) * effFactor),
           0,
@@ -533,7 +540,9 @@ export function executeActions(
           100,
         )
         effectSummaries.push(
-          `${army.shortName}获饷 ${paid} 万两，欠饷减 ${arrearsBefore - army.arrearsMonths} 月，尚欠 ${army.arrearsMonths} 月`,
+          `${army.shortName}拨饷 ${paid} 万两，欠饷减 ${arrearsBefore - army.arrearsMonths} 月，尚欠 ${army.arrearsMonths} 月（${arrearsTotal(army)} 万两）。` +
+          `清欠 ${debtPaid} 万两，犒军 ${delivered - debtPaid} 万两` +
+          (delivered < paid ? `，转运耗损 ${paid - delivered} 万两` : ''),
         )
         break
       }
@@ -542,8 +551,7 @@ export function executeActions(
         const power = STAT_TIERS[action.tier]
         const region = operationRegion(action)
         const armies = getStationedArmies(state, region).filter((army) => army.strength > 0)
-        const strength = armies.reduce((sum, army) => sum + army.strength, 0)
-        const arrears = armies.reduce((sum, army) => sum + army.strength * army.arrearsMonths, 0) / Math.max(1, strength)
+        const arrears = effectiveArrears(armies)
         if (action.target === 'qing') {
           const liaodongGarrison = computeRegionGarrisonPower(state, 'liaodong')
           const commanderId = state.offices.liaodong_commander
@@ -656,15 +664,7 @@ export function executeActions(
           targetId = state.offices[action.office] ?? undefined
         }
         const minister = targetId ? state.ministers[targetId] : undefined
-        if (!minister) {
-          warnings.push('所指臣工不在任上，无从处分')
-          break
-        }
-        if (isTerminal(minister.status)) {
-          const reason = { dead: '已故', executed: '已处决', defected: '已叛逃' }[minister.status]
-          warnings.push(`${minister.name}${reason}，无法再行赏罚`)
-          break
-        }
+        if (!minister) break
         const faction = state.factions[minister.faction]
         const wasImprisoned = minister.status === 'imprisoned'
         const priorOfficeLabel = minister.office
@@ -828,10 +828,6 @@ export function executeActions(
             })
           }
         } else if (action.measure === 'pardon') {
-          if (minister.status !== 'imprisoned') {
-            warnings.push(`${minister.name}并非诏狱在押之身，无须平反释狱`)
-            break
-          }
           minister.status = 'idle'
           minister.office = null
           minister.loyalty = clamp(minister.loyalty + 18, 0, 100)
@@ -853,14 +849,6 @@ export function executeActions(
 
       case 'APPOINT_MINISTER': {
         const minister = state.ministers[action.ministerId]
-        if (!minister || isTerminal(minister.status)) {
-          warnings.push('所拟人选已不可起复')
-          break
-        }
-        if (minister.status === 'active' && state.offices[action.office] === minister.id) {
-          warnings.push(minister.name + '已在此任，无须重授。')
-          break
-        }
         const wasRescued = minister.status === 'imprisoned' || minister.status === 'dismissed'
         const prevId = state.offices[action.office]
         if (prevId && prevId !== minister.id && state.ministers[prevId]?.status === 'active') {

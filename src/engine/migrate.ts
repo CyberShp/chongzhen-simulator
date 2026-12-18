@@ -3,6 +3,7 @@ import { dismissInvalidSessions } from './courtPolitics'
 import { createInitialMinisters } from '../data/ministers'
 import { computeCorruptionRate, computeExecutionEfficiency } from './actions'
 import { clamp, formatImperialDate } from './dateUtils'
+import { settleArmyDebt, unpaidWages } from './payroll'
 import { createInitialReforms, REFORM_IDS } from './reforms'
 import type {
   ArmyId,
@@ -175,6 +176,7 @@ export function migrateGameState(raw: GameState): GameState {
   for (const armyId of armyIds) {
     const army = state.armies?.[armyId]
     if (!army) continue
+    settleArmyDebt(army, unpaidWages(army))
     if (army.inTransitTo === undefined) {
       army.inTransitTo = null
     }

@@ -61,6 +61,11 @@ export function getScenarioDef(id: ScenarioId): ScenarioDef {
   return HISTORICAL_SCENARIOS.find((s) => s.id === id) ?? HISTORICAL_SCENARIOS[0]
 }
 
+export function scenarioDuration(state: GameState): number {
+  const { startTurn } = getScenarioDef(state.scenarioId ?? 'tianqi_accession')
+  return Math.max(1, (state.ending?.triggeredTurn ?? state.turn) - startTurn + 1)
+}
+
 /**
  * Transforms a newly constructed GameState into the selected historical scenario start point.
  */

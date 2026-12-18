@@ -1,4 +1,4 @@
-import { newMoney, ledgerCases, ledgerAct, ledgerActions, ledgerExtra, ledgerReport, ledgerEnd } from './ledger.mjs'
+import { newMoney, ledgerCases, ledgerAct, ledgerActions, ledgerExtra, ledgerReport, ledgerEnd, rewardSummary, riotTimeline, riotProgress } from './ledger.mjs'
 import { newTalent, talentList, talentAct, talentEffects, talentEnd } from './talent.mjs'
 import { newCourt, palaceCases, palaceAct, palaceActions, palaceExtra, palaceReport, palaceEffects, palaceEnd } from './palace.mjs'
 import { seasons, captains, newFront, frontCases, frontAct, guardLevel, frontActions, frontExtra, frontReport, frontEnd } from './frontier.mjs'
@@ -22,12 +22,19 @@ export function desk(s){
 export function pending(s){
   return desk(s).find(c=>!s.decisions.some(d=>d.kind==='decide'&&d.id===c.id))
 }
-export function business(s,group){
+export function business(s,group,fromLog=false){
   if(s.finished)return []
   const fx=effects(s)
   if(group==='finance')return ledgerActions(s,fx)
   if(group==='court')return palaceActions(s)
-  if(group==='defense')return frontActions(s).map(a=>a.id==='join'&&fx.support===2?{...a,disabled:'各部已有联保'}:a)
+  if(group==='defense')return frontActions(s).map(a=>{
+    if(a.id==='join'&&fx.support===2)return {...a,disabled:'各部已有联保'}
+    // 老御档可能在已有护运后加过驿。重放仍按原令扣银、扣余暇，保留原有预算约束。
+    if(a.id==='relay'&&!fromLog&&(fx.guard||fx.cao)){
+      return {...a,disabled:(fx.cao?'曹变蛟已护运':'马队已在接应')+'，再加驿不会更快或更省。'}
+    }
+    return a
+  })
   return talentList(s).find(t=>t.id===group)?.actions||[]
 }
 export function reports(s,group){
@@ -43,6 +50,7 @@ export function figures(s){
     treasury:m.treasury,inner:m.inner,military:m.military,civilDebt:m.civilDebt,militaryDebt:m.militaryDebt,
     credit:m.credit,interest:m.interest,rewardPaid:m.rewardPaid,wagesPaid:m.wagesPaid,
     morale:m.morale,arrears:m.arrears,food:Math.floor(m.campGrain*10),displaced:m.displaced,people:m.people,
+    harvest:m.harvest,taxGrain:m.taxGrain,village:m.village,store:m.store,
     riot:m.riot?'兵变未息':m.riotEver?'乱后复定':'未变',hall:f.line||'尚未接敌', lost:f.lost, health:s.health,
     lu:talentList(s)[0].stage,cao:talentList(s)[1].stage
   }
@@ -54,7 +62,8 @@ export const metrics=[
   ['credit','累计借商','万两'],['interest','借商利息','万两'],
   ['rewardPaid','恩赏实领','万两'],['wagesPaid','营饷实领','万两'],['arrears','宁远欠饷','月'],
   ['food','营粮可支','日'],['morale','宁远军心'],['riot','宁远军情'],['displaced','陕北样县迁出','人'],
-  ['people','样县民生'],['hall','秋防'],['lost','死伤失散','人'],['health','龙体']
+  ['people','样县民生'],['harvest','样县秋收','万石'],['taxGrain','秋粮入仓','万石'],
+  ['village','农户余粮','万石'],['store','县仓存粮','万石'],['hall','秋防'],['lost','死伤失散','人'],['health','龙体']
 ]
 export function fmt(number){return typeof number==='number'?String(+number.toFixed(2)):number}
 function delta(before,after){
@@ -89,18 +98,26 @@ function settle(s){
 }
 export function highlights(s){
   const m=s.money, f=s.front, notes=[]
-  if(m.riot) notes.push('宁远营门未开。'+m.riotCause+'。'+(s.turn<4?'下季可从边防遣使交涉，另从钱粮安排补发。':''))
-  else if(m.riotEver)notes.push('宁远已复定，曾经的兵变仍入本纪。')
+  if(m.riot){
+    notes.push('宁远营门未开。'+m.riotCause+'。')
+    const next=m.negotiate?'':s.turn<4?'下季可从边防遣使。':s.turn===4?'入秋可在宁远急报中准许交涉。':''
+    notes.push(riotProgress(m)+next)
+  }
+  else if(m.riotEver)notes.push('宁远已复定。')
   else if(m.campGrain<=3)notes.push('营里只剩 '+Math.floor(m.campGrain*10)+' 日粮，京车走官道要三十六日。')
   else notes.push('宁远尚有 '+Math.floor(m.campGrain*10)+' 日粮。'+(m.arrears>=3?'欠饷已满三月，留意具名讨饷。':'军中未变。'))
+  if(m.riotEver)notes.push('宁远兵变始末 · '+riotTimeline(m))
   if(m.displaced)notes.push('陕北样县已有 '+m.displaced+' 口背井离乡。')
-  if(s.turn===1)notes.push(m.rewardPromised?'登极赏银实领 '+fmt(m.rewardPaid)+' 万两，仍在途或候发的款项将转入冬季。':'你未许新赏。工部原款留作修仓，旧欠仍然另计。')
+  if(s.turn===1)notes.push(m.rewardPromised?rewardSummary(m):'你未许新赏。工部原款留作修仓，旧欠仍然另计。')
   if(s.turn===3)notes.push(talentEffects(s).yuan?'袁崇焕已至，入夏可议差遣。':'入夏议辽。袁若未到，可仍用王之臣。')
   if(f.line)notes.unshift(f.line+'。'+f.attack)
   return notes
 }
 // Commands never contain user prose, actor stats or a state snapshot.
 export function play(current,cmd){
+  return applyCommand(current,cmd,false)
+}
+function applyCommand(current,cmd,fromLog){
   if(current.finished)throw Error('本卷已结。')
   if(!Array.isArray(cmd)||cmd.some(x=>typeof x!=='string'||x.length>60))throw Error('无法辨认的朱批。')
   const [kind,id,pick]=cmd
@@ -120,7 +137,7 @@ export function play(current,cmd){
     reply=run(s,id,pick,effects(s))
   }else if(kind==='extra'){
     if(s.ap<=0)throw Error('本季余暇已用尽。')
-    const opt=business(s,id).find(o=>o.id===pick)
+    const opt=business(s,id,fromLog).find(o=>o.id===pick)
     if(!opt||opt.disabled)throw Error(opt?.disabled||'此项已不可办。')
     const role=talentList(s).find(t=>t.id===id)
     const run=id==='finance'?ledgerExtra:id==='defense'?frontExtra:palaceExtra
@@ -139,7 +156,19 @@ export function play(current,cmd){
 }
 export function replay(log){
   if(!Array.isArray(log)||log.length>65)throw Error('卷宗内容有误。')
-  return log.reduce(play,start())
+  return log.reduce((s,cmd)=>applyCommand(s,cmd,true),start())
+}
+// Both rolls may include optional errands. Compare commands by their position,
+// including a season ending before the other player took an extra action.
+export function firstDivergence(current, other){
+  const index=current.log.findIndex((cmd,i)=>cmd.some((value,j)=>value!==other.log[i]?.[j]))
+  if(index<0)return null
+  const describe=run=>{
+    const record=run.records.find(r=>r.index>index)
+    const action=record.choices.find(d=>d.index===index)
+    return action ? action.title+' · '+action.label : '就此过季'
+  }
+  return {index,turn:current.records.find(r=>r.index>index).turn,current:describe(current),other:describe(other)}
 }
 export function verdict(s){
   const m=s.money,f=s.front,fx=effects(s)
@@ -149,9 +178,10 @@ export function verdict(s){
   return {title,lines:[
     f.attack+' '+f.test,
     '关宁由'+captains[f.commander]+'领事。'+audit,
-    '营饷实领 '+fmt(m.wagesPaid)+' 万两，尚欠 '+fmt(m.arrears)+' 个月。'+(m.riotEver?'本局曾有兵变。'+m.riotCause:'本局未发生兵变。'),
+    '营饷实领 '+fmt(m.wagesPaid)+' 万两，尚欠 '+fmt(m.arrears)+' 个月。'+(m.riotEver?'宁远兵变始末 · '+riotTimeline(m)+'。'+m.riotCause+'。':'本局未发生兵变。'),
+    rewardSummary(m),
     '内帑由六十万余下 '+fmt(m.inner)+' 万两。'+(m.credit?'向商户借 '+fmt(m.credit)+' 万，已偿本息 '+fmt(m.repaid)+' 万。':'未借商银。')+'别镇与粮运尚欠 '+fmt(m.militaryDebt)+' 万。',
-    '陕北样县四万口，迁出 '+m.displaced+' 人，留住 '+m.residents+' 人。'+(m.displaced?'民户离乡的损失不随秋收一笔勾销。':'村坊仍能守住人丁。'),
+    '陕北样县四万口，迁出 '+m.displaced+' 人，留住 '+m.residents+' 人。秋收 '+fmt(m.harvest)+' 万石，征入县仓 '+fmt(m.taxGrain)+' 万石。封卷时农户余粮 '+fmt(m.village)+' 万石，县仓存粮 '+fmt(m.store)+' 万石。',
     '朝中由'+fx.chief+'主稿，魏忠贤'+fx.wei+'，崔呈秀'+s.court.cui+'。军功册一案，'+s.court.finding+'。'+(fx.check?'仍有一路独立凭证可用。':'核实来报仍须另找经手人。'),
     ...talentList(s).filter(t=>t.id!=='yuan'&&fx[t.id]).map(t=>t.name+' · '+t.role+'。'+t.detail)
   ]}

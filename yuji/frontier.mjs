@@ -52,13 +52,13 @@ export function frontCases(s,fx){
       [['吏部','兵部尚书是衔，督师是差。出镇的人不能同时替北京管部。'],['老营军官','换将可换印，前任欠下的军饷又算给谁？']],
       '沿史至崇祯元年四月，袁受督师蓟辽、兼督登莱天津军务之命。本局若未征袁，可以另作安排。')]
     default:{
-      const troubled=m.riot
+      const troubled=m.riot, ongoing=m.negotiate
       const camp=troubled?docket('answer','宁远兵变，先保谁的性命','宁远守备','军前急报',
-        m.riotCause+'。营中推来三名士卒，请给积欠，愿凭实领簿放还人质。原有欠款不会因换将消失。',
-        '你给军前的第一句回话是什么？',[
-          option('talk','护住出面的人，发到账的粮饷','准许交涉。仍要在钱粮处安排实物，本季末验收。'),
-          option('coerce','以兵夺门，先保仓库','强开一处城门，伤亡加大，欠饷和争端仍在。'),
-          option('delegate','交驻将便宜处置',fx.cao||fx.lu?'有可用的核册或护送人手，准验册交涉，主将获得更多自行处分权。':'无人能独立核册，军中不肯先放人。')],
+        m.riotCause+'。'+(ongoing?'前旨已准交涉，营中尚未放人。':'营中推来三名士卒，请给积欠，愿凭实领簿放还人质。')+'原有欠款不会因换将消失。',
+        ongoing?'使者已奉旨核账，接下来如何处置？':'你给军前的第一句回话是什么？',[
+          option('talk','护住出面的人，发到账的粮饷',(ongoing?'照前旨继续交涉。':'准许交涉。')+'须本次变后实领至少 4.5 万两且营粮尚余十日，逐日验收。'),
+          option('coerce','以兵夺门，先保仓库','夺回仓门，伤亡加大，欠饷仍在。'+(ongoing?'原交涉令仍有效。':'')),
+          option('delegate','交驻将便宜处置',fx.cao||fx.lu?'有可用的核册或护送人手，准验册交涉，主将获得更多自行处分权。':(ongoing?'改由驻将接手将中止原交涉。':'')+'无人能独立核册，军中不肯先放人。')],
         [['老军','只请把领过银的名册摊开，一队一队地点。'],['关门守吏','京师的车队纵然此刻起程，也不能明日到账。']],
         '《明史》记元年七月宁远兵变。此处依本局实情、欠账与来报生成。',ms(23)):
         docket('answer',m.riotEver?'乱后谁来销旧账':'宁远交秋，点兵请饷','宁远守备','实领册',
@@ -73,10 +73,10 @@ export function frontCases(s,fx){
       const contract=docket('accord',yuan?'平台问对，五年之约':cmd+'请定守期',cmd,yuan?'平台召对':'军前复疏',
         (yuan?'袁崇焕愿以五年为期。朝廷须照应军饷、器械、用人和调兵。四部之中，谁肯同他一道署名？':'你未授袁崇焕督师之权。'+cmd+'请示，今后以守住现有城堡为限，还是将防线再向外推？')+' 眼下四部会同程度为'+['各自为政','部分会同','有人联保'][fx.support]+'。',
         '这份约定，朝廷肯押上什么？',[
-          option('promise',yuan?'许五年复辽，四部联署':'定三年进取，四部联署','列足饷、备械、用人、调兵四项。先占太仓 4 万为首期筹备，年底据实计欠。',silver(4)),
+          option('promise',yuan?'许五年复辽，四部联署':'定三年进取，四部联署','列足饷、备械、用人、调兵四项。先占太仓 4 万为首期筹备，秋末据实查验。',silver(4)),
           option('hold','只约两年守关','现有兵马先守堡，少许一件大事，但不能替旧欠销账。'),
           option('open','不定死期，边将临机调兵','多一队机动，削弱中枢对调兵的约束。若军令不一，失散更多。')],
-        [['户部','一年都许不下的事，如何替五年作保？'],['兵部','若从别镇抽兵，原来的城也要有人守。']],
+        [['户部','一年都许不下的事，如何替'+(yuan?'五':'三')+'年作保？'],['兵部','若从别镇抽兵，原来的城也要有人守。']],
         '史载袁于元年七月平台召对，提出四部配合。其他人不会代说袁的誓言。五季封卷只验首期条件，不能提前宣布复辽。')
       return [contract,camp]
     }
@@ -131,11 +131,12 @@ export function frontAct(s,id,pick,fx){
     f.wall=Math.min(100,f.wall+7);return '兵力收回堡内，城防加七。此后两年先以粮路与据点核功。'
   }
   if(id==='answer'){
+    const ongoing=m.negotiate
     f.response=pick
     if(pick==='talk'||pick==='delegate'){
       m.negotiate=pick==='talk'||!!(fx.cao||fx.lu)
       if(pick==='delegate')s.court.seal=Math.max(0,s.court.seal-4)
-      return m.negotiate?'营门暂开，准推代表核账。粮、饷仍须送至士卒手中，秋后再看是否平息。':'营中递出一句话，谁替我们验账？交涉尚无着落。'
+      return m.negotiate?'准推代表核账，粮饷达标方可放人。':(ongoing?'驻将接手，原交涉中止。':'')+'营中递出一句话，谁替我们验账？交涉尚无着落。'
     }
     if(pick==='coerce'){f.lost+=280;adjust(s,'morale',-8);return '仓门夺回，营中二百八十人死伤失散。欠饷仍在，军心减八。'}
     if(pick==='roll'){
@@ -156,7 +157,7 @@ export function frontActions(s){
   const f=s.front
   return [
     ...(s.money.riot&&!s.money.negotiate&&s.turn<5?[{id:'parley',label:'即遣使赴宁远抚军',desc:'准营中推人对账，不必等到秋议。须另拨粮饷，乱后实领一月饷、营有十日粮才能安定。'}]:[]),
-    {id:'relay',label:'借调驿马接车',desc:'支内帑 2 万。本季新开的运单多一重护送。',disabled:guardLevel(s)>=2?'护送已足':s.money.inner<2?'内帑不足':''},
+    {id:'relay',label:'借调驿马接车',desc:'支内帑 2 万。本季新开官道运单免等接应四日，海运免另雇护航。旧单不改。',disabled:s.money.inner<2?'内帑不足':''},
     {id:'post',label:'添设烽堠',desc:'太仓支 2 万，探明一条哨线，用于秋防。',disabled:f.scouts>=4?'哨路已密':s.money.treasury<2?'太仓不足':''},
     {id:'join',label:'召四部同押',desc:'亲自追问供饷、备械、推人与选将的担保人。本季增加一重协力。',disabled:''}
   ].filter(a=>!f.used.includes(a.id))
@@ -217,7 +218,7 @@ export function frontReport(s,fx){
   return [
     {title:'关宁 · '+captains[f.commander],text:'城防 '+f.wall+' / 100，哨线 '+f.scouts+' 路，合格炮队 '+f.guns+' 支。'+(s.turn===4&&f.delay?'交印尚需 '+f.delay+' 日，旧令继续。':'')+
       (fx.cao?'曹变蛟另领 '+fx.cao+' 路斥候。':'')+(f.east?'东江船务 · '+f.east+'。':'')},
-    {title:'护运与调兵',text:'额外护送 '+fx.guard+' 重，四部协力 '+fx.support+' / 2。已发文书的拟票日期不追改。调人或加驿，宜先于开单。'},
+    {title:'护运与调兵',text:(fx.guard||fx.cao?'新单已有护运，官道免等接应，海运免另雇护航。':'新单尚无护运，官道须另等四日，海运须另雇护航。')+'四部协力 '+fx.support+' / 2。调人或加驿，宜先于开单。'},
     {title:'秋防推演',text:f.attack?f.attack+f.test:'后金会照夏天的守备选路。堡强则防其绕行，堡弱则防其攻坚。粮尽、军乱都会折损可用兵。'},
   ]
 }

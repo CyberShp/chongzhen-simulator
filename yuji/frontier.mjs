@@ -1,3 +1,5 @@
+import { ledgerEnd } from './ledger.mjs'
+
 // 史实只界定开局与沿史参照。战局全由此前军令、补给、指挥与实到人手决定。
 export const seasons = [
   {year:'天启七年', season:'秋', date:'八月廿四 · 即位礼毕', title:'宫门初启', brief:'先决定谁替你传旨，再筹边军恩赏。想提前用人，本季就能在「访贤」发出征书。'},
@@ -213,6 +215,35 @@ export function frontExtra(s,id){
   if(id==='post'){s.money.treasury-=2;f.scouts++;f.posts++;return '太仓支二万，边墙外多了一处可以换马的哨站。'}
   return '四部各领一份同文底稿，仅本季承担共同办理的责任。'
 }
+function frontGuarantees(s,fx){
+  const f=s.front
+  return [
+    ['户部',s.money.arrears<=1,'旧欠不逾一月'],
+    ['工部',f.guns>=1,'有验过的炮队'],
+    ['吏部',f.delay<=10||!!fx.lu,'如期交人或有人代办'],
+    ['兵部',fx.support>=1&&warningCount(f,fx)>=1,'能调兵且有哨引路']
+  ]
+}
+
+export function promiseProgress(s,fx){
+  const f=s.front
+  const guns='工部现有合格炮队'+f.guns+'支。'
+  if(f.plan!=='promise')return guns+(f.plan?'秋议未许四部联署之约。':'四部进取之约尚未签订。')
+  if(s.finished)return guns+'秋末实核，'+f.guarantees.map(([who,ok,why])=>who+(ok?'兑现':'未兑现')+'「'+why+'」').join('，')+'。'
+  // Only advance a copy of the accounts. No battle or additional orders are assumed.
+  const estimate=structuredClone(s)
+  ledgerEnd(estimate,fx)
+  const check=frontGuarantees(estimate,fx)
+  const missing=check.filter(([,ok])=>!ok).map(([who])=>who)
+  const details=[
+    '户部今日欠饷'+Number(s.money.arrears.toFixed(2))+'月，按已批运单秋末预计欠'+Number(estimate.money.arrears.toFixed(2))+'月，限一月',
+    '工部须验过至少一支炮队'+(f.guns?'':'，还差1支'),
+    '吏部交印用'+f.delay+'日，限十日'+(fx.lu?'，另有卢象升代办':'，无人代办'),
+    '兵部协力'+fx.support+'重、哨报'+warningCount(f,fx)+'路，须各有其一'
+  ]
+  return guns+'四部首期第'+estimate.money.day+'日据实查验。'+(missing.length?'照此预计未兑现的是'+missing.join('、')+'。':'照此预计四项均可兑现。')+details.join('。')+'。'
+}
+
 // Seasonal readiness is measured after disbursements. A report cannot turn
 // approved funds into delivered rations, or transfer command retroactively.
 export function frontEnd(s,fx){
@@ -242,12 +273,7 @@ export function frontEnd(s,fx){
     f.test=(standDown?'未接战。':'秋防推演 · 防守折合 '+effective+' 千，对方 '+raiders+' 千。')+'全季死伤失散 '+f.lost+' 人。'
     n.push(f.attack+f.test)
     if(f.plan==='promise'){
-      f.guarantees=[
-        ['户部',m.arrears<=1,'旧欠不逾一月'],
-        ['工部',f.guns>=1,'有验过的炮队'],
-        ['吏部',f.delay<=10||!!fx.lu,'如期交人或有人代办'],
-        ['兵部',fx.support>=1&&warning>=1,'能调兵且有哨引路']
-      ]
+      f.guarantees=frontGuarantees(s,fx)
       const ok=f.guarantees.filter(g=>g[1]).length
       s.trust+=ok===4?6:-(4-ok)*3
       n.push('四部首期办到 '+ok+' 项。'+f.guarantees.map(([who,pass,why])=>who+(pass?'做到':'未做到')+'「'+why+'」').join('，')+'。')
@@ -263,5 +289,6 @@ export function frontReport(s,fx){
       '城防 '+f.wall+' / 100，合格炮队 '+f.guns+' 支。'+scoutReport(s,fx)+(f.east?'东江船务 · '+f.east+'。':'')},
     {title:'护运与调兵',text:(fx.guard||fx.cao?'新单已有护运，官道免等接应，海运免另雇护航。':'新单尚无护运，官道须另等四日，海运须另雇护航。')+'四部协力 '+fx.support+' / 2。调人或加驿，宜先于开单。'},
     {title:'秋防推演',text:f.attack?f.attack+f.test:'后金会照夏天的守备选路。堡强则防其绕行，堡弱则防其攻坚。粮尽、军乱都会折损可用兵。'},
+    ...(f.plan==='promise'?[{title:'四部首期履约',text:promiseProgress(s,fx)}]:[]),
   ]
 }

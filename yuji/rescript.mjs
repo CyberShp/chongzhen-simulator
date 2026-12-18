@@ -170,6 +170,10 @@ function resPeople(s, line, rows) {
   return { cmds, notes, skipped, blocked: false }
 }
 
+function resRestricted(line) {
+  return /[不没勿毋莫甭]|别(?!人|镇)|未准|尚未|暂缓|先缓|缓办|停止|暂停|暂且|罢了|算了|作罢|作废|禁止|严禁|休要|拒绝|反对|驳回|撤回|撤销|取消|收回成命|搁置|等一等|改日|下季再|以后再/.test(line.replaceAll('分别', ''))
+}
+
 function resOne(s, raw, rows) {
   const line = resOrder(raw)
   const here = rows.filter(r => r.cmd[0] === 'decide')
@@ -183,6 +187,24 @@ function resOne(s, raw, rows) {
     return label === raw || label === line
   })
   if (direct) return found(direct)
+  // A complete signed option may itself be a limit (e.g. 不定死期).
+  // Only a named request for written advice can narrow a ban on recall.
+  const request = line.replace(/^另/, '')
+  const limit = request.match(/,?(?:先|暂时|暂且|暂)?不(?:给官|授官|封官|授予官职|给官职)$/)
+  if (limit?.index > 0) {
+    const search = resPeople(s, request.slice(0, limit.index), rows)
+    if (search?.cmds.length && search.cmds.every(cmd => ['seek', 'invite', 'express'].includes(cmd[2]))) {
+      search.notes.push('仅发寻访或征召文书，未授官职。')
+      return search
+    }
+  }
+  if (/^(?:(?:只|仅)?(?:向|请)?袁崇焕,?(?:只|仅|先)?(?:书面问策|索书面方略|问策|索策|索方略)|(?:只|仅)?索袁崇焕(?:书面)?方略),?(?:暂且|暂|先)?(?:勿|不|不要)(?:召还|召回|征召|召见)$/.test(request)) {
+    if (['called', 'travel', 'here'].includes(s.talent.yuan.phase)) return resStop('给袁崇焕的召书已发，不能改成问策书。请先从御档核对前旨。')
+    const advice = resPeople(s, '只向袁崇焕索方略', rows)
+    if (advice.cmds.length) advice.notes.push('给袁崇焕的书仅索书面方略，不发召书。')
+    return advice
+  }
+  if (resRestricted(line)) return resStop('旨中有否定、缓办或撤回之意，本次不发新令。已办的事可从御档回看。')
   const ordinal = line.match(/^(?:照|按|采用|准|选|依|用|采纳)?第?([一二三四五六1-6甲乙丙丁])(?:案|项|策|条|个|道|议|种方案)(?:办|办理|执行)?$/)
   if (ordinal) {
     const n = ordinal[1]
@@ -195,9 +217,9 @@ function resOne(s, raw, rows) {
     const promise = here.find(r => r.cmd[2] === 'promise' && r.label.includes('五年'))
     return promise ? found(promise) : resStop('本局并非袁崇焕领事，不能代他许下五年复辽。')
   }
-  const people = resPeople(s, line, rows)
+  const people = resPeople(s, request, rows)
   if (people) return people
-  const task = resBusiness.find(([, , pattern]) => pattern.test(line.replace(/^另/, '')))
+  const task = resBusiness.find(([, , pattern]) => pattern.test(request))
   if (task) {
     const [group, key] = task
     if (group === 'finance' && file?.startsWith('led-') && !line.startsWith('另')) {
@@ -224,31 +246,13 @@ export function interpret(s, text) {
   if (s.finished) return resStop('本卷已结，请另开一局或回到此前一季。')
   if (typeof text !== 'string' || !text.trim()) return resStop('请写明要谁办哪件事。')
   if (text.length > 360) return resStop('一道朱批限三百六十字，请分开写。')
-  let line = resClean(text)
+  // Keep a subordinate limit with its own request even after a strong pause.
+  const line = resClean(text).replace(/[;。](?=(?:暂时|暂且|暂|先)?(?:勿|不|不要)(?:召还|召回|征召|召见|给官|授官|封官|授予官职|给官职)(?:[,;。]|$))/g, ',')
   const rows = catalogue(s)
-  // Only a named, unambiguous request for written advice can narrow a
-  // prohibition on recalling Yuan. Never infer the addressee from an old draft.
-  const advice = resOrder(line).match(/^((?:只|仅)?(?:向|请)?袁崇焕,?(?:只|仅)?(?:书面问策|索书面方略|问策|索策|索方略)|(?:只|仅)?索袁崇焕(?:书面)?方略)[,;。]?(?:暂且|暂|先)?(?:勿|不|不要)(?:召还|召回|征召|召见)$/)
-  if (advice) line = advice[1]
-  // 「先不授官」 narrows a summons. Only discard that suffix after proving
-  // every positive request is a search or invitation, never a commission.
-  const limit = line.match(/[,;。]?(?:先|暂时|暂且|暂)?不(?:给官|授官|封官|授予官职|给官职)$/)
-  let onlySeek = false
-  if (limit?.index > 0) {
-    const head = line.slice(0, limit.index)
-    const request = resPeople(s, resOrder(head), rows)
-    if (request?.cmds.length && request.cmds.every(cmd => ['seek', 'invite', 'express'].includes(cmd[2]))) {
-      line = head
-      onlySeek = true
-    }
-  }
   const exact = rows.some(r => r.cmd[0] === 'decide' && [line, resOrder(line)].includes(resClean(r.label)))
   if (!exact) {
-    if (/[?吗呢么嘛]|是否|可否|能否|何[时以处如]|如何|为何|哪个|哪位|谁|可行|可好|几时|请问|朕问|有何|商议|廷议|议一议|说说|讨论|听听|分析|再议|多少|几两|如果|倘若|假如|要是|若|或|还是|二选一|[「」“”"『』]/.test(line)) {
+    if (/[?吗呢么嘛]|是否|可否|能否|何[时以处如日]|如何|为何|哪[个位天]|谁|可行|可好|几[时日次万两何支队]|请问|朕问|有何|商议|廷议|议一议|说说|讨论|听听|分析|再议|多少|够不够|如果|倘若|假如|要是|若|或|还是|二选一|[「」“”"『』]/.test(line)) {
       return resStop('此处像是问话、引述或几案待选，暂不拟旨。请另写明确要办的一项。')
-    }
-    if (/[不没勿毋莫甭]|别(?!人|镇)|未准|尚未|暂缓|先缓|缓办|停止|暂停|暂且|罢了|算了|作罢|作废|禁止|严禁|休要|拒绝|反对|驳回|撤回|撤销|取消|收回成命|搁置|等一等|改日|下季再|以后再/.test(line.replaceAll('分别', ''))) {
-      return resStop('旨中有否定、缓办或撤回之意，本次不发新令。已办的事可从御档回看。')
     }
     if (/曹文诏/.test(line) && !line.includes('曹变蛟')) return resStop('曹文诏与曹变蛟是叔侄。五季可访的是曹变蛟，不能把叔父的征书改发给侄儿。')
     if (/^(?:朕)?(?:准|同意|照办|依议|准奏|按原议办)$/.test(line)) return resStop('尚未指明哪一案。请写出选项或第几条。')
@@ -266,8 +270,13 @@ export function interpret(s, text) {
         part = resOne(preview, words.slice(0, count).join(','), menu)
         if (part && !part.blocked) break
       }
+      if ((!part || part.blocked) && /(?:勿|不|不要)(?:召还|召回|征召|召见)/.test(clause) &&
+          /袁崇焕|索方略|问策/.test(clause) && (!part || resRestricted(words[0]))) {
+        return fail('召还与问策须分清。只问策可写「只向袁崇焕索方略，暂勿召还」，如要召至京师则另写「征袁崇焕到京」')
+      }
       if (part?.blocked) return fail(part.notes.join(''))
-      if (!part) return resStop('第' + (cmds.length + 1) + '条未能对上当季差事，整道旨未发。请点明人名、差事或案号。', false)
+      // An unparsed clause must never let a model discard a later prohibition.
+      if (!part) return resStop('第' + (cmds.length + 1) + '条未能对上当季差事，整道旨未发。请点明人名、差事或案号。', resRestricted(line))
       const duplicate = part.skipped?.find(p => cmds.some(cmd => cmd[1] === p.id))
       if (duplicate) return fail(duplicate.name + '已在本旨内，不能重复发召')
       words.splice(0, count)
@@ -289,8 +298,6 @@ export function interpret(s, text) {
       }
     }
   }
-  if (onlySeek) notes.push('仅发寻访或征召文书，未授官职。')
-  if (advice) notes.push('仅索书面方略，不发召书。')
   if (!cmds.length) return notes.length ? { cmds, notes, blocked: true } : resStop('请写明要办的差事。')
   return { cmds, notes, items, blocked: false }
 }
